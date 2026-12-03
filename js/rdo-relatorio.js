@@ -122,6 +122,20 @@ window.RDO = (function () {
       return c;
     });
   }
+  /* Todo serviço tem ART: o documento entra sozinho quando o serviço é criado. */
+  const ehArt = (n) => !!n && n.tipo === 'doc' && (!!n.art || /^arts?(?![a-zà-ú])/i.test(String(n.nome || '').trim()));
+  const acharArt = (lista) => { for (const n of lista || []) { if (ehArt(n)) return n; const f = acharArt(n.filhos); if (f) return f; } return null; };
+  /** Garante o documento "ART" na estrutura (o que já existir com esse nome vale). Muda e devolve a lista. */
+  function comArt(lista) {
+    const l = lista || [];
+    const ja = acharArt(l);
+    if (ja) { ja.art = true; return l; }
+    // entra depois dos documentos, antes das pastas que ficam ocultas no fim ("Outros arquivos")
+    let i = l.length;
+    while (i > 0 && l[i - 1].tipo === 'pasta' && l[i - 1].vazio === 'oculta') i--;
+    l.splice(i, 0, noDoc('ART', { id: idNo(), art: true }));
+    return l;
+  }
   /** Estrutura do serviço (serviços antigos tinham só a lista "itens"). */
   const estruturaDe = (s) => (Array.isArray(s && s.estrutura) ? s.estrutura : ((s && s.itens) || []).map((it) => ({ id: it.id, tipo: 'doc', nome: it.nome, url: it.url, vazio: 'elaboracao' })));
   const temConteudo = (n) => !!n.url || (n.tipo === 'pasta' && (n.filhos || []).some(temConteudo));
@@ -400,7 +414,7 @@ window.RDO = (function () {
   return {
     ajustarZoom,
     esc, dataBR, deISO, isoData, somaDias, difDias, diaSemana, dataHora, num, fmtPct, dias,
-    TEMPOS, CHUVA, CONDICOES, PERIODOS, OCORRENCIAS, IMPACTOS, PAPEIS, STATUS, statusDe, drive, TIPOS_SERVICO, nomeTipo, tipoDe, OFERTAS, vencimento, situacaoVenc, linkWhats, MODELOS, MSG_PRELIMINAR, MSG_PAGAMENTO, quitado, aplicarPagamento, travadosPorPagamento, copiarEstrutura, estruturaDe, temConteudo, acharNo, idNo, resumoFinanceiro, GRUPOS_PADRAO, nomeDe, iconeTempo,
+    TEMPOS, CHUVA, CONDICOES, PERIODOS, OCORRENCIAS, IMPACTOS, PAPEIS, STATUS, statusDe, drive, TIPOS_SERVICO, nomeTipo, tipoDe, OFERTAS, vencimento, situacaoVenc, linkWhats, MODELOS, MSG_PRELIMINAR, MSG_PAGAMENTO, quitado, aplicarPagamento, travadosPorPagamento, copiarEstrutura, comArt, ehArt, acharArt, estruturaDe, temConteudo, acharNo, idNo, resumoFinanceiro, GRUPOS_PADRAO, nomeDe, iconeTempo,
     servicos, rotServ, rotEtapa, statusPct, ordemDiario, horas, fmtHoras, horario,
     progresso, prazo, dataRef, choveu, impraticavel, totalMao, aprovacao, impactoTxt, diarioHTML,
   };

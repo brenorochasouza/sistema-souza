@@ -1626,6 +1626,11 @@ body.portal{background:var(--bg)}
 .ac-no-t small{color:var(--muted);font-size:12px}
 .ac-no.vazio .ac-no-t b{color:var(--ink-2)}
 .ac-no.bloq .ac-no-t small{color:var(--warn)}
+.ac-no.falta .ac-no-t small{color:var(--warn);font-weight:500}
+.ac-no.falta .ac-no-ic .ic{color:var(--warn)}
+button.chip.ac-art{border:0;cursor:pointer;font-family:inherit}
+button.chip.ac-art:hover{filter:brightness(.96)}
+button.chip.ac-art:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
 .ac-no-a{display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .ac-no-a .btn.icon{padding:5px}
 .ac-no-a [data-d] .ic{transform:rotate(90deg)}

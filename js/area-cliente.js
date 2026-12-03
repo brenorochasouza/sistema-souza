@@ -154,6 +154,18 @@
   /** Chave do tipo para comparar com Clientes e Renovações. */
   const chaveDe = (k) => (R.TIPOS_SERVICO.some((t) => t[0] === k) ? k : Sis.renovacoes ? Sis.renovacoes.chaveTipo(nomeTipo(k)) : k);
   /** Serviços da área para as Renovações conferirem contratos (null enquanto a área não carregou). */
+  /** Serviços com a ART ainda sem link, para o aviso no Início. null quando a Área do cliente não está neste aparelho. */
+  function artPendentes() {
+    if (!B || !B.store || !B.perfil || B.perfil() !== 'master') return null;
+    const svs = B.store.lista(T, 'servico');
+    if (!svs.length) return null;
+    return svs.map((r) => {
+      const a = R.acharArt(R.estruturaDe(r.dados));
+      if (!a || a.url) return null;
+      const c = cliente(r.grupo);
+      return { id: r.id, clienteId: r.grupo, cliente: c ? c.nome : '', servico: r.dados.titulo || nomeTipo(r.dados.tipo), desde: String(r.dados.criadoEm || r.dados.data || '').slice(0, 10) };
+    }).filter(Boolean).sort((x, y) => x.desde.localeCompare(y.desde));
+  }
   function servicosArea() {
     if (!B.pronto || !B.pronto() || !B.conectado() || B.perfil() !== 'master' || !B.ultima()) return null;
     return B.store.lista(T, 'servico').map((r) => {
@@ -269,7 +281,7 @@
         }
         const k = v('tipo'), md = modeloDoTipo(k), t = tipoPor(k);
         const nv = { id: uid(), clienteId: cid, tipo: k, tipoNome: nomeTipo(k), codigo: v('codigo'), titulo: v('titulo') || nomeTipo(k), data: hojeISO(), situacao: 'andamento',
-          renovaAnos: t && t.anos ? String(t.anos) : '', estrutura: md ? R.copiarEstrutura(md.estrutura, { semLinks: true }) : [], contratoId: cs.id, financeiro: finDe(cs), criadoEm: new Date().toISOString() };
+          renovaAnos: t && t.anos ? String(t.anos) : '', estrutura: R.comArt(md ? R.copiarEstrutura(md.estrutura, { semLinks: true }) : []), contratoId: cs.id, financeiro: finDe(cs), criadoEm: new Date().toISOString() };
         if ($('[name=painel]', m.el).checked && Sis.areaObra) nv.painel = Sis.areaObra.painelDe(nv);
         salvarServico(nv);
         m.fechar();
@@ -300,6 +312,7 @@
     if (pag && n.bloqueio.ativo) return { txt: `Travado até o pagamento total${n.url || R.temConteudo(n) ? '' : ' · ainda sem link'}`, cls: 'bloq' };
     if (n.bloqueio && (modelo || n.bloqueio.ativo)) return { txt: modelo ? 'Começa bloqueado em cada serviço' : 'Bloqueado para o cliente', cls: 'bloq' };
     const k = (n.filhos || []).length, itens = `${k} ${k === 1 ? 'item' : 'itens'}`;
+    if (R.ehArt(n) && !n.url) return modelo ? { txt: 'Documento · entra em todo serviço', cls: 'vazio' } : { txt: 'Falta a ART · cole o link quando ela sair', cls: 'falta' };
     if (n.url) { const d = R.drive(n.url); return { txt: (d ? NOME_LINK[d.tipo] : 'Link') + (n.tipo === 'pasta' && k ? ` · mais ${itens}` : '') + (pag ? ' · liberado com o pagamento' : ''), cls: 'ok' }; }
     if (n.tipo === 'pasta' && R.temConteudo(n)) return { txt: itens, cls: 'ok' };
     const vazio = n.vazio === 'oculta' ? 'oculta enquanto vazia' : 'aparece "Em elaboração"';
@@ -380,6 +393,7 @@
       botoes: [
         ...(novo ? [] : [{ rot: n.tipo === 'pasta' ? 'Excluir pasta' : 'Excluir', classe: 'danger', esq: true, acao: async (m) => {
           if (n.tipo === 'pasta' && R.temConteudo(n) && !(await ui.confirmar({ titulo: `Excluir a pasta "${n.nome}"?`, msg: 'Os links dentro dela também saem da área do cliente. Os arquivos no Drive não são tocados.', ok: 'Excluir', perigo: true }))) return;
+          if (!d.modelo && R.ehArt(n) && !(await ui.confirmar({ titulo: 'Excluir a ART deste serviço?', msg: 'Todo serviço tem ART. Sem ela o serviço fica marcado com "Incluir ART" até você colocar de novo.', ok: 'Excluir', perigo: true }))) return;
           achado.lista.splice(achado.lista.indexOf(n), 1); d.salvar(est); m.fechar(); Sis.desenhar(true);
         } }]),
         { rot: 'Cancelar' },
@@ -513,7 +527,11 @@
     return `<section class="card ac-sv" data-sv="${esc(s.id)}"><div class="hd"><div>
         <h3>${esc(s.titulo || nomeTipo(s.tipo))}</h3>
         <p>${esc([nomeTipo(s.tipo), s.codigo, s.data && dataBR(s.data)].filter(Boolean).join(' · '))}</p></div>
-        <div class="actions"><span class="chip ${sit[2]}">${sit[1]}</span>${venc ? (() => {
+        <div class="actions">${(() => {
+          const art = R.acharArt(s.estrutura);
+          if (!art) return `<button class="chip atencao ac-art" data-a="ac-sv-art" data-id="${esc(s.id)}" title="Todo serviço tem ART">${icone('mais')}Incluir ART</button>`;
+          return art.url ? '' : `<button class="chip atencao ac-art" data-a="ac-no-link" data-dono="s:${esc(s.id)}" data-no="${esc(art.id)}" title="Colar o link da ART">${icone('alerta')}Falta a ART</button>`; })()}
+          <span class="chip ${sit[2]}">${sit[1]}</span>${venc ? (() => {
           const lr = laudoDo(s.id);
           if (lr && Sis.renovacoes.contratado(lr)) return `<a class="chip info ac-renov" href="#/renovacoes" title="O cliente já contratou a renovação">${icone('repetir')}Renovação contratada</a>`;
           if (lr && lr.situacao === 'renovado') return `<a class="chip ok ac-renov" href="#/renovacoes" title="Já renovado">${icone('repetir')}Renovado</a>`;
@@ -572,7 +590,7 @@
 
   function telaModelos(el) {
     const ms = modelos();
-    el.innerHTML = `<div class="ob-topo"><a class="btn icon" href="#/area" aria-label="Voltar">${icone('esq')}</a><div class="tit"><b>Modelos de organização</b><span>A estrutura que já vem pronta quando você cria um serviço</span></div>
+    el.innerHTML = `<div class="ob-topo"><a class="btn icon" href="#/area" aria-label="Voltar">${icone('esq')}</a><div class="tit"><b>Modelos de organização</b><span>A estrutura que já vem pronta quando você cria um serviço. A ART entra sozinha em todos.</span></div>
         <div class="actions"><button class="btn primary" data-a="ac-mod-novo">${icone('mais')}<span>Novo modelo</span></button></div></div>
       <div class="ac-clis">${ms.map((m) => `<a class="card ac-cli" href="#/area/modelos/${esc(m.id)}"><span class="ac-num">${icone(m.pronto ? 'check' : 'lista')}</span><span class="ac-cli-t"><b>${esc(m.nome)}</b>
         <small>${m.tipoPadrao ? `Padrão para ${esc(nomeTipo(m.tipoPadrao))}` : 'Escolhido na hora de criar o serviço'} · ${contar(m.estrutura)} posições${m.pronto ? (m.mudado ? ' · modelo pronto, alterado por você' : ' · modelo pronto') : ''}</small></span>${icone('dir')}</a>`).join('')}</div>
@@ -724,7 +742,7 @@
         { rot: novo ? 'Criar serviço' : 'Salvar', classe: 'primary', acao: (m) => {
           const v = (n) => ($(`[name=${n}]`, m.el) ? $(`[name=${n}]`, m.el).value.trim() : '');
           const d = Object.assign({}, s, { id: s.id || uid(), clienteId: cid, tipo: v('tipo'), tipoNome: nomeTipo(v('tipo')), codigo: v('codigo'), titulo: v('titulo') || nomeTipo(v('tipo')), data: v('data'), situacao: v('situacao'), renovaAnos: v('renovaAnos').replace(/[^\d]/g, '') });
-          if (novo) { const md = modelo(v('modelo')); d.estrutura = md ? R.copiarEstrutura(md.estrutura, { semLinks: true }) : []; d.criadoEm = new Date().toISOString(); }
+          if (novo) { const md = modelo(v('modelo')); d.estrutura = R.comArt(md ? R.copiarEstrutura(md.estrutura, { semLinks: true }) : []); d.criadoEm = new Date().toISOString(); }
           const comPainel = !d.painel && $('[name=painel]', m.el).checked;
           if (comPainel) d.painel = Sis.areaObra.painelDe(d);
           salvarServico(d);
@@ -738,6 +756,11 @@
     });
   }
   A['ac-sv-novo'] = (b) => modalServico(b.dataset.c, null);
+  A['ac-sv-art'] = (b) => {
+    const s = servico(b.dataset.id); if (!s) return;
+    R.comArt(s.estrutura); salvarServico(s); Sis.desenhar(true);
+    ui.toast('ART incluída. Cole o link quando ela sair.');
+  };
   A['ac-sv-editar'] = (b) => { const s = servico(b.dataset.id); if (s) modalServico(s.clienteId, s); };
 
   /* ---------- contrato e pagamentos ---------- */
@@ -790,7 +813,7 @@
     if (Sis.rota().mod === 'area' && !document.querySelector('.modal')) Sis.desenhar(true);
   });
   if (Sis.store && Sis.store.ouvir) Sis.store.ouvir(() => agendarFin());
-  Sis.areaCliente = { sincronizarFinanceiro, sincronizarRenovacoes, servicosArea, oferecerDoContrato, servico, salvarServico, cliente, obrasRdo, htmlFinanceiro, htmlArvore, nomeTipo };
+  Sis.areaCliente = { sincronizarFinanceiro, sincronizarRenovacoes, servicosArea, artPendentes, oferecerDoContrato, servico, salvarServico, cliente, obrasRdo, htmlFinanceiro, htmlArvore, nomeTipo };
   Sis.modulo({
     id: 'area', nome: 'Área do cliente', desc: 'Documentos e serviços dos clientes', icone: 'pasta', sistema: true,
     render,

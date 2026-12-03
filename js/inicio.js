@@ -15,7 +15,7 @@
 
   const NIVEL = { alta: 0, media: 1, info: 2 };
   const ROT_NIVEL = { alta: 'Urgente', media: 'Atenção', info: 'Para saber' };
-  const ORDEM_BASE = ['fin', 'ren', 'rdo', 'com', 'obr', 'sis'];
+  const ORDEM_BASE = ['fin', 'ren', 'rdo', 'art', 'com', 'obr', 'sis'];
   const pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
   const soma = (l, k) => l.reduce((a, x) => a + (+x[k] || 0), 0);
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -104,6 +104,24 @@
     return a;
   }
 
+  /** Todo serviço da Área do cliente tem ART: lembra das que ainda estão sem o link. */
+  function areaArt() {
+    const l = Sis.areaCliente && Sis.areaCliente.artPendentes ? Sis.areaCliente.artPendentes() : null;
+    if (!l) return null;
+    const a = { id: 'art', nome: 'Área do cliente', ic: 'pasta', rota: '#/area', rotaTxt: 'Abrir', nivel: null, corpo: '' };
+    if (!l.length) return a;
+    const dias = (x) => (x.desde ? diasDesde(x.desde) : 0);
+    // recém-criado é lembrete; com mais de 7 dias sem ART pede atenção
+    a.nivel = l.some((x) => dias(x) >= 7) ? 'media' : 'info';
+    a.titulo = pl(l.length, 'serviço sem a ART', 'serviços sem a ART');
+    a.detalhe = nomes(l.map((x) => x.cliente || x.servico));
+    a.corpo = `<div class="subt"><span>ART ainda sem link</span></div>${l.slice(0, 6).map((x) => `<a class="lin ini-link" href="#/area/${esc(x.clienteId)}">
+        <div class="ini-tx"><div class="tit">${esc(x.cliente || x.servico)}</div><div class="sub">${esc(x.servico)}</div></div>
+        <div class="dir sub n">${!x.desde ? '' : dias(x) ? `há ${pl(dias(x), 'dia', 'dias')}` : 'criado hoje'}</div>${icone('dir', 'ini-seta')}</a>`).join('')}
+      ${mais(l.length - 6, '#/area', `Mais ${l.length - 6}`)}`;
+    return a;
+  }
+
   function areaCom() {
     const sv = Sis.comercial.servicos();
     if (!sv.length) return null;
@@ -156,7 +174,7 @@
   }
 
   function areas() {
-    return [areaFin, areaRen, areaRdo, areaCom, areaObr, areaSis].map((f) => { try { return f(); } catch (e) { console.error(e); return null; } }).filter(Boolean)
+    return [areaFin, areaRen, areaRdo, areaArt, areaCom, areaObr, areaSis].map((f) => { try { return f(); } catch (e) { console.error(e); return null; } }).filter(Boolean)
       .sort((a, b) => ((a.nivel ? NIVEL[a.nivel] : 9) - (b.nivel ? NIVEL[b.nivel] : 9)) || ORDEM_BASE.indexOf(a.id) - ORDEM_BASE.indexOf(b.id));
   }
 
@@ -168,7 +186,7 @@
         <span class="ia-tx"><span class="ia-cat">${esc(a.nome)}<span class="sr">, ${ROT_NIVEL[a.nivel]}</span></span><b>${esc(a.titulo)}</b>${a.detalhe ? `<span class="ia-d">${esc(a.detalhe)}</span>` : ''}</span>
         ${icone('dir', 'ia-seta')}</button>`).join('');
     return `<section class="card ini-atencao o-1" aria-labelledby="ini-at-t"><div class="ini-h"><h2 id="ini-at-t">${alerta.length ? 'Pede atenção' : 'Tudo em dia'}</h2></div>
-      ${alerta.length ? `<div class="ia-lista">${linhas}</div>` : `<div class="ia-ok-tudo">${icone('check')}<span>Nenhum aviso agora. Parcelas, renovações, diários e orçamentos estão em dia.</span></div>`}
+      ${alerta.length ? `<div class="ia-lista">${linhas}</div>` : `<div class="ia-ok-tudo">${icone('check')}<span>Nenhum aviso agora. Parcelas, renovações, diários, ARTs e orçamentos estão em dia.</span></div>`}
       ${alerta.length && emDia.length ? `<div class="ia-emdia">${icone('check')}<span>Em dia: ${emDia.map((a) => esc(a.nome)).join(', ')}</span></div>` : ''}</section>`;
   }
 
