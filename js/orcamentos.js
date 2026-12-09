@@ -2313,6 +2313,12 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
       const it = txt(c[cols.item]), ds = txt(c[cols.desc]);
       if (!it && !ds) continue;
       const rot = it || ds;
+      // bloco "OBSERVAÇÕES E CONDIÇÕES" do fim da planilha (o Excel do sistema exporta assim): vira as observações do orçamento
+      const bruto = String(c[cols.item] ?? '');
+      if (/^\s*observa[çc][õo]es\s+e\s+condi[çc][õo]es/i.test(bruto)) {
+        o.observacoes = bruto.replace(/^\s*observa[çc][õo]es\s+e\s+condi[çc][õo]es\s*:?[ \t]*\r?\n?/i, '').split(/\r?\n/).map((x) => x.trim()).join('\n').trim();
+        continue;
+      }
       if (/^observa/i.test(rot)) {
         const tObs = txt(rot.replace(/^observa[çc][ãa]o\s*:?\s*/i, ''));
         if (ultimo) ultimo.obs = tObs; else if (etapa) etapa.obs = tObs;
@@ -2388,6 +2394,7 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
       ui.abrirModal({
         titulo: 'Importar planilha', sub: esc(f.name),
         corpo: `<div class="o-imp-res"><div><b>${p.etapas.length}</b><span>etapas</span></div><div><b>${c.nItens}</b><span>itens</span></div><div><b>${c.nSub}</b><span>subitens</span></div><div class="w"><b class="n">${brl(c.direto)}</b><span>custo direto</span></div></div>
+          ${p.observacoes ? `<p class="small muted">As observações e condições da planilha (${p.observacoes.split('\n').filter(Boolean).length} ${p.observacoes.split('\n').filter(Boolean).length === 1 ? 'linha' : 'linhas'}) entram em Dados e condições.</p>` : ''}
           ${res.renum.length ? `<p class="small muted">${res.renum.length} ${res.renum.length === 1 ? 'linha tinha numeração diferente e foi renumerada' : 'linhas tinham numeração diferente e foram renumeradas'}: ${res.renum.slice(0, 6).map(([a, b]) => `${esc(a)} → ${esc(b)}`).join(', ')}${res.renum.length > 6 ? '…' : ''}</p>` : ''}
           <div class="grid2">${campoNumero()}<div></div><label class="f req span2"><span>Obra ou serviço</span><input class="inp" name="titulo" value="${esc(p.titulo)}"></label>
           <div class="span2" id="orc-i-cli"></div>
@@ -2404,7 +2411,7 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
             const bdi = lerNumero($('[name=bdi]', m.el).value);
             if (!bdi || bdi.v === null) { $('[name=bdi]', m.el).classList.add('erro'); return; }
             const imp = lerImposto(m.el); if (!imp) return;
-            const id = criarOrc(Object.assign({ codigo, titulo, clienteId: sel.valor().clienteId, modalidade: $('[name=modalidade]', m.el).value, bdi: bdi.v, bdiRotulo: p.bdiRotulo, etapas: p.etapas }, imp, p.impostoRotulo ? { impostoRotulo: p.impostoRotulo } : {}));
+            const id = criarOrc(Object.assign({ codigo, titulo, clienteId: sel.valor().clienteId, modalidade: $('[name=modalidade]', m.el).value, bdi: bdi.v, bdiRotulo: p.bdiRotulo, etapas: p.etapas }, imp, p.impostoRotulo ? { impostoRotulo: p.impostoRotulo } : {}, p.observacoes ? { observacoes: p.observacoes } : {}));
             m.fechar();
             location.hash = `#/orcamentos/${id}`;
             ui.toast('Planilha importada.');
