@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.25';
+  const VERSAO = '1.4.26';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -516,7 +516,7 @@ window.Sis = (function () {
         if (!t && !aoFocar) { fechar(); return; }
         itens = fonte(t).slice(0, 6);
         if (!itens.length) { fechar(); return; }
-        caixa.innerHTML = itens.map((it, i) => `<button type="button" class="sug ${it.cls || ''}" data-i="${i}" aria-selected="false"><span class="n">${it.html || ui.realce(it.titulo, t)}</span>${it.sub ? `<span class="e">${ui.realce(it.sub, t)}</span>` : ''}</button>`).join('');
+        caixa.innerHTML = itens.map((it, i) => `<button type="button" class="sug ${it.cls || ''}" data-i="${i}" aria-selected="false"><span class="n">${it.html || `<span>${ui.realce(it.titulo, t)}</span>`}</span>${it.sub ? `<span class="e">${ui.realce(it.sub, t)}</span>` : ''}</button>`).join('');
         caixa.hidden = false;
         marcado = -1;
       }

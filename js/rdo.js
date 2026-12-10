@@ -1761,7 +1761,7 @@
       sub: novo ? 'Depois de salvar, o sistema mostra o código de acesso para você mandar.' : `Usuário ${esc(a.usuario)}${a.perfil === 'cliente' ? ` · ${esc(a.nome)}` : ''}`,
       corpo: `<div class="grid2">
         <label class="f req span2" data-q="pessoa"><span>Nome</span><input class="inp" name="nome" value="${esc(a.nome)}" placeholder="Ex.: Matheus Villa Nova" ${novo && a.perfil !== 'cliente' ? 'autofocus' : ''}></label>
-        <label class="f" data-q="pessoa"><span data-q="funcao-rot">Função</span><input class="inp" name="funcao" value="${esc(a.funcao)}" placeholder="Ex.: Assistente de engenharia"></label>
+        <label class="f" data-q="pessoa"><span data-q="funcao-rot">Função</span><div class="sugere"><input class="inp" name="funcao" value="${esc(a.funcao)}" placeholder="Ex.: Assistente de engenharia" autocomplete="off"><div class="lista-sug" data-q="emp-sug" hidden></div></div></label>
         <label class="f" data-q="reg"><span>Registro profissional (opcional)</span><input class="inp" name="registro" value="${esc(a.registro)}" placeholder="Ex.: CREA-BA 000000000-0"></label>
         ${novo ? `<label class="f req span2"><span>Usuário (para entrar)</span><input class="inp" name="usuario" value="" autocapitalize="off" spellcheck="false" placeholder="Ex.: matheus.villanova"><small class="muted" data-q="us-dica">Letras minúsculas, números e ponto, sem espaço. Não dá para mudar depois.</small></label>` : ''}
       </div>
@@ -1784,7 +1784,28 @@
           $('[data-q=obras-rot]', m).textContent = p === 'cliente' ? 'Outras obras liberadas (avulsas)' : 'Obras liberadas';
           sugerir();
         };
-        $$('[name=perfil]', m).forEach((r) => r.addEventListener('change', verPerfil)); verPerfil();
+        // construtora e condomínio: o nome vem da obra marcada e a lista sugere o cadastro de clientes (condomínio)
+        // ou as construtoras das obras fiscalizadas
+        const perfilAgora = () => ($('[name=perfil]:checked', m) || {}).value;
+        const emp = $('[name=funcao]', m);
+        const daObra = () => {
+          const p = perfilAgora(); if (!ehFiscal(p) || emp.value.trim()) return;
+          const id = ($('[name=fis]:checked', m) || {}).value, o = id && fis.find((x) => x.id === id);
+          if (o) emp.value = (p === 'condominio' ? o.condominio : o.construtora) || '';
+        };
+        ui.sugestoes(emp, $('[data-q=emp-sug]', m), (t) => {
+          const p = perfilAgora();
+          if (p === 'condominio') {
+            const cad = Sis.clientes && Sis.clientes.buscar ? Sis.clientes.buscar(t).map((c) => ({ titulo: c.nome, sub: c.endereco || 'cadastro de clientes' })) : [];
+            const ob = fis.map((o) => o.condominio).filter((n) => n && norm(n).includes(t) && !cad.some((c) => c.titulo === n)).map((n) => ({ titulo: n, sub: 'obra fiscalizada' }));
+            return cad.concat(ob);
+          }
+          if (p === 'construtora') return [...new Set(fis.map((o) => o.construtora).filter(Boolean))].filter((n) => norm(n).includes(t)).map((n) => ({ titulo: n, sub: 'construtora de obra fiscalizada' }));
+          return [];
+        }, (it) => { emp.value = it.titulo; });
+        $$('[name=fis]', m).forEach((c) => c.addEventListener('change', daObra));
+        $$('[name=perfil]', m).forEach((r) => r.addEventListener('change', () => { if (ehFiscal(perfilAgora())) { const outro = perfilAgora() === 'condominio' ? 'construtora' : 'condominio'; const id = ($('[name=fis]:checked', m) || {}).value, o = id && fis.find((x) => x.id === id); if (o && emp.value.trim() === (o[outro] || '').trim()) emp.value = ''; } daObra(); }));
+        $$('[name=perfil]', m).forEach((r) => r.addEventListener('change', verPerfil)); verPerfil(); daObra();
         if (us) {
           nome.addEventListener('input', sugerir);
           us.addEventListener('input', () => { usuarioMexido = true; us.value = us.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''); });
