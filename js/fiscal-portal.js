@@ -3,9 +3,9 @@
    Portal da fiscalização: o que a construtora e o condomínio
    veem ao entrar com usuário e senha (o mesmo endereço do portal).
    Veem as ocorrências das obras liberadas, escrevem observações
-   com fotos e, só a construtora, marcam como corrigida com a
-   assinatura (data e hora do servidor). Abrir, encerrar e reabrir
-   é só com a Souza Engenharia. O banco confere tudo (fis_area e
+   com fotos e, só a construtora, registram a visita e a conclusão
+   com a assinatura (data e hora do servidor). Abrir, dar baixa e
+   reabrir é só com a Souza Engenharia. O banco confere tudo (fis_area e
    fis_movimento); as fotos passam pelo Storage até irem para o Drive.
    ========================================================= */
 window.FiscalPortal = (function () {
@@ -61,7 +61,7 @@ window.FiscalPortal = (function () {
       <div class="pagehead"><div><h1>Ocorrências da fiscalização</h1><p>${esc([eu.empresa, F.PERFIL[eu.perfil]].filter(Boolean).join(' · '))}</p></div></div>
       ${os.length ? `<div class="fs-obras">${os.map((o) => { const n = F.contagem(o.ocorrencias, o.movs); return `<a class="card fs-obra" href="#/f/${enc(o.id)}"><div class="fs-obra-t"><b>${esc(o.nome)}</b></div>
           <small>${esc([o.condominio, o.construtora].filter(Boolean).join(' · ') || ' ')}</small>
-          <div class="fs-obra-n">${n.aberta ? `<span class="fs-chip fs-aberta">${n.aberta} ${n.aberta === 1 ? 'aberta' : 'abertas'}</span>` : ''}${n.corrigida ? `<span class="fs-chip fs-corrigida">${n.corrigida} aguardando vistoria</span>` : ''}${n.encerrada ? `<span class="fs-chip fs-encerrada">${n.encerrada} ${n.encerrada === 1 ? 'encerrada' : 'encerradas'}</span>` : ''}${!n.total ? '<span class="small muted">Nenhuma ocorrência</span>' : ''}</div></a>`; }).join('')}</div>`
+          <div class="fs-obra-n">${n.aberta ? `<span class="fs-chip fs-aberta">${n.aberta} ${n.aberta === 1 ? 'aberta' : 'abertas'}</span>` : ''}${n.visita ? `<span class="fs-chip fs-visita">${n.visita} com visita feita</span>` : ''}${n.corrigida ? `<span class="fs-chip fs-corrigida">${n.corrigida} aguardando baixa</span>` : ''}${n.encerrada ? `<span class="fs-chip fs-encerrada">${n.encerrada} ${n.encerrada === 1 ? 'baixada' : 'baixadas'}</span>` : ''}${!n.total ? '<span class="small muted">Nenhuma ocorrência</span>' : ''}</div></a>`; }).join('')}</div>`
         : '<div class="card"><div class="empty"><b>Nenhuma obra liberada para este acesso</b>Fale com a Souza Engenharia.</div></div>'}</div>`;
     window.scrollTo(0, 0);
   }
@@ -73,7 +73,7 @@ window.FiscalPortal = (function () {
       <span class="fs-oc-s">${F.chipSit(s.sit, true)}<small>${esc(F.dataHora(F.ultimaAtividade(c, ms)).split(' às ')[0])}</small></span>${ic('dir')}</a>`;
   };
   function telaObra(o) {
-    if (est.obraVista !== o.id) { est.obraVista = o.id; est.filtro = ehConstrutora() ? 'aberta' : 'todas'; est.busca = ''; est.unidade = ''; }
+    if (est.obraVista !== o.id) { est.obraVista = o.id; est.filtro = 'todas'; est.busca = ''; est.unidade = ''; }
     const ocs = o.ocorrencias || [], n = F.contagem(ocs, o.movs);
     const norm = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
     const lista = ocs.filter((c) => {
@@ -85,9 +85,9 @@ window.FiscalPortal = (function () {
     $('#app').innerHTML = `<div class="pt pt-fis">${topo()}
       <div class="ob-topo">${obras().length > 1 ? `<a class="btn icon" href="#/" aria-label="Voltar">${ic('esq')}</a>` : ''}
         <div class="tit"><b>${esc(o.nome)}</b><span>${esc([o.condominio, o.construtora].filter(Boolean).join(' · ') || 'Fiscalização Souza Engenharia')}</span></div></div>
-      <div class="fs-kpis"><div class="fs-k fs-k-aberta"><span>Abertas</span><b>${n.aberta}</b></div><div class="fs-k fs-k-corrigida"><span>Aguardando vistoria</span><b>${n.corrigida}</b></div><div class="fs-k fs-k-encerrada"><span>Encerradas</span><b>${n.encerrada}</b></div><div class="fs-k"><span>Total</span><b>${n.total}</b></div></div>
+      <div class="fs-kpis"><div class="fs-k fs-k-aberta"><span>Abertas</span><b>${n.aberta}</b></div><div class="fs-k fs-k-visita"><span>Visita feita</span><b>${n.visita}</b></div><div class="fs-k fs-k-corrigida"><span>Aguardando baixa</span><b>${n.corrigida}</b></div><div class="fs-k fs-k-encerrada"><span>Baixadas</span><b>${n.encerrada}</b></div></div>
       <section class="card"><div class="hd"><div><h3>Ocorrências</h3>${est.unidade ? `<p>Só ${esc(F.nomeUnidade(o, est.unidade))} · <a href="#" data-f="unidade" data-u="">ver todas</a></p>` : ''}</div></div><div class="bd">
-        <div class="fs-filtros">${chipF('todas', 'Todas', n.total)}${chipF('aberta', 'Abertas', n.aberta)}${chipF('corrigida', 'Aguardando vistoria', n.corrigida)}${chipF('encerrada', 'Encerradas', n.encerrada)}
+        <div class="fs-filtros">${chipF('todas', 'Todas', n.total)}${chipF('aberta', 'Abertas', n.aberta)}${chipF('visita', 'Visita feita', n.visita)}${chipF('corrigida', 'Aguardando baixa', n.corrigida)}${chipF('encerrada', 'Baixadas', n.encerrada)}
           <input class="inp fs-busca" type="search" placeholder="Buscar unidade ou texto" value="${esc(est.busca)}" data-f-busca></div>
         <div class="fs-ocs">${lista.length ? lista.map((c) => linhaOc(o, c)).join('') : `<p class="small muted">${ocs.length ? 'Nenhuma ocorrência neste filtro.' : 'Nenhuma ocorrência aberta nesta obra.'}</p>`}</div></div></section>
       <section class="card"><div class="hd"><div><h3>Unidades</h3><p>Toque numa unidade para ver só as ocorrências dela.</p></div></div><div class="bd">${F.htmlMapa(o, ocs, o.movs, { attr: (u) => `data-f="unidade" data-u="${esc(u.id)}"` })}</div></section>
@@ -100,18 +100,18 @@ window.FiscalPortal = (function () {
     const c = (o.ocorrencias || []).find((x) => x.id === cid);
     if (!c) { location.replace('#/f/' + enc(o.id)); return; }
     const ms = F.movsDe(o.movs, c.id), s = F.situacao(ms);
-    const podeMarcar = ehConstrutora() && s.sit === 'aberta';
+    const acao = ehConstrutora() ? { aberta: ['visita', 'Registrar visita', 'visita'], visita: ['corrigida', 'Marcar como concluída', 'check'] }[s.sit] : null;
     $('#app').innerHTML = `<div class="pt pt-fis">${topo()}
       <div class="ob-topo"><a class="btn icon" href="#/f/${enc(o.id)}" aria-label="Voltar">${ic('esq')}</a>
         <div class="tit"><b>Ocorrência nº ${F.p3(c.numero)}</b><span>${esc(o.nome)}</span></div></div>
-      ${s.reaberta ? `<div class="fs-banner fs-aberta">${ic('reabrir')}<span><b>A fiscalização não aprovou a correção.</b> ${esc(s.mov.texto || '')}</span></div>` : ''}
-      ${s.sit === 'corrigida' ? `<div class="fs-banner fs-corrigida">${ic('selo')}<span><b>Marcada como corrigida</b> por ${esc(s.mov.assinatura)} em ${esc(F.dataHora(s.mov.em))}. Aguardando a vistoria da Souza Engenharia.</span></div>` : ''}
-      ${s.sit === 'encerrada' ? `<div class="fs-banner fs-encerrada">${ic('selo')}<span><b>Ocorrência encerrada pela fiscalização</b> em ${esc(F.dataHora(s.mov.em))}.</span></div>` : ''}
+      ${s.reaberta ? `<div class="fs-banner fs-aberta">${ic('reabrir')}<span><b>A fiscalização não aprovou a conclusão.</b> ${esc(s.mov.texto || '')}</span></div>` : ''}
+      ${s.sit === 'corrigida' ? `<div class="fs-banner fs-corrigida">${ic('selo')}<span><b>Concluída</b> por ${esc(s.mov.assinatura)} em ${esc(F.dataHora(s.mov.em))}. Aguardando a baixa da Souza Engenharia.</span></div>` : ''}
+      ${s.sit === 'encerrada' ? `<div class="fs-banner fs-encerrada">${ic('selo')}<span><b>Baixa dada pela fiscalização</b> em ${esc(F.dataHora(s.mov.em))}.</span></div>` : ''}
       <section class="card fs-oc-card"><div class="bd">
         <div class="fs-oc-cab"><div><span class="fs-oc-u">${esc(F.nomeUnidade(o, c.unidade))}</span>${c.local ? `<span class="fs-oc-l">${esc(c.local)}</span>` : ''}</div>${F.chipSit(s.sit)}</div>
+        ${F.htmlEtapas(c, ms)}
         <p class="fs-desc">${esc(c.descricao)}</p>${F.htmlFotos(c.fotos)}
-        <p class="small muted">Aberta em ${esc(dataBR(c.data))} pela fiscalização da Souza Engenharia</p>
-        ${s.sit === 'encerrada' ? '' : `<div class="actions fs-acoes"><button class="btn" data-f="obs" data-id="${esc(c.id)}">${ic('obs')}Escrever observação</button>${podeMarcar ? `<button class="btn primary" data-f="corrigida" data-id="${esc(c.id)}">${ic('check')}Marcar como corrigida</button>` : ''}</div>`}</div></section>
+        ${s.sit === 'encerrada' ? '' : `<div class="actions fs-acoes">${acao ? `<button class="btn primary" data-f="${acao[0]}" data-id="${esc(c.id)}">${ic(acao[2])}${acao[1]}</button>` : ''}<button class="btn" data-f="obs" data-id="${esc(c.id)}">${ic('obs')}Escrever observação</button></div>`}</div></section>
       <section class="card"><div class="hd"><div><h3>Histórico</h3></div></div><div class="bd">${F.htmlHistorico(c, ms)}</div></section>
     </div>`;
     window.scrollTo(0, 0);
@@ -119,28 +119,32 @@ window.FiscalPortal = (function () {
 
   /* ---------- observação e "corrigida" ---------- */
   function modalRegistro(o, c, acao) {
-    const corr = acao === 'corrigida', eu = (est.area && est.area.eu) || {};
+    const corr = acao === 'corrigida', vis = acao === 'visita', assina = corr || vis, eu = (est.area && est.area.eu) || {};
+    const hoje = R.isoData ? R.isoData(new Date()) : new Date().toISOString().slice(0, 10);
     const novos = [];
     ui.abrirModal({
-      titulo: corr ? `Marcar a ocorrência nº ${F.p3(c.numero)} como corrigida` : `Observação na ocorrência nº ${F.p3(c.numero)}`,
+      titulo: corr ? `Marcar a ocorrência nº ${F.p3(c.numero)} como concluída` : vis ? `Visita na ocorrência nº ${F.p3(c.numero)}` : `Observação na ocorrência nº ${F.p3(c.numero)}`,
       sub: esc(`${F.nomeUnidade(o, c.unidade)}${c.local ? ' · ' + c.local : ''}`),
-      corpo: `<label class="f"><span>${corr ? 'O que foi feito (opcional)' : 'Observação'}</span><textarea class="inp" name="texto" rows="4"></textarea></label>
+      corpo: `${vis ? `<label class="f req"><span>Data da visita</span><input class="inp" type="date" name="dataVisita" value="${hoje}" max="${hoje}"></label>` : ''}
+        <label class="f"><span>${corr ? 'O que foi feito (opcional)' : vis ? 'O que foi verificado (opcional)' : 'Observação'}</span><textarea class="inp" name="texto" rows="4"></textarea></label>
         <div class="f"><span>${corr ? 'Fotos do reparo' : 'Fotos'}</span><div class="fs-fotos-in"><div class="fs-minis" data-q="minis"></div>
           <label class="btn sm fs-add-foto">${ic('foto')}Adicionar fotos<input type="file" accept="image/*" multiple data-q="fotos" hidden></label></div></div>
-        ${corr ? `<label class="f req"><span>Assinatura (nome de quem atesta a correção)</span><input class="inp" name="assinatura" value="${esc(eu.nome || '')}" autocomplete="name"></label>
-          <label class="chk fs-decl"><input type="checkbox" name="declaro"> <span>Declaro que a correção desta ocorrência foi executada.</span></label>
-          <p class="fs-quando">${ic('relogio')}A data e a hora ficam registradas no envio. Depois disso, só a Souza Engenharia encerra a ocorrência, após a vistoria.</p>` : ''}`,
+        ${assina ? `<label class="f req"><span>Assinatura (${corr ? 'nome de quem atesta a conclusão' : 'nome de quem fez a visita'})</span><input class="inp" name="assinatura" value="${esc(eu.nome || '')}" autocomplete="name"></label>` : ''}
+        ${corr ? '<label class="chk fs-decl"><input type="checkbox" name="declaro"> <span>Declaro que a correção desta ocorrência foi executada.</span></label>' : ''}
+        ${assina ? `<p class="fs-quando">${ic('relogio')}A data e a hora ficam registradas no envio.${corr ? ' Depois disso, só a Souza Engenharia dá a baixa na ocorrência.' : ''}</p>` : ''}`,
       aoAbrir: (el) => {
         const inp = $('[data-q=fotos]', el), minis = $('[data-q=minis]', el);
         const pintar = () => { minis.innerHTML = novos.map((f, i) => `<span class="fs-mini"><img src="${esc(f.url)}" alt=""><button type="button" data-tira="${i}" aria-label="Tirar">×</button></span>`).join(''); };
         inp.addEventListener('change', () => { [...inp.files].slice(0, 12 - novos.length).forEach((f) => novos.push({ f, url: URL.createObjectURL(f) })); inp.value = ''; pintar(); });
         minis.addEventListener('click', (e) => { const b = e.target.closest('[data-tira]'); if (b) { novos.splice(+b.dataset.tira, 1); pintar(); } });
       },
-      botoes: [{ rot: 'Cancelar' }, { rot: corr ? 'Marcar como corrigida' : 'Enviar', classe: 'primary', acao: async (m) => {
+      botoes: [{ rot: 'Cancelar' }, { rot: corr ? 'Marcar como concluída' : vis ? 'Registrar a visita' : 'Enviar', classe: 'primary', acao: async (m) => {
         const texto = $('[name=texto]', m.el).value.trim();
-        const ass = corr ? $('[name=assinatura]', m.el).value.trim() : '';
-        if (!corr && !texto && !novos.length) { $('[name=texto]', m.el).classList.add('erro'); return; }
-        if (corr && !ass) { $('[name=assinatura]', m.el).classList.add('erro'); ui.toast('Assine com o nome de quem atesta a correção.'); return; }
+        const ass = assina ? $('[name=assinatura]', m.el).value.trim() : '';
+        const dataVisita = vis ? $('[name=dataVisita]', m.el).value : '';
+        if (!assina && !texto && !novos.length) { $('[name=texto]', m.el).classList.add('erro'); return; }
+        if (assina && !ass) { $('[name=assinatura]', m.el).classList.add('erro'); ui.toast('Assine com o seu nome.'); return; }
+        if (vis && !dataVisita) { $('[name=dataVisita]', m.el).classList.add('erro'); return; }
         if (corr && !$('[name=declaro]', m.el).checked) { ui.toast('Marque a declaração de que a correção foi executada.'); return; }
         if (!navigator.onLine) { ui.toast('Sem internet. Conecte-se para enviar.'); return; }
         const bt = $('.mf .primary', m.el), rot = bt.textContent; bt.disabled = true;
@@ -156,11 +160,11 @@ window.FiscalPortal = (function () {
             fotos.push({ id, path });
           }
           bt.textContent = 'Registrando…';
-          await est.s.rpc('fis_movimento', { p: { ocorrencia: c.id, acao, texto, fotos, assinatura: ass } });
+          await est.s.rpc('fis_movimento', { p: { ocorrencia: c.id, acao, texto, fotos, assinatura: ass, dataVisita } });
           await carregar();
         } catch (e) { bt.disabled = false; bt.textContent = rot; ui.alerta({ titulo: 'Não foi possível registrar', msg: e.message }); return; }
         m.fechar();
-        ui.toast(corr ? 'Marcada como corrigida. A Souza Engenharia faz a vistoria e encerra.' : 'Observação registrada.');
+        ui.toast(corr ? 'Marcada como concluída. A Souza Engenharia confere e dá a baixa.' : vis ? 'Visita registrada.' : 'Observação registrada.');
         rota();
       } }],
     });
@@ -188,7 +192,7 @@ window.FiscalPortal = (function () {
     else if (a === 'recarregar') { e.preventDefault(); iniciar(est.s); }
     else if (a === 'filtro' && o) { est.filtro = b.dataset.v; telaObra(o); }
     else if (a === 'unidade' && o) { e.preventDefault(); est.unidade = b.dataset.u; if (b.dataset.u) est.filtro = 'todas'; telaObra(o); if (b.dataset.u) { const l = $('.fs-ocs'); if (l) l.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }
-    else if ((a === 'obs' || a === 'corrigida') && o) { const c = (o.ocorrencias || []).find((x) => x.id === b.dataset.id); if (c) modalRegistro(o, c, a); }
+    else if ((a === 'obs' || a === 'corrigida' || a === 'visita') && o) { const c = (o.ocorrencias || []).find((x) => x.id === b.dataset.id); if (c) modalRegistro(o, c, a); }
   });
   window.addEventListener('hashchange', () => { if (est.s && est.area) rota(); });
   // voltou para a aba: busca o que mudou (a fiscalização pode ter encerrado ou reaberto)

@@ -23,26 +23,37 @@ window.Fiscal = (function () {
     reabrir: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
     abrir: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
     foto: '<path d="M4 8a2 2 0 0 1 2-2h1.5l1.5-2h6l1.5 2H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/>',
+    visita: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5.5h4V20"/>',
     predio: '<path d="M3 21h18M9 8h1M9 12h1M9 16h1M14 8h1M14 12h1M14 16h1"/><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"/>',
   };
 
   /* ---------------- situação ---------------- */
-  // aberta (ou reaberta) → corrigida (construtora) → encerrada (só a fiscalização)
+  // etapas: aberta → visita feita → concluída (construtora ou fiscalização) → baixa (só a fiscalização).
+  // Os nomes internos continuam: "corrigida" é a conclusão e "encerrada" é a baixa.
   const SIT = {
     aberta: { rot: 'Aberta', cls: 'fs-aberta' },
-    corrigida: { rot: 'Corrigida, aguardando vistoria', curto: 'Aguardando vistoria', cls: 'fs-corrigida' },
-    encerrada: { rot: 'Encerrada', cls: 'fs-encerrada' },
+    visita: { rot: 'Visita feita', cls: 'fs-visita' },
+    corrigida: { rot: 'Concluída, aguardando a baixa', curto: 'Aguardando baixa', cls: 'fs-corrigida' },
+    encerrada: { rot: 'Baixa dada', curto: 'Baixada', cls: 'fs-encerrada' },
   };
+  const ETAPAS = [['aberta', 'Aberta'], ['visita', 'Visita feita'], ['corrigida', 'Concluída'], ['encerrada', 'Baixa da fiscalização']];
   const PERFIL = { construtora: 'Construtora', condominio: 'Condomínio', master: 'Fiscalização' };
-  const ehSituacao = (a) => a === 'corrigida' || a === 'encerrada' || a === 'reaberta';
+  const ehSituacao = (a) => a === 'visita' || a === 'corrigida' || a === 'encerrada' || a === 'reaberta';
   const ordemEm = (a, b) => String(a.em || '').localeCompare(String(b.em || ''));
   /** Histórico de uma ocorrência, do mais antigo para o mais novo. */
   const movsDe = (movs, ocId) => (movs || []).filter((m) => m.ocorrencia === ocId).sort(ordemEm);
-  /** Situação atual: a última marcação de situação do histórico. */
+  /** Situação atual pelo histórico. Reaberta volta para "visita feita" (se já houve visita) ou para "aberta". */
   function situacao(ms) {
-    let s = 'aberta', ult = null, reaberta = false;
-    (ms || []).forEach((m) => { if (!ehSituacao(m.acao)) return; s = m.acao === 'reaberta' ? 'aberta' : m.acao; reaberta = m.acao === 'reaberta'; ult = m; });
-    return { sit: s, mov: ult, reaberta };
+    let s = 'aberta', ult = null, reaberta = false, visitou = false;
+    const marca = {};
+    (ms || []).forEach((m) => {
+      if (!ehSituacao(m.acao)) return;
+      if (m.acao === 'visita') visitou = true;
+      if (m.acao === 'reaberta') { s = visitou ? 'visita' : 'aberta'; reaberta = true; delete marca.corrigida; delete marca.encerrada; }
+      else { s = m.acao; reaberta = false; marca[m.acao] = m; }
+      ult = m;
+    });
+    return { sit: s, mov: ult, reaberta, marca };
   }
   const chipSit = (s, curto) => `<span class="fs-chip ${SIT[s].cls}">${esc(curto && SIT[s].curto ? SIT[s].curto : SIT[s].rot)}</span>`;
 
@@ -92,28 +103,41 @@ window.Fiscal = (function () {
   const autor = (m) => (m.perfil === 'master' ? `${m.nome || 'Fiscalização'}` : `${m.nome || PERFIL[m.perfil] || ''}${m.empresa ? ` · ${m.empresa}` : ''}`);
   const ACOES = {
     obs: { ic: 'obs', tit: 'Observação' },
-    corrigida: { ic: 'check', tit: 'Marcada como corrigida' },
-    encerrada: { ic: 'selo', tit: 'Ocorrência encerrada' },
-    reaberta: { ic: 'reabrir', tit: 'Correção não aprovada, ocorrência reaberta' },
+    visita: { ic: 'visita', tit: 'Visita feita' },
+    corrigida: { ic: 'check', tit: 'Concluída' },
+    encerrada: { ic: 'selo', tit: 'Baixa da fiscalização' },
+    reaberta: { ic: 'reabrir', tit: 'Conclusão não aprovada, ocorrência reaberta' },
   };
+  const assinado = (m) => `Assinado por <b>${esc(m.assinatura)}</b>${m.perfil !== 'master' ? ` (${esc(m.empresa || PERFIL[m.perfil] || '')})` : ''} em ${esc(dataHora(m.em))}`;
+  /** Faixa com as 4 etapas: quem marcou e quando. */
+  function htmlEtapas(oc, ms) {
+    const s = situacao(ms), ordem = ETAPAS.map((e) => e[0]), atual = ordem.indexOf(s.sit);
+    return `<ol class="fs-etapas">${ETAPAS.map(([k, rot], i) => {
+      const feita = i <= atual, m = k === 'aberta' ? null : s.marca[k];
+      const quem = k === 'aberta' ? `${esc(dataBR(oc.data))}${oc.abertaPor ? ` · ${esc(oc.abertaPor)}` : ''}`
+        : feita && m ? `${esc(dataHora(m.em))}<br>${esc(m.assinatura || m.nome || '')}${m.perfil && m.perfil !== 'master' ? ` · ${esc(m.empresa || PERFIL[m.perfil])}` : ''}` : '';
+      return `<li class="fs-et ${feita ? 'feita' : ''} ${i === atual ? 'atual' : ''}"><span class="fs-et-b">${feita ? ICO(IC.check) : i + 1}</span><span class="fs-et-t"><b>${rot}</b>${quem ? `<small>${quem}</small>` : ''}</span></li>`;
+    }).join('')}</ol>${s.reaberta ? `<p class="fs-et-re">${ICO(IC.reabrir)}Reaberta em ${esc(dataHora(s.mov.em))}: a conclusão não foi aprovada.</p>` : ''}`;
+  }
   /** Linha do tempo: a abertura e cada registro, com a assinatura de quem marcou a situação. */
   function htmlHistorico(oc, ms) {
     const ab = `<li class="fs-ev fs-ev-abre"><span class="fs-ev-ic">${ICO(IC.abrir)}</span><div class="fs-ev-c">
         <div class="fs-ev-h"><b>Ocorrência aberta</b><span>${esc(oc.abertaPor || 'Fiscalização')} · ${esc(dataBR(oc.data) || dataHora(oc.criadoEm))}</span></div></div></li>`;
     return `<ol class="fs-hist">${ab}${(ms || []).map((m) => {
       const a = ACOES[m.acao] || ACOES.obs;
-      const ass = (m.acao === 'corrigida' || m.acao === 'encerrada') && m.assinatura
-        ? `<div class="fs-ass">${ICO(IC.selo)}<span>Assinado por <b>${esc(m.assinatura)}</b>${m.perfil !== 'master' ? ` (${esc(m.empresa || PERFIL[m.perfil] || '')})` : ''} em ${esc(dataHora(m.em))}</span></div>` : '';
+      const ass = (m.acao === 'visita' || m.acao === 'corrigida' || m.acao === 'encerrada') && m.assinatura
+        ? `<div class="fs-ass">${ICO(IC.selo)}<span>${assinado(m)}</span></div>` : '';
+      const dv = m.acao === 'visita' && m.dataVisita ? `<p class="fs-ev-t">Visita em ${esc(dataBR(m.dataVisita))}.</p>` : '';
       return `<li class="fs-ev fs-ev-${esc(m.acao)} fs-p-${esc(m.perfil || '')}"><span class="fs-ev-ic">${ICO(IC[a.ic])}</span><div class="fs-ev-c">
         <div class="fs-ev-h"><b>${a.tit}</b><span>${esc(autor(m))} · ${esc(dataHora(m.em))}</span></div>
-        ${m.texto ? `<p class="fs-ev-t">${esc(m.texto)}</p>` : ''}${htmlFotos(m.fotos)}${ass}</div></li>`;
+        ${dv}${m.texto ? `<p class="fs-ev-t">${esc(m.texto)}</p>` : ''}${htmlFotos(m.fotos)}${ass}</div></li>`;
     }).join('')}</ol>`;
   }
 
   /* ---------------- mapa das unidades ---------------- */
   /** Situação que pinta a unidade: aberta pesa mais que aguardando vistoria, que pesa mais que encerrada. */
   function resumoUnidades(ocs, movs) {
-    const PESO = { aberta: 3, corrigida: 2, encerrada: 1 };
+    const PESO = { aberta: 4, visita: 3, corrigida: 2, encerrada: 1 };
     const m = new Map();
     (ocs || []).forEach((c) => {
       const s = situacao(movsDe(movs, c.id)).sit;
@@ -138,16 +162,16 @@ window.Fiscal = (function () {
     }).join('');
     const ex = us.filter((u) => u.extra);
     return `<div class="fs-mapa">${blocos}${ex.length ? `<div class="fs-torre fs-extras"><h4>Outras unidades</h4><div class="fs-and-u">${ex.map(cel).join('')}</div></div>` : ''}</div>
-      <div class="fs-leg"><span><i class="fs-u-aberta"></i>Aberta</span><span><i class="fs-u-corrigida"></i>Aguardando vistoria</span><span><i class="fs-u-encerrada"></i>Encerrada</span><span><i></i>Sem ocorrência</span></div>`;
+      <div class="fs-leg"><span><i class="fs-u-aberta"></i>Aberta</span><span><i class="fs-u-visita"></i>Visita feita</span><span><i class="fs-u-corrigida"></i>Aguardando baixa</span><span><i class="fs-u-encerrada"></i>Baixada</span><span><i></i>Sem ocorrência</span></div>`;
   }
 
   /** Contagem por situação. */
   function contagem(ocs, movs) {
-    const c = { aberta: 0, corrigida: 0, encerrada: 0, total: (ocs || []).length };
+    const c = { aberta: 0, visita: 0, corrigida: 0, encerrada: 0, total: (ocs || []).length };
     (ocs || []).forEach((o) => { c[situacao(movsDe(movs, o.id)).sit]++; });
     return c;
   }
   const ultimaAtividade = (oc, ms) => (ms && ms.length ? ms[ms.length - 1].em : oc.criadoEm || oc.data);
 
-  return { IC, ICO, SIT, PERFIL, p3, dataHora, movsDe, situacao, chipSit, unidades, nomeUnidade, torresDe, andaresDe, aptosNoAndar, letra, fotoSrc, fotoAbrir, htmlFotos, htmlHistorico, htmlMapa, contagem, ultimaAtividade, autor };
+  return { IC, ICO, SIT, PERFIL, p3, dataHora, movsDe, situacao, chipSit, unidades, nomeUnidade, torresDe, andaresDe, aptosNoAndar, letra, fotoSrc, fotoAbrir, htmlFotos, htmlHistorico, htmlEtapas, htmlMapa, assinado, contagem, ultimaAtividade, autor };
 })();

@@ -104,16 +104,16 @@
     return a;
   }
 
-  /** Fiscalização: ocorrências que a construtora marcou como corrigidas e esperam a sua vistoria. */
+  /** Fiscalização: ocorrências concluídas que esperam a sua baixa. */
   function areaFis() {
     const l = Sis.fiscalVistorias ? Sis.fiscalVistorias() : null;
     if (!l) return null;
     const a = { id: 'fis', nome: 'Fiscalização', ic: 'prancheta', rota: '#/fiscalizacao', rotaTxt: 'Abrir', nivel: null, corpo: '' };
     if (!l.length) return a;
     a.nivel = 'media';
-    a.titulo = pl(l.length, 'ocorrência aguardando vistoria', 'ocorrências aguardando vistoria');
-    a.detalhe = `A construtora marcou como corrigida. ${nomes(l.map((x) => x.obra))}`;
-    a.corpo = `<div class="subt"><span>Corrigidas pela construtora</span></div>${l.slice(0, 6).map((x) => `<a class="lin ini-link" href="#/fiscalizacao/${esc(x.obraId)}/o/${esc(x.id)}">
+    a.titulo = pl(l.length, 'ocorrência aguardando a sua baixa', 'ocorrências aguardando a sua baixa');
+    a.detalhe = `Concluídas. ${nomes(l.map((x) => x.obra))}`;
+    a.corpo = `<div class="subt"><span>Concluídas, aguardando a baixa</span></div>${l.slice(0, 6).map((x) => `<a class="lin ini-link" href="#/fiscalizacao/${esc(x.obraId)}/o/${esc(x.id)}">
         <span class="ini-rdo-n n">nº ${esc(String(x.numero).padStart(3, '0'))}</span>
         <div class="ini-tx"><div class="tit">${esc(x.unidade)}</div><div class="sub">${esc(x.obra)}${x.por ? `, ${esc(x.por)}` : ''}</div></div>
         <div class="dir sub n">${esc(dataBR(String(x.em).slice(0, 10)))}</div>${icone('dir', 'ini-seta')}</a>`).join('')}
