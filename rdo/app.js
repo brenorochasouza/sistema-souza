@@ -3,7 +3,8 @@
    Entrada do Diário de obra (/rdo) para a equipe e os clientes.
    Cada pessoa entra com usuário e senha (ou o código de acesso).
    - engenharia (e o master): o editor do Diário de obra (rdo.js);
-   - cliente: a visão de consulta dos diários aprovados (portal.js).
+   - cliente: a visão de consulta dos diários aprovados (portal.js);
+   - construtora e condomínio: as ocorrências da fiscalização (fiscal-portal.js).
    Não abre nada do resto do sistema da Souza Engenharia.
    ========================================================= */
 (function () {
@@ -117,6 +118,20 @@
       });
       return;
     }
+    if (p === 'construtora' || p === 'condominio') {
+      modo = 'fiscal';
+      document.body.classList.add('portal');
+      window.FiscalPortal.iniciar({
+        rpc: async (fn, corpo) => {
+          try { return await B.rpc(fn, corpo || {}); }
+          catch (e) { throw new Error(semRede(e) ? 'Sem internet. Conecte-se para ver as ocorrências.' : e.message); }
+        },
+        enviarFoto: (path, blob) => B.enviarArquivo(path, blob, 'image/jpeg'),
+        trocarSenha: (s) => B.trocarSenha(s),
+        sair,
+      });
+      return;
+    }
     modo = 'editor';
     document.body.classList.remove('portal');
     if (!/^#\/rdo(\/|$)/.test(location.hash)) history.replaceState(null, '', '#/rdo');
@@ -136,7 +151,7 @@
     if (modo === 'login') return;
     if (!B.conectado()) { telaLogin(); return; }
     const p = B.perfil();
-    const quer = !p ? 'bloqueado' : p === 'cliente' ? 'cliente' : 'editor';
+    const quer = !p ? 'bloqueado' : p === 'cliente' ? 'cliente' : p === 'construtora' || p === 'condominio' ? 'fiscal' : 'editor';
     if (quer !== modo) abrir();
   });
 

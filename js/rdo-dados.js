@@ -7,7 +7,10 @@
    Tudo funciona sem internet e sobe quando a conexão volta.
    ========================================================= */
 window.RDOB = (function () {
-  const TAB = ['obras', 'diarios', 'aprovacoes', 'portal'];
+  const TAB = ['obras', 'diarios', 'aprovacoes', 'portal', 'ocorrencias'];
+  // tabela nova: enquanto o SQL novo não roda no Supabase, o resto sincroniza normal
+  const OPCIONAIS = ['ocorrencias'];
+  const faltaNoBanco = (t, e) => OPCIONAIS.includes(t) && (e.status === 404 || /does not exist|Could not find|schema cache|Tabela inv/i.test((e && e.message) || ''));
   const BUCKET = 'rdo-fotos';
   const ID_CONFIG = 'config';
 
@@ -114,12 +117,12 @@ window.RDOB = (function () {
   };
 
   /* ---------------- conexão com o projeto do RDO ---------------- */
-  const S = { sb: null, sessao: null, eu: null, expirada: false, online: navigator.onLine, sincronizando: false, deNovo: false, ultima: null, erro: null, ausente: false, iniciado: null };
+  const S = { sb: null, sessao: null, eu: null, expirada: false, online: navigator.onLine, sincronizando: false, deNovo: false, ultima: null, erro: null, ausente: false, iniciado: null, falta: new Set() };
   /** Login de quem entra com usuário (sem e-mail): vira um e-mail interno que nunca recebe mensagens. */
   const emailUsuario = (u) => 'rdo.' + String(u || '').trim().toLowerCase() + '@souzaengenharia.com';
   /** Perfil de quem está logado: master (você), engenharia ou cliente. Sem a resposta do banco ainda, é o master (sistema principal). */
   const perfil = () => (S.eu && Object.prototype.hasOwnProperty.call(S.eu, 'perfil') ? S.eu.perfil : 'master');
-  const chaveEu = (e) => (e ? [e.perfil, e.uid, (e.obras || []).slice().sort().join(',')].join('|') : '');
+  const chaveEu = (e) => (e ? [e.perfil, e.uid, (e.obras || []).slice().sort().join(','), (e.fiscal || []).slice().sort().join(',')].join('|') : '');
   class ErroSb extends Error { constructor(m, status) { super(m); this.status = status; } }
   const semConexao = (e) => e instanceof TypeError || (e && /Failed to fetch|NetworkError|Load failed/i.test(e.message || ''));
   const url = (p) => S.sb.url.replace(/\/+$/, '') + p;
@@ -314,7 +317,8 @@ window.RDOB = (function () {
         const lote = ids.slice(i, i + 100).map((id) => mapas[t].get(id)).filter(Boolean)
           .map((r) => ({ id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: !!r.excluido }));
         if (!lote.length) continue;
-        await req('/rest/v1/rpc/sincronizar_lote', { method: 'POST', json: { p_tabela: t, p_lote: lote } });
+        try { await req('/rest/v1/rpc/sincronizar_lote', { method: 'POST', json: { p_tabela: t, p_lote: lote } }); S.falta.delete(t); }
+        catch (e) { if (faltaNoBanco(t, e)) { S.falta.add(t); break; } throw e; }
         const ok = [];
         for (const x of lote) { const k = t + '|' + x.id; if (pend.get(k) === x.atualizado_em) { pend.delete(k); ok.push(k); } }
         await op('pend', 'readwrite', (s) => { ok.forEach((k) => s.delete(k)); });
@@ -329,7 +333,9 @@ window.RDOB = (function () {
       let desde = cursor ? new Date(Date.parse(cursor) - 120000).toISOString() : '1970-01-01T00:00:00Z';
       let maior = cursor;
       for (let pag = 0; pag < 100; pag++) {
-        const lista = await req(`/rest/v1/${t}?select=id,tipo,grupo,dados,atualizado_em,excluido,servidor_em&servidor_em=gt.${encodeURIComponent(desde)}&order=servidor_em.asc,id.asc&limit=1000`);
+        let lista;
+        try { lista = await req(`/rest/v1/${t}?select=id,tipo,grupo,dados,atualizado_em,excluido,servidor_em&servidor_em=gt.${encodeURIComponent(desde)}&order=servidor_em.asc,id.asc&limit=1000`); S.falta.delete(t); }
+        catch (e) { if (faltaNoBanco(t, e)) { S.falta.add(t); break; } throw e; }
         const salvar = [], limpos = [];
         for (const rem of lista) {
           if (!maior || Date.parse(rem.servidor_em) > Date.parse(maior)) maior = rem.servidor_em;
@@ -643,6 +649,8 @@ window.RDOB = (function () {
     ultima: () => S.ultima,
     ouvirEstado: (fn) => { estadoOuvintes.add(fn); return () => estadoOuvintes.delete(fn); },
     pendentes: () => pend.size,
+    /** A tabela ainda não existe no Supabase (falta rodar o SQL novo). */
+    falta: (t) => S.falta.has(t),
     ocupado: () => S.sincronizando,
   };
 })();

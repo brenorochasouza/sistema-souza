@@ -15,7 +15,7 @@
 
   const NIVEL = { alta: 0, media: 1, info: 2 };
   const ROT_NIVEL = { alta: 'Urgente', media: 'Atenção', info: 'Para saber' };
-  const ORDEM_BASE = ['fin', 'ren', 'rdo', 'art', 'com', 'obr', 'sis'];
+  const ORDEM_BASE = ['fin', 'ren', 'rdo', 'fis', 'art', 'com', 'obr', 'sis'];
   const pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
   const soma = (l, k) => l.reduce((a, x) => a + (+x[k] || 0), 0);
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -104,6 +104,23 @@
     return a;
   }
 
+  /** Fiscalização: ocorrências que a construtora marcou como corrigidas e esperam a sua vistoria. */
+  function areaFis() {
+    const l = Sis.fiscalVistorias ? Sis.fiscalVistorias() : null;
+    if (!l) return null;
+    const a = { id: 'fis', nome: 'Fiscalização', ic: 'prancheta', rota: '#/fiscalizacao', rotaTxt: 'Abrir', nivel: null, corpo: '' };
+    if (!l.length) return a;
+    a.nivel = 'media';
+    a.titulo = pl(l.length, 'ocorrência aguardando vistoria', 'ocorrências aguardando vistoria');
+    a.detalhe = `A construtora marcou como corrigida. ${nomes(l.map((x) => x.obra))}`;
+    a.corpo = `<div class="subt"><span>Corrigidas pela construtora</span></div>${l.slice(0, 6).map((x) => `<a class="lin ini-link" href="#/fiscalizacao/${esc(x.obraId)}/o/${esc(x.id)}">
+        <span class="ini-rdo-n n">nº ${esc(String(x.numero).padStart(3, '0'))}</span>
+        <div class="ini-tx"><div class="tit">${esc(x.unidade)}</div><div class="sub">${esc(x.obra)}${x.por ? `, ${esc(x.por)}` : ''}</div></div>
+        <div class="dir sub n">${esc(dataBR(String(x.em).slice(0, 10)))}</div>${icone('dir', 'ini-seta')}</a>`).join('')}
+      ${mais(l.length - 6, '#/fiscalizacao', `Mais ${l.length - 6}`)}`;
+    return a;
+  }
+
   /** Todo serviço da Área do cliente tem ART: lembra das que ainda estão sem o link. */
   function areaArt() {
     const l = Sis.areaCliente && Sis.areaCliente.artPendentes ? Sis.areaCliente.artPendentes() : null;
@@ -174,7 +191,7 @@
   }
 
   function areas() {
-    return [areaFin, areaRen, areaRdo, areaArt, areaCom, areaObr, areaSis].map((f) => { try { return f(); } catch (e) { console.error(e); return null; } }).filter(Boolean)
+    return [areaFin, areaRen, areaRdo, areaFis, areaArt, areaCom, areaObr, areaSis].map((f) => { try { return f(); } catch (e) { console.error(e); return null; } }).filter(Boolean)
       .sort((a, b) => ((a.nivel ? NIVEL[a.nivel] : 9) - (b.nivel ? NIVEL[b.nivel] : 9)) || ORDEM_BASE.indexOf(a.id) - ORDEM_BASE.indexOf(b.id));
   }
 

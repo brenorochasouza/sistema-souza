@@ -126,6 +126,8 @@
     if (!blob) throw new Error('Não consegui preparar a imagem.');
     return { blob, w, h };
   }
+  // a fiscalização (sistema e portal) reduz as fotos do mesmo jeito
+  window.RdoImagem = { reduzir };
 
   /* ---------------- estado ---------------- */
   const est = { filtro: 'andamento', d: null, dId: null, sujo: false, timer: null, servFoto: null, rel: { de: '', ate: '', aprovados: true, serv: '' }, obraRel: null };
@@ -1688,7 +1690,12 @@
   const PERFIS = [
     ['engenharia', 'Engenharia', 'Cria e preenche os diários e envia para a sua aprovação, com a assinatura dele. Não aprova, não reabre e não mexe no cadastro da obra.'],
     ['cliente', 'Cliente', 'Um acesso por cliente, para quem estiver na gestão (síndico, conselho, administradora). Vê os serviços, os documentos e as obras liberadas (só os diários aprovados). Não assina nem cria nada.'],
+    ['construtora', 'Construtora (fiscalização)', 'Vê as ocorrências das obras fiscalizadas liberadas, escreve observações com fotos e marca como corrigida, assinando com data e hora. Não abre nem encerra ocorrência.'],
+    ['condominio', 'Condomínio (fiscalização)', 'Vê as ocorrências das obras fiscalizadas liberadas e escreve observações com fotos. Não abre, não marca correção e não encerra.'],
   ];
+  const ehFiscal = (p) => p === 'construtora' || p === 'condominio';
+  const obrasFiscal = () => (Sis.fiscal ? Sis.fiscal.obras() : B.store.dados('ocorrencias', 'obra'));
+  const nomeObraFiscal = (id) => { const o = obrasFiscal().find((x) => x.id === id); return o ? o.nome : 'Obra excluída'; };
   const nomePerfil = (k) => (PERFIS.find((x) => x[0] === k) || [k, k])[1];
   async function carregarAcessos() {
     ACS.carregando = true; ACS.erro = '';
@@ -1719,11 +1726,11 @@
     };
     const cartao = (a) => `<div class="card r-ac ${a.ativo ? '' : 'off'}"><div class="r-ac-l">${topoCartao(a)}
         <span class="chip ${situacao(a)[1]}">${esc(situacao(a)[0])}</span></div>
-      <div class="r-ac-o">${(a.clientes || []).map((id) => `<span class="chip previsto">${icone('pasta')}${esc(nomeClienteArea(id))}</span>`).join('')}${(a.obras || []).map((id) => `<span class="chip neutro">${icone('obras')}${esc(nomeObra(id))}</span>`).join('')}${!(a.obras || []).length && !(a.clientes || []).length ? `<span class="small muted">${a.perfil === 'cliente' ? 'Nenhum cliente liberado' : 'Nenhuma obra liberada'}</span>` : ''}</div>
+      <div class="r-ac-o">${(a.clientes || []).map((id) => `<span class="chip previsto">${icone('pasta')}${esc(nomeClienteArea(id))}</span>`).join('')}${(a.obras || []).map((id) => `<span class="chip neutro">${icone('obras')}${esc(nomeObra(id))}</span>`).join('')}${(a.fiscal || []).map((id) => `<span class="chip neutro">${icone('prancheta')}${esc(nomeObraFiscal(id))}</span>`).join('')}${!(a.obras || []).length && !(a.clientes || []).length && !(a.fiscal || []).length ? `<span class="small muted">${a.perfil === 'cliente' ? 'Nenhum cliente liberado' : 'Nenhuma obra liberada'}</span>` : ''}</div>
       <div class="actions"><button class="btn sm" data-a="rdo-ac-editar" data-id="${esc(a.id)}">${icone('editar')}Editar</button><button class="btn sm" data-a="rdo-ac-codigo" data-id="${esc(a.id)}">${icone('chave')}${a.ativado ? 'Novo código' : 'Criar login'}</button>
         <button class="btn sm ghost" data-a="rdo-ac-ativo" data-id="${esc(a.id)}">${a.ativo ? 'Desativar' : 'Reativar'}</button></div></div>`;
     const grupo = (k, tit, txt) => { const l = lista.filter((a) => a.perfil === k); return `<section class="r-ac-g"><div class="r-ac-gh"><h3>${tit} <span class="r-cont">${l.length}</span></h3><p class="small muted">${txt}</p></div>
-      ${l.length ? `<div class="r-acs">${l.map(cartao).join('')}</div>` : `<div class="card"><div class="empty">${k === 'engenharia' ? 'Ninguém da engenharia ainda.' : 'Nenhum cliente ainda.'}</div></div>`}</section>`; };
+      ${l.length ? `<div class="r-acs">${l.map(cartao).join('')}</div>` : `<div class="card"><div class="empty">${k === 'engenharia' ? 'Ninguém da engenharia ainda.' : k === 'cliente' ? 'Nenhum cliente ainda.' : 'Nenhum acesso ainda. Crie pela obra, na Fiscalização.'}</div></div>`}</section>`; };
     const semHttp = (u) => u.replace(/^https?:\/\//, '').replace(/\/$/, '');
     const sub = `Todos entram em ${semHttp(URL_PORTAL)} com o usuário de cada um`;
     el.innerHTML = `${modulo ? `<div class="pagehead"><div><h1>Acessos</h1><p>${esc(sub)}</p></div>
@@ -1732,7 +1739,7 @@
         <div class="actions"><button class="btn primary" data-a="rdo-ac-novo">${icone('mais')}<span>Novo acesso</span></button></div></div>`}
       <div class="r-ac-m card"><div class="bd"><div><b>Master</b><small>Você. Pode tudo: cadastra as obras, aprova e reabre os diários e gerencia os acessos.</small></div><span class="chip ok">${esc(cfgRdo().responsavel.nome || B.conta())}</span></div></div>
       ${ACS.erro ? `<div class="r-aviso erro"><b>Não foi possível carregar os acessos</b><span>${esc(ACS.erro)}</span><button class="btn sm" data-a="rdo-ac-recarregar">Tentar de novo</button></div>` : ''}
-      ${ACS.lista === null && !ACS.erro ? '<div class="empty">Carregando os acessos…</div>' : `${grupo('engenharia', 'Engenharia', PERFIS[0][2])}${grupo('cliente', 'Clientes', PERFIS[1][2])}`}`;
+      ${ACS.lista === null && !ACS.erro ? '<div class="empty">Carregando os acessos…</div>' : `${grupo('engenharia', 'Engenharia', PERFIS[0][2])}${grupo('cliente', 'Clientes', PERFIS[1][2])}${grupo('construtora', 'Construtoras (fiscalização)', PERFIS[2][2])}${grupo('condominio', 'Condomínios (fiscalização)', PERFIS[3][2])}`}`;
   }
   A['rdo-ac-recarregar'] = () => { ACS.lista = null; ACS.erro = ''; Sis.desenhar(true); };
   /** "Matheus Villa Nova" -> "matheus.villanova" */
@@ -1742,8 +1749,11 @@
   };
   function modalAcesso(a, pre) {
     const novo = !a;
-    a = a || Object.assign({ nome: '', funcao: '', registro: '', usuario: '', perfil: 'engenharia', obras: [], clientes: [], ativo: true }, pre || {});
+    const aoSalvar = pre && pre.aoSalvar;
+    a = a || Object.assign({ nome: '', funcao: '', registro: '', usuario: '', perfil: 'engenharia', obras: [], clientes: [], fiscal: [], ativo: true }, pre || {});
+    delete a.aoSalvar;
     const todas = obras();
+    const fis = obrasFiscal();
     const clis = clientesArea();
     let usuarioMexido = !novo;
     ui.abrirModal({
@@ -1751,13 +1761,14 @@
       sub: novo ? 'Depois de salvar, o sistema mostra o código de acesso para você mandar.' : `Usuário ${esc(a.usuario)}${a.perfil === 'cliente' ? ` · ${esc(a.nome)}` : ''}`,
       corpo: `<div class="grid2">
         <label class="f req span2" data-q="pessoa"><span>Nome</span><input class="inp" name="nome" value="${esc(a.nome)}" placeholder="Ex.: Matheus Villa Nova" ${novo && a.perfil !== 'cliente' ? 'autofocus' : ''}></label>
-        <label class="f" data-q="pessoa"><span>Função</span><input class="inp" name="funcao" value="${esc(a.funcao)}" placeholder="Ex.: Assistente de engenharia"></label>
+        <label class="f" data-q="pessoa"><span data-q="funcao-rot">Função</span><input class="inp" name="funcao" value="${esc(a.funcao)}" placeholder="Ex.: Assistente de engenharia"></label>
         <label class="f" data-q="reg"><span>Registro profissional (opcional)</span><input class="inp" name="registro" value="${esc(a.registro)}" placeholder="Ex.: CREA-BA 000000000-0"></label>
         ${novo ? `<label class="f req span2"><span>Usuário (para entrar)</span><input class="inp" name="usuario" value="" autocapitalize="off" spellcheck="false" placeholder="Ex.: matheus.villanova"><small class="muted" data-q="us-dica">Letras minúsculas, números e ponto, sem espaço. Não dá para mudar depois.</small></label>` : ''}
       </div>
       <div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">Tipo de acesso</span><div class="r-perfis">${PERFIS.map(([k, n, t]) => `<label class="r-perfil"><input type="radio" name="perfil" value="${k}" ${a.perfil === k ? 'checked' : ''}><span><b>${n}</b><small>${t}</small></span></label>`).join('')}</div></div>
       <div class="f" data-q="clis"><span class="small" style="font-weight:500;color:var(--ink-2)">Clientes liberados (área do cliente)</span>${clis.length ? `<div class="r-ac-obras">${clis.map((c) => `<label class="chk"><input type="checkbox" name="cli" value="${esc(c.id)}" ${(a.clientes || []).includes(c.id) ? 'checked' : ''}> <span>${esc(`${c.numero ? c.numero + '. ' : ''}${c.nome}`)}</span></label>`).join('')}</div>` : '<p class="small muted">Nenhum cliente na área do cliente ainda.</p>'}<small class="muted">Quem entra com este acesso vê os serviços, os documentos e as obras ligadas a estes clientes. Qualquer pessoa da gestão pode usar o mesmo acesso.</small></div>
-      <div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)" data-q="obras-rot">Obras liberadas</span>${todas.length ? `<div class="r-ac-obras">${todas.map((o) => `<label class="chk"><input type="checkbox" name="obra" value="${esc(o.id)}" ${(a.obras || []).includes(o.id) ? 'checked' : ''}> <span>${esc(o.nome)}${o.contrato ? ` <small class="muted">${esc(o.contrato)}</small>` : ''}${o.situacao === 'concluida' ? ' <small class="muted">(concluída)</small>' : ''}</span></label>`).join('')}</div>` : '<p class="small muted">Nenhuma obra cadastrada ainda.</p>'}</div>`,
+      <div class="f" data-q="fis"><span class="small" style="font-weight:500;color:var(--ink-2)">Obras fiscalizadas liberadas</span>${fis.length ? `<div class="r-ac-obras">${fis.map((o) => `<label class="chk"><input type="checkbox" name="fis" value="${esc(o.id)}" ${(a.fiscal || []).includes(o.id) ? 'checked' : ''}> <span>${esc(o.nome)}${o.condominio ? ` <small class="muted">${esc(o.condominio)}</small>` : ''}</span></label>`).join('')}</div>` : '<p class="small muted">Nenhuma obra na Fiscalização ainda.</p>'}</div>
+      <div class="f" data-q="obras"><span class="small" style="font-weight:500;color:var(--ink-2)" data-q="obras-rot">Obras liberadas</span>${todas.length ? `<div class="r-ac-obras">${todas.map((o) => `<label class="chk"><input type="checkbox" name="obra" value="${esc(o.id)}" ${(a.obras || []).includes(o.id) ? 'checked' : ''}> <span>${esc(o.nome)}${o.contrato ? ` <small class="muted">${esc(o.contrato)}</small>` : ''}${o.situacao === 'concluida' ? ' <small class="muted">(concluída)</small>' : ''}</span></label>`).join('')}</div>` : '<p class="small muted">Nenhuma obra cadastrada ainda.</p>'}</div>`,
       aoAbrir: (m) => {
         const nome = $('[name=nome]', m), us = $('[name=usuario]', m), reg = $('[data-q=reg]', m);
         const cli = () => ($('[name=perfil]:checked', m) || {}).value === 'cliente';
@@ -1767,6 +1778,9 @@
           const p = ($('[name=perfil]:checked', m) || {}).value;
           reg.hidden = p !== 'engenharia'; $('[data-q=clis]', m).hidden = p !== 'cliente';
           $$('[data-q=pessoa]', m).forEach((x) => { x.hidden = p === 'cliente'; });
+          $('[data-q=fis]', m).hidden = !ehFiscal(p); $('[data-q=obras]', m).hidden = ehFiscal(p);
+          $('[data-q=funcao-rot]', m).textContent = ehFiscal(p) ? (p === 'construtora' ? 'Construtora' : 'Condomínio') : 'Função';
+          $('[name=funcao]', m).placeholder = ehFiscal(p) ? (p === 'construtora' ? 'Ex.: Construtora Alfa' : 'Ex.: Condomínio Residencial Beta') : 'Ex.: Assistente de engenharia';
           $('[data-q=obras-rot]', m).textContent = p === 'cliente' ? 'Outras obras liberadas (avulsas)' : 'Obras liberadas';
           sugerir();
         };
@@ -1788,7 +1802,8 @@
         { rot: novo ? 'Criar acesso' : 'Salvar', classe: 'primary', acao: async (m) => {
           const v = (n) => ($(`[name=${n}]`, m.el) ? $(`[name=${n}]`, m.el).value.trim() : '');
           const perfil = ($('[name=perfil]:checked', m.el) || {}).value;
-          const dados = { id: a.id || null, nome: v('nome'), funcao: v('funcao'), registro: perfil === 'engenharia' ? v('registro') : '', perfil, obras: $$('[name=obra]:checked', m.el).map((x) => x.value), clientes: perfil === 'cliente' ? $$('[name=cli]:checked', m.el).map((x) => x.value) : [], ativo: a.ativo };
+          const dados = { id: a.id || null, nome: v('nome'), funcao: v('funcao'), registro: perfil === 'engenharia' ? v('registro') : '', perfil, obras: ehFiscal(perfil) ? [] : $$('[name=obra]:checked', m.el).map((x) => x.value), clientes: perfil === 'cliente' ? $$('[name=cli]:checked', m.el).map((x) => x.value) : [], fiscal: ehFiscal(perfil) ? $$('[name=fis]:checked', m.el).map((x) => x.value) : [], ativo: a.ativo };
+          if (ehFiscal(perfil) && !dados.fiscal.length) { ui.toast('Marque a obra fiscalizada deste acesso.'); return; }
           if (novo) dados.usuario = v('usuario');
           if (perfil === 'cliente') {
             // acesso do cliente, não de uma pessoa: o nome é o do cliente (ou da obra)
@@ -1804,7 +1819,7 @@
           let salvo;
           try { salvo = await B.rpc('rdo_acesso_salvar', { p: dados }); }
           catch (e) { if (bt) bt.disabled = false; ui.toast(e.message, 'erro'); return; }
-          if (!novo) { m.fechar(); ui.toast('Acesso salvo.'); ACS.lista = null; Sis.desenhar(true); return; }
+          if (!novo) { m.fechar(); ui.toast('Acesso salvo.'); ACS.lista = null; Sis.desenhar(true); if (aoSalvar) aoSalvar(salvo); return; }
           const cod = gerarCodigo();
           try { await B.criarLogin(salvo.email, cod); }
           catch (e) {
@@ -1815,6 +1830,7 @@
           }
           m.fechar();
           ACS.lista = null; Sis.desenhar(true);
+          if (aoSalvar) aoSalvar(salvo);
           mostrarCodigo(Object.assign({}, salvo, { ativado: true }), cod, true);
         } },
       ],
@@ -1824,7 +1840,10 @@
   function mostrarCodigo(a, cod, novo) {
     // "do Condomínio X", "da Associação Y": pelo fim da primeira palavra do nome
     const prep = (n) => (/(a|as|ção|ções|dade|ede)$/i.test(String(n || '').trim().split(/\s+/)[0] || '') ? 'da' : 'do');
-    const txt = a.perfil === 'cliente'
+    const obrasTxt = (a.fiscal || []).map(nomeObraFiscal).join(', ');
+    const txt = ehFiscal(a.perfil)
+      ? `Olá, ${String(a.nome).split(/\s+/)[0]}! ${novo ? 'Este é o seu acesso' : 'Este é o seu novo código de acesso'} às ocorrências da fiscalização da Souza Engenharia${obrasTxt ? ` na obra ${obrasTxt}` : ''}.\n\nPara entrar, é só acessar este link:\n${urlDe(a.perfil)}\nUsuário: ${a.usuario}\nCódigo de acesso: ${cod}\n\nLá você vê as ocorrências de cada unidade e registra observações com fotos${a.perfil === 'construtora' ? ', e marca como corrigida quando o reparo estiver feito, com a sua assinatura' : ''}.${novo ? '' : ' O código anterior deixou de funcionar.'} No primeiro acesso, troque o código por uma senha sua.`
+      : a.perfil === 'cliente'
       ? `Olá! ${novo ? 'Este é o acesso' : 'Este é o novo código de acesso'} ${prep(a.nome)} ${a.nome} à Área do cliente da Souza Engenharia. Aqui você encontra toda a documentação dos serviços contratados.\n\nPara entrar no portal, é só acessar este link:\n${urlDe(a.perfil)}\nUsuário: ${a.usuario}\nCódigo de acesso: ${cod}\n\nEste acesso pode ser usado por qualquer pessoa da gestão.${novo ? '' : ' O código anterior deixou de funcionar.'} Fique à vontade para trocar o código por uma senha.`
       : `Olá, ${String(a.nome).split(/\s+/)[0]}! ${novo ? 'Seu acesso' : 'Seu novo código de acesso'} ao Diário de obra da Souza Engenharia:\n${urlDe(a.perfil)}\nUsuário: ${a.usuario}\nCódigo de acesso: ${cod}\nNo primeiro acesso, troque o código por uma senha sua em "Minha conta" e envie a imagem da sua assinatura.`;
     ui.abrirModal({
@@ -1853,7 +1872,7 @@
     /** Lista atualizada (também deixa pronta para os botões de código e desativar). */
     carregar: async () => { if (ACS.lista === null) { ACS.lista = (await B.rpc('rdo_acessos_lista')) || []; } return ACS.lista; },
   };
-  A['rdo-ac-novo'] = () => { if (!obras().length && !clientesArea().length) { ui.toast('Cadastre uma obra ou um cliente na área do cliente antes de criar acessos.'); return; } modalAcesso(null); };
+  A['rdo-ac-novo'] = () => { if (!obras().length && !clientesArea().length && !obrasFiscal().length) { ui.toast('Cadastre uma obra ou um cliente na área do cliente antes de criar acessos.'); return; } modalAcesso(null); };
   A['rdo-ac-editar'] = (b) => { const a = acessoPor(b.dataset.id); if (a) modalAcesso(a); };
   A['rdo-ac-ativo'] = async (b) => {
     const a = acessoPor(b.dataset.id); if (!a) return;
