@@ -28,6 +28,9 @@
   const movsDe = (oid) => B.store.lista(T, 'mov').filter((r) => r.grupo === oid).map(comId);
   const salvarObra = (o) => { const d = Object.assign({}, o); delete d.id; B.store.salvar(T, o.id, 'obra', d, null); };
   const salvarOc = (c) => { const d = Object.assign({}, c); delete d.id; delete d.obraId; B.store.salvar(T, c.id, 'ocorrencia', d, c.obraId); };
+  /** Cliente da Área do cliente ligado a este cliente do cadastro (para sincronizar no futuro). */
+  const areaDoCliente = (cid) => { if (!cid) return ''; const r = B.store.lista('portal', 'cliente').find((x) => x.dados.carteiraId === cid); return r ? r.id : ''; };
+  const nomeCli = (o) => (o.clienteId && Sis.clientes.rotulo(o.clienteId)) || o.condominio || '';
   const eu = () => { const c = B.config ? B.config() : {}; return (c.responsavel && c.responsavel.nome) || 'Fiscalização'; };
   const temPonte = () => !!(B.config && B.config().ponte && B.config().ponte.url);
   const situacaoDe = (c, movs) => F.situacao(F.movsDe(movs, c.id));
@@ -121,15 +124,16 @@
         <label class="f"><span>Apartamentos</span><input class="inp" data-e="aptos" inputmode="numeric" value="${esc(x.aptos ?? '')}"></label>
         <button type="button" class="btn icon sm" data-exc-x="${i}" aria-label="Tirar a exceção">${icone('lixo')}</button></div>`;
     const ocs = novo ? [] : ocsDe(o.id);
+    let sel;
     ui.abrirModal({
       titulo: novo ? 'Nova obra fiscalizada' : 'Cadastro da obra', largo: true,
       sub: 'As unidades saem das torres, dos andares e dos apartamentos por andar.',
       corpo: `<div class="grid2">
         <label class="f req span2"><span>Obra</span><input class="inp" name="nome" value="${esc(o.nome)}" placeholder="Ex.: Residencial Jardim Atlântico, entrega das unidades" autofocus></label>
-        <label class="f"><span>Condomínio</span><input class="inp" name="condominio" value="${esc(o.condominio)}"></label>
+        <div class="span2" data-q="cli"></div>
         <label class="f"><span>Construtora</span><input class="inp" name="construtora" value="${esc(o.construtora)}"></label>
         <label class="f"><span>Código (opcional)</span><input class="inp" name="codigo" value="${esc(o.codigo || '')}" placeholder="Ex.: SE260.FIS"></label>
-        <label class="f"><span>Endereço (opcional)</span><input class="inp" name="endereco" value="${esc(o.endereco || '')}"></label>
+        <label class="f span2"><span>Endereço (opcional)</span><input class="inp" name="endereco" value="${esc(o.endereco || '')}"></label>
       </div>
       <h4 class="fs-sec">Torres e apartamentos</h4>
       <div class="grid2 fs-g4">
@@ -146,6 +150,10 @@
       ${novo ? '' : `<label class="f"><span>Situação</span><select class="inp" name="situacao"><option value="andamento" ${o.situacao !== 'concluida' ? 'selected' : ''}>Em andamento</option><option value="concluida" ${o.situacao === 'concluida' ? 'selected' : ''}>Concluída</option></select></label>`}`,
       aoAbrir: (el) => {
         const v = (n) => ($(`[name=${n}]`, el) ? $(`[name=${n}]`, el).value.trim() : '');
+        // o condomínio é um cliente do cadastro (o mesmo dos orçamentos, contratos e da Área do cliente)
+        sel = Sis.seletorCliente($('[data-q=cli]', el), { clienteId: o.clienteId || '', rotulo: 'Condomínio (do seu cadastro de clientes)', obrigatorio: true,
+          aoMudar: (id) => { const e = $('[name=endereco]', el); if (id && e && !e.value.trim()) e.value = Sis.clientes.endereco(id); } });
+        if (!o.clienteId && o.condominio) { const i = $('[data-q=cli] [data-s=nome]', el); if (i) { i.value = o.condominio; i.dispatchEvent(new Event('input')); } }
         const pintarTorres = () => { $('[data-q=torres]', el).innerHTML = torres.length > 1 ? torres.map(linhaTorre).join('') : ''; };
         const pintarExc = () => { $('[data-q=excs]', el).innerHTML = excecoes.map(linhaExc).join(''); };
         const lerTela = () => {
@@ -184,6 +192,8 @@
           const int = (n) => (v(n) === '' ? NaN : parseInt(v(n), 10));
           let erro = '';
           if (!v('nome')) { $('[name=nome]', el).classList.add('erro'); return; }
+          const erroCli = sel.validar(); if (erroCli) { ui.toast(erroCli); sel.focar(); return; }
+          const cid = sel.valor().clienteId;
           if (!(int('andares') >= 1)) { $('[name=andares]', el).classList.add('erro'); erro = 'Informe quantos andares têm apartamentos.'; }
           else if (!(int('aptos') >= 0)) { $('[name=aptos]', el).classList.add('erro'); erro = 'Informe quantos apartamentos há por andar.'; }
           if (erro) { ui.toast(erro); return; }
@@ -191,7 +201,9 @@
           const exc = excecoes.filter((x) => x.andar !== '' || x.aptos !== '').map((x) => ({ torre: x.torre || '', andar: parseInt(x.andar, 10), aptos: Math.max(0, parseInt(x.aptos, 10) || 0) }));
           if (exc.some((x) => !Number.isFinite(x.andar))) { ui.toast('Informe o andar de cada exceção.'); return; }
           const d = Object.assign({}, o, {
-            id: o.id || 'fo' + uid(), nome: v('nome'), codigo: v('codigo'), condominio: v('condominio'), construtora: v('construtora'), endereco: v('endereco'),
+            id: o.id || 'fo' + uid(), nome: v('nome'), codigo: v('codigo'), construtora: v('construtora'), endereco: v('endereco'),
+            // o nome vai junto para o portal (a construtora e o condomínio não veem o seu cadastro)
+            clienteId: cid, condominio: Sis.clientes.nome(cid), areaCliente: areaDoCliente(cid),
             torres: torres.map((t) => ({ id: t.id, nome: torres.length > 1 ? t.nome : t.nome || 'Torre A' })), andares: int('andares'), primeiroAndar: Number.isFinite(int('primeiroAndar')) ? int('primeiroAndar') : 1, aptos: int('aptos'),
             excecoes: exc, extras: [...new Set(v('extras').split('\n').map((x) => x.trim()).filter(Boolean))], situacao: v('situacao') || o.situacao || 'andamento',
           });
@@ -307,7 +319,7 @@
       const ocs = ocsDe(o.id), movs = movsDe(o.id), n = F.contagem(ocs, movs), us = F.unidades(o).length;
       const comOc = new Set(ocs.map((c) => c.unidade)).size;
       return `<a class="card fs-obra" href="#/fiscalizacao/${esc(o.id)}"><div class="fs-obra-t"><b>${esc(o.nome)}</b>${o.codigo ? `<span class="chip neutro">${esc(o.codigo)}</span>` : ''}${o.situacao === 'concluida' ? '<span class="chip ok">Concluída</span>' : ''}</div>
-        <small>${esc([o.condominio, o.construtora].filter(Boolean).join(' · ') || ' ')}</small>
+        <small>${esc([nomeCli(o), o.construtora].filter(Boolean).join(' · ') || ' ')}</small>
         <div class="fs-obra-n">${n.corrigida ? `<span class="fs-chip fs-corrigida">${n.corrigida} aguardando vistoria</span>` : ''}${n.aberta ? `<span class="fs-chip fs-aberta">${n.aberta} ${n.aberta === 1 ? 'aberta' : 'abertas'}</span>` : ''}${n.encerrada ? `<span class="fs-chip fs-encerrada">${n.encerrada} ${n.encerrada === 1 ? 'encerrada' : 'encerradas'}</span>` : ''}${!n.total ? '<span class="small muted">Nenhuma ocorrência ainda</span>' : ''}</div>
         <small class="muted">${us} unidades${comOc ? `, ${comOc} com ocorrência` : ''}</small></a>`;
     };
@@ -332,7 +344,7 @@
     const lista = comSit.filter((x) => (est.filtro === 'todas' || x.s.sit === est.filtro) && (!b || norm(`${F.nomeUnidade(o, x.c.unidade)} ${x.c.local} ${x.c.descricao} ${x.c.numero}`).includes(b)));
     const chipF = (k, rot, q) => `<button class="fs-f ${est.filtro === k ? 'on' : ''}" data-a="fs-filtro" data-v="${k}">${rot} <span>${q}</span></button>`;
     el.innerHTML = `<div class="ob-topo"><a class="btn icon" href="#/fiscalizacao" aria-label="Voltar">${icone('esq')}</a>
-        <div class="tit"><b>${esc(o.nome)}</b><span>${esc([o.codigo, o.condominio, o.construtora].filter(Boolean).join(' · ') || 'Fiscalização de obra')}</span></div>
+        <div class="tit"><b>${esc(o.nome)}</b><span>${esc([o.codigo, nomeCli(o), o.construtora].filter(Boolean).join(' · ') || 'Fiscalização de obra')}</span></div>
         <div class="actions"><button class="btn icon" data-a="fs-obra-editar" data-id="${esc(o.id)}" aria-label="Cadastro da obra" title="Cadastro da obra">${icone('editar')}</button><button class="btn primary" data-a="fs-oc-nova" data-obra="${esc(o.id)}">${icone('mais')}<span>Nova ocorrência</span></button></div></div>
       ${avisoSql()}${kpis(n)}
       ${vistoria.length ? `<section class="card fs-vist"><div class="hd"><div><h3>Aguardando sua vistoria</h3><p>A construtora marcou como corrigidas. Confira e encerre ou reabra.</p></div></div><div class="bd fs-ocs">${vistoria.map((x) => linhaOc(o, x.c, movs)).join('')}</div></section>` : ''}
@@ -402,10 +414,19 @@
     setTimeout(moverFotos, 300);
   }
 
+  /** Mantém o nome do condomínio (que o portal mostra) e a ligação com a Área do cliente iguais ao cadastro de clientes. */
+  function sincronizarClientes() {
+    obras().forEach((o) => {
+      if (!o.clienteId || !Sis.clientes.get(o.clienteId)) return;
+      const nome = Sis.clientes.nome(o.clienteId), area = areaDoCliente(o.clienteId) || o.areaCliente || '';
+      if (nome !== o.condominio || area !== (o.areaCliente || '')) salvarObra(Object.assign({}, o, { condominio: nome, areaCliente: area }));
+    });
+  }
   function render(el, partes) {
     if (!B.pronto || !B.pronto()) { el.innerHTML = '<div class="empty">Carregando…</div>'; B.iniciar().then(() => Sis.desenhar(true)).catch(() => {}); return; }
     if (!B.conectado()) { el.innerHTML = '<div class="pagehead"><div><h1>Fiscalização</h1></div></div><div class="card"><div class="empty"><b>Conecte o Diário de obra primeiro</b>A fiscalização usa o mesmo projeto do Diário de obra. <a href="#/rdo">Conectar</a></div></div>'; return; }
     if (B.perfil() !== 'master') { el.innerHTML = '<div class="card"><div class="empty"><b>Só o acesso master gerencia a fiscalização.</b></div></div>'; return; }
+    sincronizarClientes();
     if (partes[0] && partes[1] === 'o' && partes[2]) { telaOc(el, partes[0], partes[2]); return; }
     if (partes[0]) { if (est.obraVista !== partes[0]) { est.obraVista = partes[0]; est.filtro = 'todas'; est.busca = ''; } telaObra(el, partes[0]); return; }
     telaLista(el);
@@ -425,12 +446,13 @@
     return out.sort((a, b) => String(a.em).localeCompare(String(b.em)));
   };
   Sis.fiscal = { obras, obra };
+  Sis.usosCli.push((id) => ({ n: B.pronto() ? obras().filter((o) => o.clienteId === id).length : 0, rot: 'obra fiscalizada', plural: 'obras fiscalizadas' }));
   Sis.modulo({
     id: 'fiscalizacao', nome: 'Fiscalização', desc: 'Ocorrências das obras fiscalizadas', icone: 'prancheta', sistema: true,
     render,
     buscar(t) {
       if (!B.conectado() || B.perfil() !== 'master') return [];
-      return obras().filter((o) => norm(`${o.nome} ${o.condominio} ${o.construtora} ${o.codigo}`).includes(t)).slice(0, 4).map((o) => ({ tipo: 'Fiscalização', titulo: o.nome, sub: [o.condominio, o.construtora].filter(Boolean).join(' · '), rota: `#/fiscalizacao/${o.id}` }));
+      return obras().filter((o) => norm(`${o.nome} ${nomeCli(o)} ${o.construtora} ${o.codigo}`).includes(t)).slice(0, 4).map((o) => ({ tipo: 'Fiscalização', titulo: o.nome, sub: [nomeCli(o), o.construtora].filter(Boolean).join(' · '), rota: `#/fiscalizacao/${o.id}` }));
     },
   });
 })();
