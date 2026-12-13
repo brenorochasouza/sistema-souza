@@ -403,6 +403,7 @@ window.RDOB = (function () {
       empresa: Object.assign({}, CONFIG_PADRAO.empresa, c.empresa || {}),
       responsavel: Object.assign({}, CONFIG_PADRAO.responsavel, c.responsavel || {}),
       assinatura: c.assinatura || '',
+      rubrica: c.rubrica || '',
       ponte: Object.assign({}, CONFIG_PADRAO.ponte, c.ponte || {}),
     };
   }

@@ -146,6 +146,7 @@
         </div></div>
       </div>
       <div class="cfg-col">
+        ${Sis.assinaturaConfig ? Sis.assinaturaConfig.card() : ''}
         <div class="card"><div class="hd"><div><h3>Ditado com IA</h3><p>Usado em Clientes para cadastrar um serviço falando.</p></div></div><div class="bd">
           <label class="f"><span>Chave da API da Anthropic</span><input class="inp" type="password" id="cfg-ia" value="${esc(chave)}" placeholder="sk-ant-..." autocomplete="off"></label>
           <p class="small muted">Fica guardada só neste aparelho, nunca no código do site.</p>

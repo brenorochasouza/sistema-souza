@@ -2200,3 +2200,58 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
   .fs-et::before{top:-12px;right:auto;left:13px;width:2px;height:12px}
   .fs-et-t{margin-top:4px}
 }
+
+/* =========================================================
+   Assinar PDF e a verificação pública
+   ========================================================= */
+.as-slots{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.as-slot{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.as-slot-r{font-size:13px;font-weight:500;color:var(--ink-2)}
+.as-prev{width:100%;height:92px;border:1px solid var(--line);border-radius:var(--radius-sm);display:grid;place-items:center;padding:8px;
+  background-color:#fff;background-image:linear-gradient(45deg,#F1EFEB 25%,transparent 25%),linear-gradient(-45deg,#F1EFEB 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#F1EFEB 75%),linear-gradient(-45deg,transparent 75%,#F1EFEB 75%);background-size:14px 14px;background-position:0 0,0 7px,7px -7px,-7px 0}
+.as-prev img{max-width:100%;max-height:74px;object-fit:contain}
+.as-drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:34px 16px;margin-bottom:16px;border:1.5px dashed var(--line-2);cursor:pointer;text-align:center}
+.as-drop .ic{width:28px;height:28px;color:var(--brand)}
+.as-drop b{font-size:16px;font-weight:500}
+.as-drop span{font-size:13px;color:var(--muted)}
+.as-drop:hover,.as-drop.sobre{border-color:var(--brand);background:var(--brand-50)}
+.as-drop.off{opacity:.55;cursor:not-allowed}
+.as-lista{display:flex;flex-direction:column}
+.as-it{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line-3);flex-wrap:wrap}
+.as-it:last-child{border-bottom:0}
+.as-it-ic .ic{width:20px;height:20px;color:var(--brand-700)}
+.as-it-t{flex:1 1 260px;min-width:0;display:flex;flex-direction:column}
+.as-it-t b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.as-it-t small{color:var(--muted);font-size:12.5px}
+.as-it-a{display:flex;gap:6px;flex-wrap:wrap}
+.as-ed{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+.as-folha-c .bd{display:flex;flex-direction:column;align-items:center}
+.as-folha{position:relative;max-width:100%;width:100%;box-shadow:0 1px 3px rgba(42,36,24,.18),0 0 0 1px var(--line);background:#fff;touch-action:none;user-select:none}
+.as-folha canvas{display:block;max-width:100%}
+.as-box{position:absolute;border:1.5px dashed var(--brand);border-radius:4px;background:rgba(196,62,80,.06);cursor:grab;touch-action:none}
+.as-box.movendo{cursor:grabbing;background:rgba(196,62,80,.12)}
+.as-box:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.as-box img{width:100%;height:100%;object-fit:contain;pointer-events:none;display:block}
+.as-rub-prev{position:absolute;pointer-events:none;opacity:.9}
+.as-op .bd{display:flex;flex-direction:column;gap:6px}
+.as-op input[type=range]{width:100%;accent-color:var(--brand)}
+.as-sub{font-size:13px;font-weight:600;margin:12px 0 2px;color:var(--ink-2)}
+.as-nota{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);margin:12px 0 10px;line-height:1.45}
+.as-nota .ic{width:16px;height:16px;flex:none;margin-top:2px}
+@media (max-width:900px){.as-ed{grid-template-columns:1fr}}
+@media (max-width:520px){.as-slots{grid-template-columns:1fr}}
+.vf .pagehead{margin-top:4px}
+.vf-busca .bd{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.vf-busca .f{flex:1 1 220px;margin:0}
+.vf-busca #vf-cod{font-size:17px;letter-spacing:.06em;font-variant-numeric:tabular-nums}
+.vf-st{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:var(--radius);margin:14px 0}
+.vf-st .ic{width:24px;height:24px;flex:none}
+.vf-st b{display:block;font-size:16px;font-weight:600}
+.vf-st span{font-size:14px;line-height:1.45}
+.vf-ok{background:var(--ok-bg);color:var(--ok)}
+.vf-nao{background:var(--over-bg);color:var(--over)}
+.vf-aviso{background:var(--warn-bg);color:var(--warn)}
+.vf-kv dd{word-break:break-word}
+.vf-hash{font-family:var(--mono);font-size:12px;word-break:break-all}
+.vf-doc{width:100%;height:70vh;min-height:420px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-2)}
+#vf-conf .vf-st{margin-bottom:0}
