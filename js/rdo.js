@@ -141,6 +141,13 @@
   document.addEventListener('focusout', () => setTimeout(() => { if (_redesenhar && !ui.modalAberto() && !digitando()) { _redesenhar = false; if (Sis.rota().mod === 'rdo') Sis.desenhar(true); } }, 60));
   B.store.ouvir((origem) => { if (origem === 'remoto') redesenhar(); });
   B.ouvirEstado(pintarSync);
+  // sessão do Diário expirada aparece no indicador geral (vale para Fiscalização, Área do cliente e Assinar PDF)
+  if (Sis.syncExtra) {
+    Sis.syncExtra(() => (B.estado().acao === 'relogin'
+      ? { cls: 'erro', txt: 'Diário de obra: entre de novo', curto: 'Entrar de novo', acao: 'extra', title: 'A sessão do Diário de obra expirou. Fiscalização, Área do cliente e Assinar PDF dependem dela.' }
+      : null), () => modalConectar(true));
+    B.ouvirEstado(() => Sis.repintarSync());
+  }
   function pintarSync() {
     const st = B.estado();
     $$('[data-rsync]').forEach((el) => {

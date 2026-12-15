@@ -146,18 +146,37 @@ window.RDOB = (function () {
     user: j.user ? { id: j.user.id, email: j.user.email } : (ant && ant.user) || null,
   });
   let _renovando = null;
+  /** Uma janela de cada vez renova a sessão (app instalado e abas do navegador dividem o mesmo login). */
+  const travar = (fn) => (navigator.locks && navigator.locks.request ? navigator.locks.request('souza-rdo-sessao', fn) : fn());
+  const valida = (s) => s && s.expires_at - 90 > Date.now() / 1000;
+  /** Outra janela pode ter renovado: o token de renovação antigo não vale mais, então usa o guardado. */
+  async function adotarGuardada() {
+    const g = await kv.get('sessao');
+    if (!g || !g.refresh_token || !S.sessao || g.refresh_token === S.sessao.refresh_token) return false;
+    if (S.sessao.user && g.user && g.user.id !== S.sessao.user.id) return false;
+    S.sessao = g; S.expirada = false;
+    return true;
+  }
   async function renovar(forcar) {
     if (!S.sessao) throw new ErroSb('Sessão encerrada.', 401);
-    if (!forcar && S.sessao.expires_at - 90 > Date.now() / 1000) return;
+    if (!forcar && valida(S.sessao)) return;
     if (_renovando) return _renovando;
     _renovando = (async () => {
       try {
-        const j = await req('/auth/v1/token?grant_type=refresh_token', { method: 'POST', json: { refresh_token: S.sessao.refresh_token }, auth: false });
-        S.sessao = sessaoDe(j, S.sessao); S.expirada = false;
-        await kv.set('sessao', S.sessao);
-      } catch (e) {
-        if (!semConexao(e) && [400, 401, 403].includes(e.status)) S.expirada = true;
-        throw e;
+        await travar(async () => {
+          if ((await adotarGuardada()) && valida(S.sessao)) return;
+          try {
+            const j = await req('/auth/v1/token?grant_type=refresh_token', { method: 'POST', json: { refresh_token: S.sessao.refresh_token }, auth: false });
+            S.sessao = sessaoDe(j, S.sessao); S.expirada = false;
+            await kv.set('sessao', S.sessao);
+          } catch (e) {
+            if (!semConexao(e) && [400, 401, 403].includes(e.status)) {
+              if ((await adotarGuardada()) && valida(S.sessao)) return;
+              S.expirada = true;
+            }
+            throw e;
+          }
+        });
       } finally { _renovando = null; }
     })();
     return _renovando;
@@ -284,6 +303,8 @@ window.RDOB = (function () {
       if (!S.sessao || !S.sb) return;
       if (S.sincronizando) { S.deNovo = true; return; }
       if (!navigator.onLine) { S.online = false; avisarEstado(); return; }
+      // sessão expirada: só tenta de novo se outra janela já entrou de novo
+      if (S.expirada && !(await adotarGuardada())) { avisarEstado(); return; }
       S.sincronizando = true; avisarEstado();
       try {
         await fila;

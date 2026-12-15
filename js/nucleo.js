@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.28';
+  const VERSAO = '1.4.29';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -236,19 +236,38 @@ window.Sis = (function () {
     };
   }
   let _renovando = null;
+  /** Uma janela de cada vez renova a sessão (app instalado e abas do navegador dividem o mesmo login). */
+  const travar = (fn) => (navigator.locks && navigator.locks.request ? navigator.locks.request('souza-sistema-sessao', fn) : fn());
+  const valida = (s) => s && s.expires_at - 90 > Date.now() / 1000;
+  /** Outra janela pode ter renovado: o token de renovação antigo não vale mais, então usa o guardado. */
+  async function adotarGuardada() {
+    const g = await kv.get('sessao');
+    if (!g || !g.refresh_token || !S.sessao || g.refresh_token === S.sessao.refresh_token) return false;
+    if (S.sessao.user && g.user && g.user.id !== S.sessao.user.id) return false;
+    S.sessao = g; S.sessaoExpirada = false;
+    return true;
+  }
   async function renovarToken(forcar) {
     if (!S.sessao) throw new ErroSb('Sessão encerrada.', 401);
-    if (!forcar && S.sessao.expires_at - 90 > Date.now() / 1000) return;
+    if (!forcar && valida(S.sessao)) return;
     if (_renovando) return _renovando;
     _renovando = (async () => {
       try {
-        const j = await sbFetch('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: S.sessao.refresh_token }, auth: false });
-        S.sessao = sessaoDe(j, S.sessao);
-        S.sessaoExpirada = false;
-        await kv.set('sessao', S.sessao);
-      } catch (e) {
-        if (!semConexao(e) && [400, 401, 403].includes(e.status)) S.sessaoExpirada = true;
-        throw e;
+        await travar(async () => {
+          if ((await adotarGuardada()) && valida(S.sessao)) return;
+          try {
+            const j = await sbFetch('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: S.sessao.refresh_token }, auth: false });
+            S.sessao = sessaoDe(j, S.sessao);
+            S.sessaoExpirada = false;
+            await kv.set('sessao', S.sessao);
+          } catch (e) {
+            if (!semConexao(e) && [400, 401, 403].includes(e.status)) {
+              if ((await adotarGuardada()) && valida(S.sessao)) return;
+              S.sessaoExpirada = true;
+            }
+            throw e;
+          }
+        });
       } finally { _renovando = null; }
     })();
     return _renovando;
@@ -315,6 +334,8 @@ window.Sis = (function () {
       if (!S.sessao || !S.sb) return;
       if (S.sincronizando) { S.deNovo = true; return; }
       if (!navigator.onLine) { S.online = false; atualizarIndicador(); return; }
+      // sessão expirada: só tenta de novo se outra janela já entrou de novo
+      if (S.sessaoExpirada && !(await adotarGuardada())) { atualizarIndicador(); return; }
       S.sincronizando = true; atualizarIndicador();
       try {
         await _filaIdb;
@@ -406,8 +427,11 @@ window.Sis = (function () {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync.agora(); });
   setInterval(() => { if (document.visibilityState === 'visible') sync.agora(); }, 60000);
 
+  /** Outro banco (o do Diário de obra) pode pôr um aviso no indicador, como a sessão dele expirada. */
+  const syncExtra = { estado: null, acao: null };
   function atualizarIndicador() {
-    const st = S.sessao ? sync.estado() : null;
+    let st = S.sessao ? sync.estado() : null;
+    if (st && st.cls !== 'erro' && syncExtra.estado) { try { st = syncExtra.estado() || st; } catch { /* ignora */ } }
     $$('[data-sync]').forEach((el) => {
       if (!st) { el.innerHTML = ''; return; }
       el.className = el.dataset.sync === 'ponto' ? `sync-ponto ${st.cls}` : `syncstate ${st.cls}`;
@@ -419,6 +443,7 @@ window.Sis = (function () {
   document.addEventListener('click', (e) => {
     const el = e.target.closest && e.target.closest('[data-sync]');
     if (!el) return;
+    if (el.dataset.acao === 'extra') { if (syncExtra.acao) syncExtra.acao(); return; }
     if (el.dataset.sync === 'ponto') { location.hash = '#/configuracoes'; return; }
     if (el.dataset.acao === 'sync') { S.erroSync = null; sync.agora(); }
     else if (el.dataset.acao === 'relogin') modalRelogin();
@@ -943,5 +968,8 @@ window.Sis = (function () {
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },
     modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, ligarBusca, iniciar,
     rota: () => rotaAtual,
+    /** Registra o aviso de outro banco no indicador de sincronização (estado() devolve null quando está tudo certo). */
+    syncExtra(estado, acao) { syncExtra.estado = estado; syncExtra.acao = acao; atualizarIndicador(); },
+    repintarSync: () => atualizarIndicador(),
   };
 })();
