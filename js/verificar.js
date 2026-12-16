@@ -10,7 +10,7 @@
   const cfg = window.SOUZA_CONFIG || {};
   const BASE = String(cfg.rdoUrl || '').replace(/\/+$/, '');
   const CHAVE = cfg.rdoChave || '';
-  const LOGO = '../img/logo.png?v=1.4.29';
+  const LOGO = '../img/logo.png?v=1.4.30';
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ic = (p) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -53,6 +53,7 @@
       $('#vf-res').innerHTML = `<div class="vf-st vf-nao">${ic(IC.x)}<div><b>Código não encontrado</b><span>Confira se digitou o código como está na folha de assinatura do documento. Se continuar, o documento não foi registrado pela Souza Engenharia.</span></div></div>`;
       return;
     }
+    if (r.doc === 'ocorrencia' && r.rel && window.Fiscal) { relatorio(r); return; }
     const id = driveId(r);
     $('#vf-res').innerHTML = `<div class="vf-st vf-ok">${ic(IC.ok)}<div><b>Documento registrado</b><span>Assinado por ${esc(r.signatario || '')}${r.registro ? `, ${esc(r.registro)}` : ''}, em ${esc(dataHora(r.em))}.</span></div></div>
       <section class="card"><div class="bd"><dl class="kv vf-kv">
@@ -77,6 +78,26 @@
       $('#vf-conf').innerHTML = ok ? `<div class="vf-st vf-ok">${ic(IC.ok)}<div><b>É o mesmo arquivo</b><span>${esc(f.name)} é idêntico ao documento assinado registrado.</span></div></div>`
         : orig ? `<div class="vf-st vf-aviso">${ic(IC.arquivo)}<div><b>É o documento original, sem a assinatura</b><span>${esc(f.name)} é o arquivo antes de ser assinado.</span></div></div>`
           : `<div class="vf-st vf-nao">${ic(IC.x)}<div><b>Arquivo diferente</b><span>${esc(f.name)} não é igual ao documento registrado com este código. Use o documento mostrado acima.</span></div></div>`;
+    });
+  }
+  /** Relatório de ocorrência da fiscalização: o próprio relatório, com as fotos, para salvar em PDF. */
+  function relatorio(r) {
+    const F = window.Fiscal, cancel = r.cancelado;
+    $('#vf-res').innerHTML = `${cancel
+      ? `<div class="vf-st vf-nao">${ic(IC.x)}<div><b>Relatório substituído</b><span>${esc(cancel.motivo || 'Este relatório não vale mais.')}</span></div></div>`
+      : `<div class="vf-st vf-ok">${ic(IC.ok)}<div><b>Relatório registrado</b><span>Emitido pela Souza Engenharia e assinado por ${esc(r.signatario || '')}${r.registro ? `, ${esc(r.registro)}` : ''}, em ${esc(dataHora(r.em))}.</span></div></div>
+        <div class="vf-acoes"><button class="btn primary" type="button" id="vf-pdf">${ic(IC.arquivo)}Salvar em PDF ou imprimir</button></div>`}
+      <div class="r-papel fr-papel ${cancel ? 'fr-cancelado' : ''}">${F.relatorioHTML(r.rel, { codigo: r.codigo, em: r.em, logo: LOGO })}</div>`;
+    F.qrSvg(F.urlRelatorio(r.codigo)).then((svg) => { const q = $('.fr-papel .fr-qr'); if (q) q.innerHTML = svg; }).catch(() => {});
+    const bt = $('#vf-pdf');
+    if (bt) bt.addEventListener('click', () => {
+      let st = $('#vf-pagina');
+      if (!st) { st = document.createElement('style'); st.id = 'vf-pagina'; document.head.appendChild(st); }
+      st.textContent = '@page{size:A4 portrait;margin:12mm 12mm 14mm 12mm;@bottom-right{content:counter(page) "/" counter(pages);font-family:Arial,sans-serif;font-size:7.5pt;color:#999}}';
+      const ant = document.title, c = r.rel.oc || {};
+      document.title = `Relatório ocorrência ${F.p3(c.numero)} - ${c.unidade || ''} - ${(r.rel.obra || {}).nome || ''}`.replace(/[\\/:*?"<>|]/g, '-');
+      window.addEventListener('afterprint', () => { document.title = ant; }, { once: true });
+      window.print();
     });
   }
   const inicial = limpo(new URLSearchParams(location.search).get('c'));

@@ -251,14 +251,14 @@ window.ObraPainel = (function () {
     const r = String(rodape).replace(/"/g, "'");
     st.textContent = `@page{size:A4 portrait;margin:${margem};${r ? `@bottom-center{content:"${r}";font-family:Arial,sans-serif;font-size:7.5pt;color:#777}` : ''}@bottom-right{content:counter(page) "/" counter(pages);font-family:Arial,sans-serif;font-size:7.5pt;color:#999}}`;
     const ant = document.title;
-    if (titulo) document.title = titulo;
     document.body.classList.add('imprimindo');
     const fim = () => { document.body.classList.remove('imprimindo'); document.title = ant; raiz.innerHTML = ''; st.textContent = ''; window.removeEventListener('afterprint', fim); };
     window.addEventListener('afterprint', fim);
     const imgs = Array.from(raiz.querySelectorAll('img'));
     imgs.forEach((i) => { i.loading = 'eager'; i.decoding = 'sync'; });
     const espera = imgs.map((i) => (i.complete && i.naturalWidth ? null : new Promise((ok) => { i.onload = ok; i.onerror = ok; })));
-    Promise.race([Promise.all(espera), new Promise((ok) => setTimeout(ok, 15000))]).then(() => setTimeout(() => window.print(), 80));
+    // o título vira o nome do arquivo no "Salvar como PDF": põe só na hora (a tela pode se redesenhar enquanto as fotos carregam)
+    Promise.race([Promise.all(espera), new Promise((ok) => setTimeout(ok, 15000))]).then(() => setTimeout(() => { if (titulo) document.title = titulo; window.print(); }, 80));
   }
 
   return {

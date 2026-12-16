@@ -247,7 +247,7 @@
   }
 
   /* ---------- telas ---------- */
-  const assinaturas = () => B.store.lista(T, 'assinatura').map((x) => Object.assign({ codigo: x.id }, x.dados)).sort((a, b) => String(b.em).localeCompare(String(a.em)));
+  const assinaturas = () => B.store.lista(T, 'assinatura').filter((x) => !x.dados.doc).map((x) => Object.assign({ codigo: x.id }, x.dados)).sort((a, b) => String(b.em).localeCompare(String(a.em)));
   const linkVerif = (codigo) => `${URL_VERIF}?c=${codigo}`;
   function telaInicial(el) {
     const c = cfg(), falta = [!c.assinatura && 'a imagem da sua assinatura', !c.rubrica && 'a imagem da rubrica'].filter(Boolean);

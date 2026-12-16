@@ -173,5 +173,113 @@ window.Fiscal = (function () {
   }
   const ultimaAtividade = (oc, ms) => (ms && ms.length ? ms[ms.length - 1].em : oc.criadoEm || oc.data);
 
-  return { IC, ICO, SIT, PERFIL, p3, dataHora, movsDe, situacao, chipSit, unidades, nomeUnidade, torresDe, andaresDe, aptosNoAndar, letra, fotoSrc, fotoAbrir, htmlFotos, htmlHistorico, htmlEtapas, htmlMapa, assinado, contagem, ultimaAtividade, autor };
+  /* ---------------- relatório da ocorrência (para o condomínio e o morador) ----------------
+     Gerado depois da baixa. Fica registrado com um código de verificação: o QR code e o link abrem o mesmo
+     relatório na página pública /verificar, sem login. O registro guarda só texto (as fotos ficam no Drive). */
+  const URL_PORTAL = ((window.SOUZA_CONFIG && window.SOUZA_CONFIG.portal) || 'https://portal.souzaengenharia.com/').replace(/\/?$/, '/');
+  const urlRelatorio = (codigo) => `${URL_PORTAL}verificar/?c=${codigo}`;
+  const ALFA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  const gerarCodigo = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => ALFA[b % ALFA.length]).join('');
+  const codigoFmt = (c) => (c && c.length === 10 ? `${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8)}` : c || '');
+  /** Dias corridos entre a abertura (data) e a baixa (data e hora). */
+  function diasAtendimento(dataIni, isoFim) {
+    const a = new Date(String(dataIni || '').slice(0, 10) + 'T12:00:00'), f = new Date(isoFim);
+    if (isNaN(a) || isNaN(f)) return null;
+    const b = new Date(f.getFullYear(), f.getMonth(), f.getDate(), 12);
+    return Math.max(0, Math.round((b - a) / 86400000));
+  }
+  /** Retrato da ocorrência no momento do relatório: só o que ele mostra. */
+  function retrato(o, c, ms, { emissor = {}, comObs = true } = {}) {
+    const foto = (f) => (f.drive ? { drive: f.drive } : { url: fotoSrc(f) });
+    return {
+      obra: { nome: o.nome || '', codigo: o.codigo || '', condominio: o.condominio || '', construtora: o.construtora || '', endereco: o.endereco || '' },
+      oc: { id: c.id, numero: c.numero, unidade: nomeUnidade(o, c.unidade), local: c.local || '', descricao: c.descricao || '', data: c.data || '', abertaPor: c.abertaPor || '', fotos: (c.fotos || []).map(foto) },
+      movs: (ms || []).filter((m) => comObs || m.acao !== 'obs').map((m) => {
+        const r = { acao: m.acao, em: m.em || '', perfil: m.perfil || '', nome: m.nome || '', empresa: m.empresa || '', assinatura: m.assinatura || '' };
+        if (m.texto) r.texto = m.texto;
+        if (m.dataVisita) r.dataVisita = m.dataVisita;
+        if (m.fotos && m.fotos.length) r.fotos = m.fotos.map(foto);
+        return r;
+      }),
+      emissor,
+    };
+  }
+  /** QR code em SVG (a biblioteca só carrega quando precisa). */
+  let _qrLib = null;
+  function qrLib() {
+    if (window.qrcode) return Promise.resolve();
+    if (!_qrLib) {
+      _qrLib = new Promise((ok, erro) => { const sc = document.createElement('script'); sc.src = (window.SOUZA_RAIZ || '') + 'js/lib/qrcode-1.4.4.js'; sc.onload = ok; sc.onerror = () => { _qrLib = null; erro(new Error('Sem o QR code (confira a internet).')); }; document.head.appendChild(sc); });
+    }
+    return _qrLib;
+  }
+  async function qrSvg(url) {
+    await qrLib();
+    const q = window.qrcode(0, 'M'); q.addData(url); q.make();
+    const n = q.getModuleCount();
+    let d = '';
+    for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) d += `M${k} ${r}h1v1h-1z`;
+    return `<svg viewBox="-2 -2 ${n + 4} ${n + 4}" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" role="img" aria-label="QR code do relatório"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#1F1A12"/></svg>`;
+  }
+  /** O relatório em HTML (A4 na impressão, fluido na tela). */
+  function relatorioHTML(rel, { codigo = '', em = '', logo = '', qr = '' } = {}) {
+    const o = rel.obra || {}, c = rel.oc || {}, e = rel.emissor || {}, emp = e.empresa || {};
+    const ms = rel.movs || [];
+    const s = situacao(ms), bx = s.marca.encerrada || null, conc = s.marca.corrigida || null;
+    const visitas = ms.filter((m) => m.acao === 'visita');
+    const reab = ms.filter((m) => m.acao === 'reaberta').length;
+    const src = (f) => (f.drive ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(f.drive)}&sz=w1200` : f.url || '');
+    const abrir = (f) => (f.drive ? `https://drive.google.com/file/d/${encodeURIComponent(f.drive)}/view` : f.url || '');
+    const fotos = (fs) => (fs && fs.length ? `<div class="fr-fotos">${fs.map((f) => `<figure><a href="${esc(abrir(f))}" target="_blank" rel="noopener"><img src="${esc(src(f))}" alt="Foto" referrerpolicy="no-referrer"></a></figure>`).join('')}</div>` : '');
+    const org = (m) => (m.perfil === 'master' ? 'Fiscalização · Souza Engenharia' : m.empresa || PERFIL[m.perfil] || '');
+    const quem = (m) => `${esc(m.assinatura || m.nome || '')}${org(m) ? `<small>${esc(org(m))}</small>` : ''}`;
+    const dias = bx ? diasAtendimento(c.data, bx.em) : null;
+    const tempo = dias === null ? '' : dias === 0 ? 'no mesmo dia' : `${dias} ${dias === 1 ? 'dia' : 'dias'}`;
+    const linha = (rot, v) => (v ? `<div><span>${rot}</span><b>${v}</b></div>` : '');
+
+    const cab = `<div class="rp-head"><div class="rp-logo">${logo ? `<img src="${esc(logo)}" alt="${esc(emp.nome || 'Souza Engenharia')}">` : `<b>${esc(emp.nome || 'Souza Engenharia')}</b>`}</div>
+      <div class="rp-tit"><h1>Relatório de ocorrência</h1><div>Ocorrência nº ${p3(c.numero)} · ${esc(c.unidade)}</div>${codigo ? `<div>Código ${esc(codigoFmt(codigo))}</div>` : ''}</div></div>
+      <div class="fr-dados">
+        ${linha('Condomínio', esc(o.condominio))}${linha('Obra', esc(o.nome) + (o.codigo ? ` · ${esc(o.codigo)}` : ''))}
+        ${linha('Construtora', esc(o.construtora))}${linha('Endereço', esc(o.endereco))}
+        ${linha('Unidade', esc(c.unidade) + (c.local ? ` · ${esc(c.local)}` : ''))}${linha('Aberta em', esc(dataBR(c.data)))}
+        ${linha('Baixa em', bx ? esc(dataHora(bx.em)) : '')}${linha('Tempo de atendimento', esc(tempo))}</div>`;
+
+    const reportada = `<h2>1. Ocorrência reportada</h2><p class="fr-txt">${esc(c.descricao)}</p>${fotos(c.fotos)}`;
+
+    const et = [`<tr><td>Abertura</td><td>${esc(dataBR(c.data))}</td><td>${esc(c.abertaPor || 'Fiscalização')}<small>Fiscalização · Souza Engenharia</small></td></tr>`]
+      .concat(visitas.map((m) => `<tr><td>Visita</td><td>${esc(m.dataVisita ? dataBR(m.dataVisita) : dataHora(m.em))}</td><td>${quem(m)}</td></tr>`))
+      .concat(conc ? [`<tr><td>Conclusão do serviço</td><td>${esc(dataHora(conc.em))}</td><td>${quem(conc)}</td></tr>`] : [])
+      .concat(bx ? [`<tr class="fr-bx"><td>Baixa da fiscalização</td><td>${esc(dataHora(bx.em))}</td><td>${quem(bx)}</td></tr>`] : []);
+    const etapas = `<h2>2. Etapas do atendimento</h2><table class="fr-et"><colgroup><col style="width:30%"><col style="width:26%"><col></colgroup>
+      <thead><tr><th>Etapa</th><th>Data</th><th>Responsável</th></tr></thead><tbody>${et.join('')}</tbody></table>
+      ${reab ? `<p class="fr-nota">A conclusão foi recusada pela fiscalização ${reab === 1 ? 'uma vez' : `${reab} vezes`} e a ocorrência voltou a ser tratada até a solução final.</p>` : ''}`;
+
+    const hist = ms.length ? `<h2>3. Histórico do atendimento</h2><ol class="fr-hist">${ms.map((m) => {
+      const a = ACOES[m.acao] || ACOES.obs;
+      return `<li><div class="fr-h-c"><b>${a.tit}</b><span>${esc(dataHora(m.em))} · ${esc(m.assinatura || m.nome || '')}${org(m) ? ` · ${esc(org(m))}` : ''}</span></div>
+        ${m.acao === 'visita' && m.dataVisita ? `<p class="fr-txt">Visita em ${esc(dataBR(m.dataVisita))}.</p>` : ''}${m.texto ? `<p class="fr-txt">${esc(m.texto)}</p>` : ''}${fotos(m.fotos)}</li>`;
+    }).join('')}</ol>` : '';
+
+    const n = ms.length ? 4 : 3;
+    const concl = `<h2>${n}. Conclusão</h2><p class="fr-txt">${conc
+      ? `${conc.perfil === 'master' ? 'A fiscalização registrou a conclusão do serviço' : `${esc(conc.empresa || o.construtora || 'A construtora')} registrou a conclusão do serviço`} em ${esc(dataHora(conc.em))}. A fiscalização conferiu a solução e deu baixa na ocorrência em ${esc(bx ? dataHora(bx.em) : '')}.`
+      : `A fiscalização deu baixa na ocorrência em ${esc(bx ? dataHora(bx.em) : '')}.`}${dias === null ? '' : dias === 0 ? ' A ocorrência foi resolvida no mesmo dia da abertura.' : ` Tempo total de atendimento: ${esc(tempo)}, contados da abertura.`}</p>
+      ${bx && bx.texto ? `<p class="fr-parecer"><b>Parecer da fiscalização</b>${esc(bx.texto)}</p>` : ''}`;
+
+    const assin = `<div class="fr-assin"><div>${e.assinatura ? `<img src="${esc(e.assinatura)}" alt="Assinatura">` : '<i></i>'}<b>${esc(e.nome || '')}</b>${e.cargo ? `<span>${esc(e.cargo)}</span>` : ''}${e.registro ? `<span>${esc(e.registro)}</span>` : ''}</div></div>`;
+    const autent = codigo ? `<div class="fr-autent"><div class="fr-qr">${qr || ''}</div><div><b>Código de verificação ${esc(codigoFmt(codigo))}</b>
+      <span>Emitido em ${esc(dataHora(em))}. Para conferir a autenticidade e ver este relatório com as fotos, aponte a câmera para o QR code ou acesse ${esc(URL_PORTAL.replace(/^https?:\/\//, ''))}verificar e informe o código.</span></div></div>` : '';
+    const rod = [emp.nome, emp.telefone, emp.email, emp.site].filter(Boolean).join(' · ');
+    return `<article class="rp fr-doc">${cab}${reportada}${etapas}${hist}${concl}${assin}${autent}${rod ? `<div class="fr-rod">${esc(rod)}</div>` : ''}</article>`;
+  }
+  /** Mensagem para mandar o link pelo WhatsApp. */
+  function mensagemRelatorio(rel, codigo) {
+    const o = rel.obra || {}, c = rel.oc || {}, bx = situacao(rel.movs || []).marca.encerrada;
+    const onde = o.condominio || o.nome;
+    return `Olá! Segue o relatório da ocorrência nº ${p3(c.numero)} (${c.unidade}${onde ? `, ${onde}` : ''}), atendida e com baixa da fiscalização${bx ? ` em ${dataHora(bx.em).split(' às')[0]}` : ''}. Nele estão o histórico do atendimento e as fotos:\n${urlRelatorio(codigo)}`;
+  }
+
+  return { IC, ICO, SIT, PERFIL, p3, dataHora, movsDe, situacao, chipSit, unidades, nomeUnidade, torresDe, andaresDe, aptosNoAndar, letra, fotoSrc, fotoAbrir, htmlFotos, htmlHistorico, htmlEtapas, htmlMapa, assinado, contagem, ultimaAtividade, autor,
+    urlRelatorio, gerarCodigo, codigoFmt, retrato, qrSvg, relatorioHTML, mensagemRelatorio, diasAtendimento };
 })();

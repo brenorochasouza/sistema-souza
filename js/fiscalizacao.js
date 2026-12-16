@@ -248,6 +248,7 @@
       botoes: [
         ...(novo ? [] : [{ rot: 'Excluir', classe: 'danger', esq: true, acao: async (m) => {
           if (!(await ui.confirmar({ titulo: `Excluir a ocorrência nº ${F.p3(c.numero)}?`, msg: 'Ela e o histórico saem do sistema e do portal. As fotos continuam no seu Drive.', ok: 'Excluir', perigo: true }))) return;
+          cancelarRel(c, 'A ocorrência foi excluída pela fiscalização. Este relatório não vale mais.');
           B.store.lista(T, 'mov').filter((r) => r.dados.ocorrencia === c.id).forEach((r) => B.store.excluir(T, r.id));
           B.store.excluir(T, c.id);
           m.fechar(); location.hash = '#/fiscalizacao/' + obraId; ui.toast('Ocorrência excluída.');
@@ -306,6 +307,7 @@
         const mv = { ocorrencia: c.id, acao, texto, fotos: fs, perfil: 'master', nome: eu(), empresa: 'Souza Engenharia', usuario: '', assinatura: ass, em: new Date().toISOString() };
         if (dataVisita) mv.dataVisita = dataVisita;
         B.store.salvar(T, 'mv' + uid(), 'mov', mv, c.obraId);
+        if (acao === 'reaberta') cancelarRel(c, `A ocorrência foi reaberta em ${F.dataHora(mv.em)}. Este relatório não vale mais.`);
         m.fechar();
         ui.toast({ encerrada: 'Baixa dada.', reaberta: 'Ocorrência reaberta. A construtora vê o motivo no portal.', visita: 'Visita registrada.', corrigida: 'Ocorrência concluída. Falta a sua baixa.' }[acao] || 'Observação registrada.');
         Sis.desenhar(true);
@@ -313,6 +315,85 @@
     });
   }
   A['fs-mov'] = (b) => { const c = ocorrencia(b.dataset.id); if (c) modalMov(c, b.dataset.acao); };
+
+  /* ---------- relatório da ocorrência (condomínio e morador) ---------- */
+  // Fica registrado na tabela do portal (tipo "assinatura", id = código), como os PDFs assinados:
+  // a página pública /verificar mostra o relatório pelo código, sem login. Só texto; as fotos são do Drive.
+  const LOGO = () => `${window.SOUZA_RAIZ || ''}img/logo.png?v=${Sis.VERSAO}`;
+  /** O relatório desta baixa (se a ocorrência foi reaberta e baixada de novo, o anterior não vale). */
+  const relAtual = (c, ms) => { const bx = F.situacao(ms).marca.encerrada; return c.relatorio && bx && c.relatorio.baixaEm === bx.em ? c.relatorio : null; };
+  const registroRel = (codigo) => { const r = codigo && B.store.get('portal', codigo); return r && r.tipo === 'assinatura' && r.dados.doc === 'ocorrencia' ? r.dados : null; };
+  function gerarRelatorio(c, { comObs }) {
+    const o = obra(c.obraId), ms = F.movsDe(movsDe(c.obraId), c.id);
+    const bx = F.situacao(ms).marca.encerrada;
+    if (!o || !bx) return null;
+    const atual = relAtual(c, ms);
+    const codigo = atual ? atual.codigo : F.gerarCodigo();
+    const em = new Date().toISOString();
+    const cf = B.config(), r = cf.responsavel || {};
+    const emissor = { nome: r.nome || eu(), cargo: r.cargo || '', registro: r.registro || '', assinatura: cf.assinatura || '', empresa: cf.empresa || {} };
+    const rel = F.retrato(o, c, ms, { emissor, comObs });
+    B.store.salvar('portal', codigo, 'assinatura', { doc: 'ocorrencia', nome: `Relatório da ocorrência nº ${F.p3(c.numero)} - ${rel.oc.unidade}`, signatario: emissor.nome, registro: emissor.registro, cargo: emissor.cargo, em, obraId: c.obraId, ocId: c.id, rel }, null);
+    salvarOc(Object.assign({}, c, { relatorio: { codigo, em, baixaEm: bx.em, comObs } }));
+    return codigo;
+  }
+  /** Reaberta ou excluída: o link do relatório passa a avisar que ele não vale mais. */
+  function cancelarRel(c, motivo) {
+    const d = c.relatorio && registroRel(c.relatorio.codigo);
+    if (d && !d.cancelado) B.store.salvar('portal', c.relatorio.codigo, 'assinatura', Object.assign({}, d, { cancelado: { em: new Date().toISOString(), motivo } }), null);
+  }
+  A['fs-rel-gerar'] = (b) => {
+    const c = ocorrencia(b.dataset.id); if (!c) return;
+    const cf = B.config(), ant = c.relatorio || {};
+    const falta = !cf.assinatura ? `<p class="fs-quando">${icone('info')}Sua assinatura não está cadastrada: o relatório sai só com o nome. Envie a imagem em Configurações, no quadro "Assinatura e rubrica".</p>` : '';
+    ui.abrirModal({
+      titulo: `Relatório da ocorrência nº ${F.p3(c.numero)}`, sub: 'Para o condomínio e o morador',
+      corpo: `<p class="small">Sai com a ocorrência reportada, as etapas com data e responsável, o histórico com as fotos, a conclusão e a sua assinatura. Fica registrado com um código de verificação: o QR code e o link abrem o relatório com as fotos, sem login.</p>
+        <label class="chk"><input type="checkbox" name="comObs" ${ant.comObs === false ? '' : 'checked'}><span>Incluir as observações do histórico (suas, da construtora e do condomínio)</span></label>${falta}`,
+      botoes: [{ rot: 'Cancelar' }, { rot: relAtual(c, F.movsDe(movsDe(c.obraId), c.id)) ? 'Refazer o relatório' : 'Gerar relatório', classe: 'primary', acao: (m) => {
+        const cod = gerarRelatorio(c, { comObs: $('[name=comObs]', m.el).checked });
+        m.fechar();
+        if (!cod) { ui.toast('O relatório sai depois da baixa.'); return; }
+        location.hash = `#/fiscalizacao/${c.obraId}/o/${c.id}/relatorio`;
+        if (Sis.rota().mod === 'fiscalizacao') Sis.desenhar(true);
+      } }],
+    });
+  };
+  const textoWhats = (d, codigo) => F.mensagemRelatorio(d.rel, codigo);
+  A['fs-rel-copiar'] = async (b) => {
+    const url = F.urlRelatorio(b.dataset.c);
+    try { await navigator.clipboard.writeText(url); ui.toast('Link do relatório copiado.'); } catch { ui.alerta({ titulo: 'Link do relatório', msg: url }); }
+  };
+  A['fs-rel-pdf'] = async (b) => {
+    const codigo = b.dataset.c, d = registroRel(codigo); if (!d) return;
+    let qr = '';
+    try { qr = await F.qrSvg(F.urlRelatorio(codigo)); } catch (e) { ui.toast(e.message); }
+    const html = F.relatorioHTML(d.rel, { codigo, em: d.em, logo: LOGO(), qr });
+    const o = d.rel.obra, c = d.rel.oc;
+    window.ObraPainel.imprimir(html, {
+      titulo: `Relatório ocorrência ${F.p3(c.numero)} - ${c.unidade} - ${o.nome}`.replace(/[\\/:*?"<>|]/g, '-'),
+      rodape: `Relatório da ocorrência nº ${F.p3(c.numero)} · ${o.nome} · código ${F.codigoFmt(codigo)}`,
+    });
+  };
+  function telaRel(el, oid, cid) {
+    const o = obra(oid), c = ocorrencia(cid);
+    const voltar = `#/fiscalizacao/${esc(oid)}/o/${esc(cid)}`;
+    const ms = c ? F.movsDe(movsDe(oid), c.id) : [];
+    const rel = c && relAtual(c, ms), d = rel && registroRel(rel.codigo);
+    if (!o || !c || !d) { el.innerHTML = `<div class="card"><div class="empty"><b>Relatório não encontrado</b>Gere o relatório na página da ocorrência, depois da baixa. <a href="${voltar}">Voltar</a></div></div>`; return; }
+    const url = F.urlRelatorio(rel.codigo);
+    el.innerHTML = `<div class="ob-topo"><a class="btn icon" href="${voltar}" aria-label="Voltar">${icone('esq')}</a>
+        <div class="tit"><b>Relatório da ocorrência nº ${F.p3(c.numero)}</b><span>${esc(d.rel.oc.unidade)} · código ${esc(F.codigoFmt(rel.codigo))}</span></div></div>
+      <section class="card fs-rel-env"><div class="bd">
+        <div class="actions"><button class="btn primary" data-a="fs-rel-pdf" data-c="${esc(rel.codigo)}">${icone('imprimir')}Imprimir ou salvar PDF</button>
+          <a class="btn" href="https://wa.me/?text=${encodeURIComponent(textoWhats(d, rel.codigo))}" target="_blank" rel="noopener">${icone('compartilhar')}Enviar pelo WhatsApp</a>
+          <button class="btn" data-a="fs-rel-copiar" data-c="${esc(rel.codigo)}">${icone('copiar')}Copiar link</button>
+          <a class="btn ghost" href="${esc(url)}" target="_blank" rel="noopener">${icone('link')}Ver como o morador vê</a>
+          <button class="btn ghost" data-a="fs-rel-gerar" data-id="${esc(c.id)}">${icone('editar')}Refazer</button></div>
+        <p class="small muted">O link abre este relatório com as fotos, sem login. Mande para o síndico e para o morador da unidade.</p></div></section>
+      <div class="r-papel fr-papel">${F.relatorioHTML(d.rel, { codigo: rel.codigo, em: d.em, logo: LOGO(), qr: '' })}</div>`;
+    F.qrSvg(url).then((svg) => { const q = $('.fr-papel .fr-qr', el); if (q) q.innerHTML = svg; }).catch(() => {});
+  }
 
   /* ---------- telas ---------- */
   const kpis = (n) => `<div class="fs-kpis">
@@ -401,6 +482,13 @@
     });
   };
 
+  function cardRel(c, ms) {
+    const rel = relAtual(c, ms), d = rel && registroRel(rel.codigo);
+    return `<section class="card fs-rel-card"><div class="bd fs-rel">
+      <span class="fs-rel-ic">${icone('nota')}</span>
+      <div class="fs-rel-t"><b>Relatório para o condomínio e o morador</b><span>${d ? `Gerado em ${esc(F.dataHora(d.em))} · código ${esc(F.codigoFmt(rel.codigo))}` : 'Etapas, histórico com fotos e a baixa, com a sua assinatura e código de verificação. Salve em PDF ou mande o link pelo WhatsApp.'}</span></div>
+      <div class="actions">${d ? `<a class="btn primary" href="#/fiscalizacao/${esc(c.obraId)}/o/${esc(c.id)}/relatorio">${icone('nota')}Ver relatório</a>` : `<button class="btn primary" data-a="fs-rel-gerar" data-id="${esc(c.id)}">${icone('nota')}Gerar relatório</button>`}</div></div></section>`;
+  }
   function telaOc(el, oid, cid) {
     const o = obra(oid), c = ocorrencia(cid);
     if (!o || !c || c.obraId !== oid) { el.innerHTML = `<div class="card"><div class="empty"><b>Ocorrência não encontrada</b><a href="#/fiscalizacao/${esc(oid)}">Voltar</a></div></div>`; return; }
@@ -422,6 +510,7 @@
         ${F.htmlEtapas(c, ms)}
         <p class="fs-desc">${esc(c.descricao)}</p>${F.htmlFotos(c.fotos)}
         <div class="actions fs-acoes">${acoes}${bt('obs', 'Observação', '', 'mais')}</div></div></section>
+      ${s.sit === 'encerrada' ? cardRel(c, ms) : ''}
       <section class="card"><div class="hd"><div><h3>Histórico</h3><p>O que a fiscalização, a construtora e o condomínio registraram.</p></div></div><div class="bd">${F.htmlHistorico(c, ms)}</div></section>`;
     setTimeout(moverFotos, 300);
   }
@@ -439,7 +528,7 @@
     if (!B.conectado()) { el.innerHTML = '<div class="pagehead"><div><h1>Fiscalização</h1></div></div><div class="card"><div class="empty"><b>Conecte o Diário de obra primeiro</b>A fiscalização usa o mesmo projeto do Diário de obra. <a href="#/rdo">Conectar</a></div></div>'; return; }
     if (B.perfil() !== 'master') { el.innerHTML = '<div class="card"><div class="empty"><b>Só o acesso master gerencia a fiscalização.</b></div></div>'; return; }
     sincronizarClientes();
-    if (partes[0] && partes[1] === 'o' && partes[2]) { telaOc(el, partes[0], partes[2]); return; }
+    if (partes[0] && partes[1] === 'o' && partes[2]) { if (partes[3] === 'relatorio') telaRel(el, partes[0], partes[2]); else telaOc(el, partes[0], partes[2]); return; }
     if (partes[0]) { if (est.obraVista !== partes[0]) { est.obraVista = partes[0]; est.filtro = 'todas'; est.busca = ''; } telaObra(el, partes[0]); return; }
     telaLista(el);
   }

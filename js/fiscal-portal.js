@@ -96,6 +96,8 @@ window.FiscalPortal = (function () {
     bx.addEventListener('input', () => { est.busca = bx.value; const p = bx.selectionStart; telaObra(o); const n2 = $('[data-f-busca]'); n2.focus(); n2.setSelectionRange(p, p); });
   }
 
+  /** Relatório desta baixa, se a Souza Engenharia já gerou. */
+  const relDe = (c, s) => (c.relatorio && s.marca.encerrada && c.relatorio.baixaEm === s.marca.encerrada.em ? c.relatorio : null);
   function telaOc(o, cid) {
     const c = (o.ocorrencias || []).find((x) => x.id === cid);
     if (!c) { location.replace('#/f/' + enc(o.id)); return; }
@@ -106,7 +108,7 @@ window.FiscalPortal = (function () {
         <div class="tit"><b>Ocorrência nº ${F.p3(c.numero)}</b><span>${esc(o.nome)}</span></div></div>
       ${s.reaberta ? `<div class="fs-banner fs-aberta">${ic('reabrir')}<span><b>A fiscalização não aprovou a conclusão.</b> ${esc(s.mov.texto || '')}</span></div>` : ''}
       ${s.sit === 'corrigida' ? `<div class="fs-banner fs-corrigida">${ic('selo')}<span><b>Concluída</b> por ${esc(s.mov.assinatura)} em ${esc(F.dataHora(s.mov.em))}. Aguardando a baixa da Souza Engenharia.</span></div>` : ''}
-      ${s.sit === 'encerrada' ? `<div class="fs-banner fs-encerrada">${ic('selo')}<span><b>Baixa dada pela fiscalização</b> em ${esc(F.dataHora(s.mov.em))}.</span></div>` : ''}
+      ${s.sit === 'encerrada' ? `<div class="fs-banner fs-encerrada">${ic('selo')}<span><b>Baixa dada pela fiscalização</b> em ${esc(F.dataHora(s.mov.em))}.${relDe(c, s) ? ` <a href="${esc(F.urlRelatorio(relDe(c, s).codigo))}" target="_blank" rel="noopener">Ver o relatório</a>` : ''}</span></div>` : ''}
       <section class="card fs-oc-card"><div class="bd">
         <div class="fs-oc-cab"><div><span class="fs-oc-u">${esc(F.nomeUnidade(o, c.unidade))}</span>${c.local ? `<span class="fs-oc-l">${esc(c.local)}</span>` : ''}</div>${F.chipSit(s.sit)}</div>
         ${F.htmlEtapas(c, ms)}
