@@ -2265,6 +2265,12 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
 .fs-rel .actions{margin:0}
 .fs-rel-env .actions{margin:0 0 6px;flex-wrap:wrap}
 .fs-rel-env p{margin:0}
+.fs-rel-st{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;line-height:1.45;color:var(--muted);margin:4px 0 8px!important}
+.fs-rel-st:empty{display:none}
+.fs-rel-st .ic{width:17px;height:17px;flex:none;margin-top:1px}
+.fs-rel-st.ok{color:var(--ok)}
+.fs-rel-st.aviso{color:var(--warn)}
+.fs-rel-st.erro{color:var(--over);font-weight:500}
 .fr-papel{padding:28px 30px}
 .fr-doc{max-width:190mm;margin:0 auto}
 .fr-dados{display:grid;grid-template-columns:1fr 1fr;gap:6px 24px;background:#F7F6F4;padding:10px 12px;border-radius:6px;margin-bottom:6px;break-inside:avoid}

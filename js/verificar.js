@@ -10,7 +10,7 @@
   const cfg = window.SOUZA_CONFIG || {};
   const BASE = String(cfg.rdoUrl || '').replace(/\/+$/, '');
   const CHAVE = cfg.rdoChave || '';
-  const LOGO = '../img/logo.png?v=1.4.30';
+  const LOGO = '../img/logo.png?v=1.4.31';
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ic = (p) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -28,6 +28,7 @@
 
   async function consultar(codigo) {
     const r = await fetch(`${BASE}/rest/v1/rpc/assin_verificar`, { method: 'POST', headers: { apikey: CHAVE, Authorization: 'Bearer ' + CHAVE, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_codigo: codigo }) });
+    if (r.status === 404 || r.status === 401 || r.status === 403) throw new Error('A verificação de documentos está em manutenção. Tente de novo mais tarde ou fale com a Souza Engenharia pelo (71) 99723-7168.');
     if (!r.ok) throw new Error('Não foi possível consultar agora. Tente de novo em instantes.');
     const t = await r.text();
     return t ? JSON.parse(t) : null;

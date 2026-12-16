@@ -360,7 +360,55 @@
     });
   };
   const textoWhats = (d, codigo) => F.mensagemRelatorio(d.rel, codigo);
+  /** Confere o link como quem recebe: a mesma consulta, sem login, da página pública. */
+  async function conferirLink(codigo) {
+    if (B.pendente && B.pendente('portal', codigo)) return { st: B.estado().acao === 'relogin' ? 'sessao' : 'pendente' };
+    const p = B.projeto();
+    if (!navigator.onLine || !p) return { st: 'offline' };
+    let res;
+    try { res = await fetch(`${p.url}/rest/v1/rpc/assin_verificar`, { method: 'POST', headers: { apikey: p.chave, Authorization: 'Bearer ' + p.chave, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_codigo: codigo }) }); }
+    catch { return { st: 'offline' }; }
+    if (!res.ok) {
+      let m = ''; try { const j = await res.json(); m = j.message || j.msg || ''; } catch { /* sem corpo */ }
+      return [401, 403, 404].includes(res.status) || /does not exist|Could not find|permission denied/i.test(m) ? { st: 'sql' } : { st: 'erro', msg: m || 'Erro ' + res.status };
+    }
+    let j = null; try { const t = await res.text(); j = t ? JSON.parse(t) : null; } catch { /* resposta vazia */ }
+    return j && j.doc === 'ocorrencia' ? { st: 'ok' } : { st: 'nao' };
+  }
+  const ST_LINK = {
+    conferindo: ['', 'relogio', 'Conferindo se o link já abre o relatório…'],
+    ok: ['ok', 'check', 'Link conferido: o relatório abre para quem receber, sem login.'],
+    pendente: ['aviso', 'relogio', 'O relatório ainda está só neste aparelho e sobe na próxima sincronização. Espere esta linha ficar verde para mandar o link.'],
+    sessao: ['erro', 'alerta', 'A sessão do Diário de obra expirou, então o relatório não subiu. Clique no aviso vermelho da barra lateral, entre de novo e volte aqui.'],
+    sql: ['erro', 'alerta', 'O link ainda não abre: falta ativar a verificação pública no Supabase do Diário de obra. Rode uma vez no SQL Editor desse projeto o arquivo verificacao_publica.sql (a função assin_verificar) e volte aqui.'],
+    nao: ['erro', 'alerta', 'O servidor não encontrou este relatório. Toque em Refazer para registrar de novo.'],
+    offline: ['', 'alerta', 'Sem internet para conferir o link agora.'],
+    erro: ['erro', 'alerta', 'Não deu para conferir o link: '],
+  };
+  /** Mostra a situação do link e, enquanto o relatório não sobe, tenta de novo. */
+  async function pintarLink(el, codigo, tentativa = 0) {
+    const box = $('[data-q=rel-st]', el); if (!box) return;
+    if (!tentativa) { est.relSt = { codigo, st: 'conferindo' }; }
+    const r = await conferirLink(codigo);
+    if (!document.body.contains(box)) return;
+    est.relSt = { codigo, st: r.st };
+    const [cls, ic, txt] = ST_LINK[r.st] || ST_LINK.erro;
+    box.className = `fs-rel-st ${cls}`;
+    box.innerHTML = `${icone(ic)}<span>${esc(txt + (r.st === 'erro' ? r.msg || '' : ''))}</span>`;
+    if ((r.st === 'pendente' || r.st === 'sessao' || r.st === 'offline') && tentativa < 40) {
+      if (r.st === 'pendente') B.sync.agora();
+      setTimeout(() => pintarLink(el, codigo, tentativa + 1), 3000);
+    }
+  }
+  /** Antes de mandar um link que ainda não abre, avisa. */
+  async function linkPronto(codigo) {
+    const s = est.relSt && est.relSt.codigo === codigo ? est.relSt.st : 'conferindo';
+    if (s === 'ok') return true;
+    const txt = (ST_LINK[s] || ST_LINK.erro)[2];
+    return ui.confirmar({ titulo: 'O link ainda não abre o relatório', msg: txt, ok: 'Mandar mesmo assim' });
+  }
   A['fs-rel-copiar'] = async (b) => {
+    if (!(await linkPronto(b.dataset.c))) return;
     const url = F.urlRelatorio(b.dataset.c);
     try { await navigator.clipboard.writeText(url); ui.toast('Link do relatório copiado.'); } catch { ui.alerta({ titulo: 'Link do relatório', msg: url }); }
   };
@@ -386,13 +434,21 @@
         <div class="tit"><b>Relatório da ocorrência nº ${F.p3(c.numero)}</b><span>${esc(d.rel.oc.unidade)} · código ${esc(F.codigoFmt(rel.codigo))}</span></div></div>
       <section class="card fs-rel-env"><div class="bd">
         <div class="actions"><button class="btn primary" data-a="fs-rel-pdf" data-c="${esc(rel.codigo)}">${icone('imprimir')}Imprimir ou salvar PDF</button>
-          <a class="btn" href="https://wa.me/?text=${encodeURIComponent(textoWhats(d, rel.codigo))}" target="_blank" rel="noopener">${icone('compartilhar')}Enviar pelo WhatsApp</a>
+          <a class="btn" data-q="rel-whats" href="https://wa.me/?text=${encodeURIComponent(textoWhats(d, rel.codigo))}" target="_blank" rel="noopener">${icone('compartilhar')}Enviar pelo WhatsApp</a>
           <button class="btn" data-a="fs-rel-copiar" data-c="${esc(rel.codigo)}">${icone('copiar')}Copiar link</button>
           <a class="btn ghost" href="${esc(url)}" target="_blank" rel="noopener">${icone('link')}Ver como o morador vê</a>
           <button class="btn ghost" data-a="fs-rel-gerar" data-id="${esc(c.id)}">${icone('editar')}Refazer</button></div>
+        <p class="fs-rel-st" data-q="rel-st"></p>
         <p class="small muted">O link abre este relatório com as fotos, sem login. Mande para o síndico e para o morador da unidade.</p></div></section>
       <div class="r-papel fr-papel">${F.relatorioHTML(d.rel, { codigo: rel.codigo, em: d.em, logo: LOGO(), qr: '' })}</div>`;
     F.qrSvg(url).then((svg) => { const q = $('.fr-papel .fr-qr', el); if (q) q.innerHTML = svg; }).catch(() => {});
+    const wa = $('[data-q=rel-whats]', el);
+    wa.addEventListener('click', async (e) => {
+      if (est.relSt && est.relSt.codigo === rel.codigo && est.relSt.st === 'ok') return;
+      e.preventDefault();
+      if (await linkPronto(rel.codigo)) window.open(wa.href, '_blank', 'noopener');
+    });
+    pintarLink(el, rel.codigo);
   }
 
   /* ---------- telas ---------- */

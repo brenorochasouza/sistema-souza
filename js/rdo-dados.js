@@ -671,6 +671,8 @@ window.RDOB = (function () {
     ultima: () => S.ultima,
     ouvirEstado: (fn) => { estadoOuvintes.add(fn); return () => estadoOuvintes.delete(fn); },
     pendentes: () => pend.size,
+    /** Este registro ainda não subiu para o servidor. */
+    pendente: (t, id) => pend.has(t + '|' + id),
     /** A tabela ainda não existe no Supabase (falta rodar o SQL novo). */
     falta: (t) => S.falta.has(t),
     ocupado: () => S.sincronizando,
