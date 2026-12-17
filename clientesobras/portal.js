@@ -17,7 +17,7 @@
   const cfg = window.SOUZA_CONFIG || {};
   const BASE = String(cfg.rdoUrl || '').replace(/\/+$/, '');
   const CHAVE = cfg.rdoChave || '';
-  const LOGO = `${window.SOUZA_RAIZ || '../'}img/logo.png?v=1.4.33`;
+  const LOGO = `${window.SOUZA_RAIZ || '../'}img/logo.png?v=1.4.34`;
   const est = { codigo: '', dados: null, aba: 'diarios', aberto: null, sessao: null, obras: null };
   const guardar = { get() { try { return localStorage.getItem('rdo.portal.codigo') || ''; } catch { return ''; } }, set(v) { try { if (v) localStorage.setItem('rdo.portal.codigo', v); else localStorage.removeItem('rdo.portal.codigo'); } catch { /* sem armazenamento */ } } };
 
@@ -37,6 +37,8 @@
     externo: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     cadeado: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     relogio: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    copiar: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+    pix: '<path d="M12 3l4 4-4 4-4-4z"/><path d="M12 13l4 4-4 4-4-4z"/><path d="M3 12l4-4 4 4-4 4z"/><path d="M13 12l4-4 4 4-4 4z"/>',
   };
   /** "o" ou "a" antes do nome do cliente: "para o Condomínio...", "para a Associação...". */
   const art = (n) => (/(a|as|ção|ções|dade|ede)$/i.test(String(n || '').trim().split(/\s+/)[0] || '') ? 'a' : 'o');
@@ -122,6 +124,33 @@
     if (!w) { w = document.createElement('div'); w.className = 'toast-wrap'; w.setAttribute('aria-live', 'polite'); document.body.appendChild(w); }
     const t = document.createElement('div'); t.className = 'toast ' + (erro ? 'erro' : ''); t.textContent = msg; w.appendChild(t);
     setTimeout(() => t.remove(), erro ? 7000 : 3800);
+  }
+  /** Boleto em aberto (código e Pix) e nota fiscal da parcela, quando a Souza Engenharia já emitiu. */
+  function cobrancaParc(p) {
+    const cb = p.cobranca; if (!cb) return '';
+    const b = !p.pago && cb.boleto, n = cb.nota;
+    if (!b && !n) return '';
+    return `<div class="pt-cob">${b ? `<button class="btn sm" data-p="cob-linha" data-v="${esc(b.linha)}">${icone(IC.copiar)}Copiar o código do boleto</button>${b.pix ? `<button class="btn sm" data-p="cob-pix" data-v="${esc(b.pix)}" data-valor="${esc(String(b.valor))}">${icone(IC.pix)}Pagar com Pix</button>` : ''}` : ''}
+      ${n ? `<a class="btn sm" href="${esc(n.url)}" target="_blank" rel="noopener">${icone(IC.nota)}Nota fiscal nº ${esc(n.numero)}</a>` : ''}</div>`;
+  }
+  function modalPix(codigo, valor) {
+    const bg = document.createElement('div');
+    bg.className = 'modal-bg';
+    bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true"><div class="mh"><div><h2>Pagar com Pix</h2><p>${esc(brl(Number(valor) || 0))}</p></div></div>
+      <div class="mb"><div class="pt-pix-qr" data-q="qr"></div><p class="small">Aponte a câmera do aplicativo do banco para o código, ou copie o Pix copia e cola:</p>
+        <textarea class="inp pt-pix-cod" rows="3" readonly>${esc(codigo)}</textarea></div>
+      <div class="mf"><button class="btn" data-r="0">Fechar</button><button class="btn primary" data-r="copiar">${icone(IC.copiar)}Copiar</button></div></div>`;
+    document.body.appendChild(bg);
+    if (window.Fiscal) window.Fiscal.qrSvg(codigo).then((sv) => { const q = bg.querySelector('[data-q=qr]'); if (q) q.innerHTML = sv; }).catch(() => {});
+    bg.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-r]');
+      if (b && b.dataset.r === 'copiar') { await copiar(codigo, 'Pix copia e cola copiado.'); return; }
+      if (b || e.target === bg) bg.remove();
+    });
+  }
+  async function copiar(t, ok) {
+    try { await navigator.clipboard.writeText(t); toast(ok); }
+    catch { toast('Não deu para copiar: selecione e copie à mão.', true); }
   }
   function confirmar(titulo, msg, ok) {
     return new Promise((res) => {
@@ -320,7 +349,7 @@
         ${dc ? `<a class="btn sm" href="${dc.tipo === 'link' ? esc(dc.abrir) : baseSv(c, s) + '/v/contrato'}" ${dc.tipo === 'link' ? 'target="_blank" rel="noopener"' : ''}>${icone(IC.nota)}Ver o contrato</a>` : ''}</div>
       ${r ? `<div class="bd"><div class="pt-ct-k"><div><span>Valor do contrato</span><b>${brl(r.total)}</b></div><div><span>Pago</span><b class="pt-ok">${brl(r.pago)}</b></div><div><span>A pagar</span><b>${brl(r.aPagar)}</b></div></div>
         <div class="r-bar ok pt-ct-bar" role="img" aria-label="${r.pct.toFixed(0)}% pago"><i style="width:${Math.min(100, r.pct).toFixed(1)}%"></i></div>
-        ${r.parcelas.length ? `<ul class="pt-pc">${r.parcelas.map((p, i) => { const [cls, txt] = estP(p); return `<li><span class="pt-pc-t"><b>${esc(p.desc || `Parcela ${i + 1}`)}</b><small>${esc(txt)}</small></span><span class="pt-pc-v">${brl(p.valor)}</span><span class="chip ${cls}">${p.pago ? 'Paga' : cls === 'estourado' ? 'Em aberto' : 'A vencer'}</span></li>`; }).join('')}</ul>` : ''}</div>` : ''}</section>`;
+        ${r.parcelas.length ? `<ul class="pt-pc">${r.parcelas.map((p, i) => { const [cls, txt] = estP(p); return `<li><span class="pt-pc-t"><b>${esc(p.desc || `Parcela ${i + 1}`)}</b><small>${esc(txt)}</small></span><span class="pt-pc-v">${brl(p.valor)}</span><span class="chip ${cls}">${p.pago ? 'Paga' : cls === 'estourado' ? 'Em aberto' : 'A vencer'}</span>${cobrancaParc(p)}</li>`; }).join('')}</ul>` : ''}</div>` : ''}</section>`;
   }
   function cardServico(c, s) {
     const n = docsProntos(R.estruturaDe(s)), el = temElab(R.estruturaDe(s));
@@ -429,7 +458,7 @@
         ${fin.ligado ? `<section class="card"><div class="hd"><div><h3>Pagamentos</h3><p>O que já foi pago e o que falta.</p></div></div><div class="bd">
           <div class="pt-ct-k"><div><span>Pago</span><b class="pt-ok">${P.brl(fin.pago)}</b></div><div><span>A pagar</span><b>${P.brl(fin.aPagar)}</b></div><div><span>Avanço financeiro</span><b>${P.pct(fin.pct)}</b></div></div>
           ${barraP(fin.pct, P.COR_FIN)}
-          ${parcelas.length ? `<ul class="pt-pc">${parcelas.map((x, i) => { const [cls, rot, txt] = estP(x); return `<li><span class="pt-pc-t"><b>${esc(x.desc || `Parcela ${i + 1}`)}</b><small>${esc(txt)}</small></span><span class="pt-pc-v">${P.brl(x.valor)}</span><span class="chip ${cls}">${rot}</span></li>`; }).join('')}</ul>` : ''}</div></section>` : ''}`;
+          ${parcelas.length ? `<ul class="pt-pc">${parcelas.map((x, i) => { const [cls, rot, txt] = estP(x); return `<li><span class="pt-pc-t"><b>${esc(x.desc || `Parcela ${i + 1}`)}</b><small>${esc(txt)}</small></span><span class="pt-pc-v">${P.brl(x.valor)}</span><span class="chip ${cls}">${rot}</span>${cobrancaParc(x)}</li>`; }).join('')}</ul>` : ''}</div></section>` : ''}`;
     } else if (aba === 'comunicados') {
       corpo = coms.length ? `<div class="po-coms">${coms.map((x) => `<a class="card po-com" href="${base}/com/${enc(x.id)}"><span class="po-com-n">nº ${P.n3(x.numero)}</span><span class="po-com-t"><b>${esc(x.titulo)}</b><small>${dataBR(x.data)}</small><span>${esc(String(x.texto || '').replace(/\*\*/g, '').replace(/\s+/g, ' ').slice(0, 150))}${String(x.texto || '').length > 150 ? '…' : ''}</span></span>${icone(IC.dir)}</a>`).join('')}</div>`
         : '<div class="card"><div class="empty">Nenhum comunicado ainda. Quando a Souza Engenharia publicar um, ele aparece aqui.</div></div>';
@@ -645,6 +674,8 @@
       else { const cm = (x.s.painel.comunicados || []).find((y) => y.id === b.dataset.id); if (cm) P.imprimir(`<div class="oc-imp">${P.htmlComunicado(cm, { cliente: x.c.nome, obra: nomeSv(x.s), codigo: x.s.codigo, logo: LOGO })}</div>`, { titulo: `${x.s.codigo ? x.s.codigo + ' - ' : ''}Comunicado ${P.n3(cm.numero)} - ${cm.titulo}`, rodape: P.RODAPE, margem: '16mm 16mm 18mm 16mm' }); }
     }
     if (a === 'senha') { e.preventDefault(); modalSenha(); }
+    if (a === 'cob-linha') { e.preventDefault(); copiar(b.dataset.v.replace(/\D/g, ''), 'Código do boleto copiado. Cole no aplicativo do banco.'); }
+    if (a === 'cob-pix') { e.preventDefault(); modalPix(b.dataset.v, b.dataset.valor); }
     if (a === 'recarregar') { e.preventDefault(); iniciarSessao(est.sessao); }
   });
   window.addEventListener('hashchange', () => { if (est.sessao && est.area) rota(); });

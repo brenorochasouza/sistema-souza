@@ -119,7 +119,13 @@
   /** Resumo do contrato da carteira que vai para a área do cliente (só o necessário). */
   function finDe(cs) {
     if (!cs || !cs.contrato) return null;
-    const ps = (cs.contrato.parcelas || []).map((p) => ({ desc: p.desc || '', valor: Number(p.valor) || 0, venc: p.venc || '', pago: !!p.pago, dataPago: p.pago ? p.dataPago || '' : '' }));
+    const ps = (cs.contrato.parcelas || []).map((p) => {
+      const x = { desc: p.desc || '', valor: Number(p.valor) || 0, venc: p.venc || '', pago: !!p.pago, dataPago: p.pago ? p.dataPago || '' : '' };
+      // boleto em aberto (linha e Pix) e nota fiscal (link oficial), quando houver
+      const cb = Sis.cobranca ? Sis.cobranca.publico(p) : null;
+      if (cb) x.cobranca = cb;
+      return x;
+    });
     return { valor: Number(cs.contrato.valor) || ps.reduce((t, p) => t + p.valor, 0), parcelas: ps };
   }
   const contratosCarteira = () => (Sis.comercial ? Sis.comercial.servicos().filter((s) => s.contrato && (s.etapa === 'aprovado' || (s.contrato.parcelas || []).length)) : []);

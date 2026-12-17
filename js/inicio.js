@@ -15,7 +15,7 @@
 
   const NIVEL = { alta: 0, media: 1, info: 2 };
   const ROT_NIVEL = { alta: 'Urgente', media: 'Atenção', info: 'Para saber' };
-  const ORDEM_BASE = ['fin', 'ren', 'rdo', 'fis', 'art', 'com', 'obr', 'sis'];
+  const ORDEM_BASE = ['fin', 'cob', 'ren', 'rdo', 'fis', 'art', 'com', 'obr', 'sis'];
   const pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
   const soma = (l, k) => l.reduce((a, x) => a + (+x[k] || 0), 0);
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -121,6 +121,29 @@
     return a;
   }
 
+  /** Notas e boletos: boleto vencido sem pagamento e boleto pago ainda sem nota. */
+  function areaCob() {
+    if (!Sis.cobranca) return null;
+    const { vencidos, semNota } = Sis.cobranca.alertas();
+    if (!vencidos.length && !semNota.length && !Sis.cobranca.boletos().length) return null;
+    const a = { id: 'cob', nome: 'Notas e boletos', ic: 'nota', rota: '#/cobranca', rotaTxt: 'Abrir', nivel: null, corpo: '' };
+    if (!vencidos.length && !semNota.length) return a;
+    a.nivel = vencidos.length ? 'alta' : 'media';
+    const partes = [];
+    if (vencidos.length) partes.push(pl(vencidos.length, 'boleto vencido', 'boletos vencidos'));
+    if (semNota.length) partes.push(pl(semNota.length, 'boleto pago sem nota', 'boletos pagos sem nota'));
+    a.titulo = cap(partes.join(' e '));
+    a.detalhe = vencidos.length ? `${brl(soma(vencidos, 'valor'))} sem pagamento` : 'Emita a nota fiscal do que já entrou';
+    const nome = (b) => Sis.clientes.nome(b.clienteId) || (b.pagador && b.pagador.nome) || '';
+    a.corpo = `${vencidos.length ? `<div class="subt"><span>Vencidos</span></div>${vencidos.slice(0, 5).map((b) => `<a class="lin ini-link" href="#/cobranca?aba=boletos">
+        <div class="ini-tx"><div class="tit">${esc(nome(b))}</div><div class="sub">${esc(b.descricao || 'Boleto')}, venceu em ${esc(dataBR(b.vencimento))}</div></div>
+        <div class="dir n">${brl(b.valor)}</div>${icone('dir', 'ini-seta')}</a>`).join('')}` : ''}
+      ${semNota.length ? `<div class="subt"><span>Pagos sem nota fiscal</span></div>${semNota.slice(0, 5).map((b) => `<div class="lin">
+        <div class="ini-tx"><div class="tit">${esc(nome(b))}</div><div class="sub">${esc(b.descricao || 'Boleto')}, pago em ${esc(dataBR(b.dataSituacao))}</div></div>
+        <button class="btn sm" data-a="cb-b-nota" data-id="${esc(b.id)}">${icone('nota')}Emitir nota</button></div>`).join('')}` : ''}`;
+    return a;
+  }
+
   /** Todo serviço da Área do cliente tem ART: lembra das que ainda estão sem o link. */
   function areaArt() {
     const l = Sis.areaCliente && Sis.areaCliente.artPendentes ? Sis.areaCliente.artPendentes() : null;
@@ -191,7 +214,7 @@
   }
 
   function areas() {
-    return [areaFin, areaRen, areaRdo, areaFis, areaArt, areaCom, areaObr, areaSis].map((f) => { try { return f(); } catch (e) { console.error(e); return null; } }).filter(Boolean)
+    return [areaFin, areaRen, areaRdo, areaFis, areaCob, areaArt, areaCom, areaObr, areaSis].map((f) => { try { return f(); } catch (e) { console.error(e); return null; } }).filter(Boolean)
       .sort((a, b) => ((a.nivel ? NIVEL[a.nivel] : 9) - (b.nivel ? NIVEL[b.nivel] : 9)) || ORDEM_BASE.indexOf(a.id) - ORDEM_BASE.indexOf(b.id));
   }
 

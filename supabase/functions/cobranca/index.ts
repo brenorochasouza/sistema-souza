@@ -1,0 +1,583 @@
+// Notas e boletos da Souza Engenharia.
+// NFS-e pelo Emissor Nacional (Sefin Nacional, DPS v1.01 assinada com o e-CNPJ A1) e
+// boleto com Pix pelo Banco Inter (API Cobrança v3).
+//
+// Roda como Edge Function "cobranca" no Supabase do sistema principal. Só o responsável usa:
+// o login do sistema vai junto e o e-mail precisa ser o do segredo DONO_EMAIL.
+// O certificado e as chaves do banco ficam nos segredos da função, nunca no código:
+//   DONO_EMAIL           e-mail do login do sistema
+//   NFSE_PFX_B64         arquivo .pfx do e-CNPJ A1 em base64 (o sistema prepara em Configurar)
+//   NFSE_PFX_SENHA       senha do .pfx
+//   INTER_CLIENT_ID      Client Id da aplicação no Internet Banking PJ
+//   INTER_CLIENT_SECRET  Client Secret da aplicação
+//   INTER_CERT           conteúdo do arquivo .crt da aplicação
+//   INTER_KEY            conteúdo do arquivo .key da aplicação
+//   INTER_CONTA          número da conta corrente (opcional se a aplicação tem uma só conta)
+//   INTER_AMBIENTE       producao ou sandbox (padrão: producao)
+//   TLS_CA               (opcional) cadeia PEM extra para confiar no servidor, se algum usar AC própria
+
+// deno-lint-ignore-file no-explicit-any
+import forge from "npm:node-forge@1.4.5";
+import { SignedXml } from "npm:xml-crypto@6.1.2";
+
+const VERSAO = "1.0.0";
+const env = (k: string) => (Deno.env.get(k) ?? "").trim();
+
+/* ------------------------------------------------------------------ respostas */
+
+class Falha extends Error {
+  status: number;
+  extra: Record<string, unknown>;
+  constructor(msg: string, status = 400, extra: Record<string, unknown> = {}) {
+    super(msg);
+    this.status = status;
+    this.extra = extra;
+  }
+}
+
+const ORIGENS = ["https://portal.souzaengenharia.com", "https://breno.souzaengenharia.com", "http://localhost:8080", "http://127.0.0.1:8080"]
+  .concat(env("ORIGENS").split(",").map((s) => s.trim()).filter(Boolean));
+
+function cors(req: Request): Record<string, string> {
+  const o = req.headers.get("Origin") || "";
+  return {
+    "Access-Control-Allow-Origin": ORIGENS.includes(o) ? o : ORIGENS[0],
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+}
+
+/* ------------------------------------------------------------------ autenticação */
+
+async function dono(req: Request) {
+  const tok = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!tok) throw new Falha("Entre no sistema de novo.", 401);
+  const url = env("SUPABASE_URL");
+  const chave = req.headers.get("apikey") || env("SUPABASE_ANON_KEY");
+  const r = await fetch(`${url}/auth/v1/user`, { headers: { apikey: chave, Authorization: `Bearer ${tok}` } });
+  if (!r.ok) throw new Falha("A sessão expirou. Entre no sistema de novo.", 401);
+  const u = await r.json();
+  const email = env("DONO_EMAIL").toLowerCase();
+  if (!email) throw new Falha("Falta o segredo DONO_EMAIL na função do Supabase.", 500, { falta: ["DONO_EMAIL"] });
+  if (String(u.email || "").toLowerCase() !== email) throw new Falha("Só o responsável pode emitir notas e boletos.", 403);
+  return u;
+}
+
+/* ------------------------------------------------------------------ HTTPS com certificado (mTLS) */
+
+type Tls = { cert: string; key: string };
+type Resp = { status: number; texto: string };
+
+// deno-lint-ignore no-explicit-any
+const D = Deno as any;
+
+async function https(url: string, tls: Tls, init: { method?: string; headers?: Record<string, string>; body?: string; tempo?: number } = {}): Promise<Resp> {
+  const tempo = init.tempo ?? 45000;
+  if (typeof D.createHttpClient === "function" && env("TLS_NODE") !== "1") {
+    const ca = env("TLS_CA") ? { caCerts: [env("TLS_CA").replace(/\\n/g, "\n")] } : {};
+    const client = D.createHttpClient({ cert: tls.cert, key: tls.key, certChain: tls.cert, privateKey: tls.key, ...ca });
+    try {
+      // deno-lint-ignore no-explicit-any
+      const r = await fetch(url, { method: init.method || "GET", headers: init.headers, body: init.body, client, signal: AbortSignal.timeout(tempo) } as any);
+      return { status: r.status, texto: await r.text() };
+    } finally {
+      try { client.close(); } catch { /* já fechado */ }
+    }
+  }
+  // sem createHttpClient: o https do Node, que também apresenta o certificado
+  const mod = await import("node:https");
+  const u = new URL(url);
+  const corpo = init.body ? new TextEncoder().encode(init.body) : null;
+  const cab = { ...(init.headers || {}), ...(corpo ? { "Content-Length": String(corpo.length) } : {}) };
+  return await new Promise<Resp>((ok, erro) => {
+    const req = mod.request({
+      hostname: u.hostname, port: u.port || 443, path: u.pathname + u.search, method: init.method || "GET",
+      headers: cab, cert: tls.cert, key: tls.key, timeout: tempo,
+      ...(env("TLS_CA") ? { ca: env("TLS_CA").replace(/\\n/g, "\n") } : {}),
+    }, (res) => {
+      const partes: Uint8Array[] = [];
+      res.on("data", (c: Uint8Array) => partes.push(c));
+      res.on("end", () => ok({ status: res.statusCode || 0, texto: new TextDecoder().decode(juntar(partes)) }));
+    });
+    req.on("error", erro);
+    req.on("timeout", () => req.destroy(new Error("Tempo esgotado.")));
+    if (corpo) req.write(corpo);
+    req.end();
+  });
+}
+
+function juntar(partes: Uint8Array[]) {
+  const n = partes.reduce((t, p) => t + p.length, 0), out = new Uint8Array(n);
+  let i = 0;
+  for (const p of partes) { out.set(p, i); i += p.length; }
+  return out;
+}
+
+const lerJson = (t: string) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
+
+/* ------------------------------------------------------------------ certificado A1 */
+
+type Cert = Tls & { pem: string; titular: string; cnpj: string; validade: string; corpo: string };
+let _cert: Cert | null = null;
+
+function certificado(): Cert {
+  if (_cert) return _cert;
+  const b64 = env("NFSE_PFX_B64").replace(/\s+/g, ""), senha = Deno.env.get("NFSE_PFX_SENHA") ?? "";
+  const falta = [!b64 && "NFSE_PFX_B64", !senha && "NFSE_PFX_SENHA"].filter(Boolean);
+  if (falta.length) throw new Falha("Falta o certificado e-CNPJ nos segredos da função.", 500, { falta });
+  let p12: any;
+  try {
+    p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(forge.util.decode64(b64)), false, senha);
+  } catch {
+    throw new Falha("Não deu para abrir o certificado: confira o NFSE_PFX_B64 e a senha (NFSE_PFX_SENHA).", 500);
+  }
+  const bags = (oid: string) => (p12.getBags({ bagType: oid })[oid] || []) as any[];
+  const chave = (bags(forge.pki.oids.pkcs8ShroudedKeyBag)[0] || bags(forge.pki.oids.keyBag)[0] || {}).key;
+  if (!chave) throw new Falha("O certificado não tem a chave privada.", 500);
+  const certs = bags(forge.pki.oids.certBag).map((b) => b.cert).filter(Boolean) as any[];
+  // o do titular é o que tem a mesma chave pública da chave privada
+  const n = chave.n.toString(16);
+  const titular = certs.find((c) => c.publicKey.n && c.publicKey.n.toString(16) === n);
+  if (!titular) throw new Falha("O certificado do titular não está no arquivo .pfx.", 500);
+  const cadeia = [titular].concat(certs.filter((c) => c !== titular && c.subject.hash !== c.issuer.hash));
+  const pem = forge.pki.certificateToPem(titular);
+  const cn = String((titular.subject.getField("CN") || {}).value || "");
+  const cnpj = (cn.match(/:(\d{14})$/) || [])[1] || "";
+  if (titular.validity.notAfter < new Date()) throw new Falha(`O certificado venceu em ${titular.validity.notAfter.toLocaleDateString("pt-BR")}.`, 500);
+  const pkcs8 = forge.pki.privateKeyInfoToPem(forge.pki.wrapRsaPrivateKey(forge.pki.privateKeyToAsn1(chave)));
+  _cert = {
+    cert: cadeia.map((c) => forge.pki.certificateToPem(c)).join(""),
+    key: pkcs8,
+    pem,
+    corpo: pem.replace(/-----[^-]+-----|\s+/g, ""),
+    titular: cn.replace(/:\d{14}$/, ""),
+    cnpj,
+    validade: titular.validity.notAfter.toISOString().slice(0, 10),
+  };
+  return _cert;
+}
+
+/* ------------------------------------------------------------------ XML */
+
+const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** O leiaute só aceita Latin-1 e não aceita espaço nas pontas. */
+function texto(s: unknown, max = 255, linhas = false) {
+  let t = String(s ?? "")
+    .replace(/[\u2013\u2014\u2212]/g, "-").replace(/[\u2018\u2019\u00b4]/g, "'").replace(/[\u201c\u201d]/g, '"')
+    .replace(/\u2026/g, "...").replace(/\u00a0/g, " ").normalize("NFC");
+  t = linhas ? t.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n") : t.replace(/\s+/g, " ");
+  t = Array.from(t).map((c) => (c === "\n" || (c.codePointAt(0)! >= 32 && c.codePointAt(0)! <= 255) ? c : "")).join("");
+  return t.trim().slice(0, max).trim();
+}
+const dig = (s: unknown) => String(s ?? "").replace(/\D/g, "");
+const dec2 = (v: unknown) => (Math.round(Number(v) * 100) / 100).toFixed(2);
+const tag = (n: string, v: unknown) => (v === undefined || v === null || v === "" ? "" : `<${n}>${esc(v)}</${n}>`);
+
+/** Data e hora de Brasília (-03:00), como o leiaute pede. */
+function agoraBR(d = new Date()) {
+  const b = new Date(d.getTime() - 3 * 3600 * 1000).toISOString().slice(0, 19);
+  return `${b}-03:00`;
+}
+
+const NS = "http://www.sped.fazenda.gov.br/nfse";
+
+type Endereco = { cep?: string; cMun?: string; logradouro?: string; numero?: string; complemento?: string; bairro?: string };
+type Pessoa = { doc?: string; nome?: string; email?: string; fone?: string; im?: string; end?: Endereco };
+
+function xmlEndereco(nome: string, e: Endereco) {
+  if (!e || !dig(e.cep) || !dig(e.cMun)) return "";
+  return `<${nome}><endNac><cMun>${dig(e.cMun)}</cMun><CEP>${dig(e.cep)}</CEP></endNac>`
+    + `${tag("xLgr", texto(e.logradouro, 255))}${tag("nro", texto(e.numero || "S/N", 60))}${tag("xCpl", texto(e.complemento, 156))}${tag("xBairro", texto(e.bairro, 60))}</${nome}>`;
+}
+
+function xmlPessoa(nome: string, p: Pessoa) {
+  const doc = dig(p.doc);
+  const id = doc.length === 14 ? `<CNPJ>${doc}</CNPJ>` : doc.length === 11 ? `<CPF>${doc}</CPF>` : "";
+  if (!id) throw new Falha("CPF ou CNPJ do tomador inválido.");
+  return `<${nome}>${id}${tag("IM", texto(p.im, 15))}${tag("xNome", texto(p.nome, 300))}${xmlEndereco("end", p.end || {})}`
+    + `${tag("fone", dig(p.fone).length >= 6 ? dig(p.fone).slice(0, 20) : "")}${tag("email", texto(p.email, 80))}</${nome}>`;
+}
+
+type Dps = {
+  ambiente: "producao" | "homologacao";
+  serie: string; numero: number; competencia?: string; emitidaEm?: string;
+  prestador: { cnpj: string; im?: string; fone?: string; email?: string; cMun: string; regApTribSN?: string; regEspTrib?: string; pTotTribSN?: number };
+  tomador: Pessoa;
+  servico: { cTribNac: string; cTribMun?: string; cNBS?: string; descricao: string; cLocPrestacao?: string; infCompl?: string;
+    obra?: { cObra?: string; end?: Endereco } };
+  valor: number; issRetido?: boolean;
+  ibscbs?: { cIndOp?: string; cst?: string; cClassTrib?: string; indFinal?: string } | null;
+};
+
+function idDps(d: Dps) {
+  return `DPS${dig(d.prestador.cMun).padStart(7, "0")}2${dig(d.prestador.cnpj).padStart(14, "0")}${dig(d.serie).padStart(5, "0")}${String(d.numero).padStart(15, "0")}`;
+}
+
+function montarDps(d: Dps) {
+  const p = d.prestador, s = d.servico;
+  if (dig(p.cnpj).length !== 14) throw new Falha("CNPJ do emissor inválido (Configurar).");
+  if (!/^\d{7}$/.test(dig(p.cMun))) throw new Falha("Código IBGE do município do emissor inválido (Configurar).");
+  if (!/^\d{6}$/.test(dig(s.cTribNac))) throw new Falha("Código de tributação nacional do serviço inválido: são 6 números.");
+  if (!(d.valor > 0)) throw new Falha("Valor do serviço inválido.");
+  if (!/^\d{1,4}$|^[0-8]\d{4}$/.test(dig(d.serie))) throw new Falha("Série da DPS inválida (Configurar).");
+  if (!(d.numero >= 1)) throw new Falha("Número da DPS inválido.");
+  const desc = texto(s.descricao, 2000, true);
+  if (!desc) throw new Falha("Escreva a descrição do serviço.");
+  const quando = d.emitidaEm ? new Date(d.emitidaEm) : new Date();
+  const dh = agoraBR(quando), compet = d.competencia || dh.slice(0, 10);
+  const pTot = Number(p.pTotTribSN);
+  const totTrib = pTot > 0 ? `<pTotTribSN>${dec2(Math.min(pTot, 99.99))}</pTotTribSN>` : "<indTotTrib>0</indTotTrib>";
+  const obra = s.obra && (s.obra.cObra || (s.obra.end && dig(s.obra.end.cep)))
+    ? `<obra>${s.obra.cObra ? tag("cObra", texto(s.obra.cObra, 30))
+      : `<end><CEP>${dig(s.obra.end!.cep)}</CEP>${tag("xLgr", texto(s.obra.end!.logradouro, 255))}${tag("nro", texto(s.obra.end!.numero || "S/N", 60))}${tag("xCpl", texto(s.obra.end!.complemento, 156))}${tag("xBairro", texto(s.obra.end!.bairro, 60))}</end>`}</obra>`
+    : "";
+  const ib = d.ibscbs && d.ibscbs.cst && d.ibscbs.cClassTrib
+    ? `<IBSCBS>${tag("indFinal", d.ibscbs.indFinal || "0")}${tag("cIndOp", dig(d.ibscbs.cIndOp))}<indDest>0</indDest><valores><trib><CST>${dig(d.ibscbs.cst)}</CST><cClassTrib>${dig(d.ibscbs.cClassTrib)}</cClassTrib></trib></valores></IBSCBS>`
+    : "";
+  return `<?xml version="1.0" encoding="UTF-8"?>`
+    + `<DPS xmlns="${NS}" versao="1.01"><infDPS Id="${idDps(d)}">`
+    + `<tpAmb>${d.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${dh}</dhEmi><verAplic>SouzaSistema_${VERSAO}</verAplic>`
+    + `<serie>${Number(dig(d.serie))}</serie><nDPS>${d.numero}</nDPS><dCompet>${compet}</dCompet><tpEmit>1</tpEmit><finNFSe>0</finNFSe>`
+    + `<cLocEmi>${dig(p.cMun)}</cLocEmi>`
+    + `<prest><CNPJ>${dig(p.cnpj)}</CNPJ>${tag("IM", texto(p.im, 15))}${tag("fone", dig(p.fone).length >= 6 ? dig(p.fone).slice(0, 20) : "")}${tag("email", texto(p.email, 80))}`
+    + `<regTrib><opSimpNac>3</opSimpNac><regApTribSN>${p.regApTribSN || "1"}</regApTribSN><regEspTrib>${p.regEspTrib || "0"}</regEspTrib></regTrib></prest>`
+    + xmlPessoa("toma", d.tomador)
+    + `<serv><locPrest><cLocPrestacao>${dig(s.cLocPrestacao || p.cMun)}</cLocPrestacao></locPrest>`
+    + `<cServ><cTribNac>${dig(s.cTribNac)}</cTribNac>${tag("cTribMun", dig(s.cTribMun))}${tag("cNBS", dig(s.cNBS))}<xDescServ>${esc(desc)}</xDescServ></cServ>`
+    + `${obra}${s.infCompl ? `<infoCompl>${tag("xInfComp", texto(s.infCompl, 2000, true))}</infoCompl>` : ""}</serv>`
+    + `<valores><vServPrest><vServ>${dec2(d.valor)}</vServ></vServPrest>`
+    + `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${d.issRetido ? 2 : 1}</tpRetISSQN></tribMun><totTrib>${totTrib}</totTrib></trib></valores>`
+    + ib
+    + `</infDPS></DPS>`;
+}
+
+function montarCancelamento(chave: string, cnpj: string, ambiente: string, motivo: string, codigo: string) {
+  const m = texto(motivo, 255);
+  if (m.length < 15) throw new Falha("Explique o motivo do cancelamento com pelo menos 15 letras.");
+  return `<?xml version="1.0" encoding="UTF-8"?>`
+    + `<pedRegEvento xmlns="${NS}" versao="1.01"><infPedReg Id="PRE${chave}101101">`
+    + `<tpAmb>${ambiente === "producao" ? 1 : 2}</tpAmb><verAplic>SouzaSistema_${VERSAO}</verAplic><dhEvento>${agoraBR()}</dhEvento>`
+    + `<CNPJAutor>${dig(cnpj)}</CNPJAutor><chNFSe>${chave}</chNFSe>`
+    + `<e101101><xDesc>Cancelamento de NFS-e</xDesc><cMotivo>${["1", "2", "9"].includes(codigo) ? codigo : "1"}</cMotivo><xMotivo>${esc(m)}</xMotivo></e101101>`
+    + `</infPedReg></pedRegEvento>`;
+}
+
+/** Assinatura XMLDSig do bloco infDPS (ou infPedReg): RSA-SHA256, C14N, envelopada, logo depois do bloco. */
+function assinar(xml: string, no: "infDPS" | "infPedReg") {
+  const c = certificado();
+  const sig = new SignedXml({
+    privateKey: c.key,
+    publicCert: c.pem,
+    signatureAlgorithm: "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
+    canonicalizationAlgorithm: "http://www.w3.org/TR/2001/REC-xml-c14n-20010315",
+  });
+  sig.addReference({
+    xpath: `//*[local-name(.)='${no}']`,
+    digestAlgorithm: "http://www.w3.org/2001/04/xmlenc#sha256",
+    transforms: ["http://www.w3.org/2000/09/xmldsig#enveloped-signature", "http://www.w3.org/TR/2001/REC-xml-c14n-20010315"],
+  });
+  sig.computeSignature(xml, { location: { reference: `//*[local-name(.)='${no}']`, action: "after" } });
+  return sig.getSignedXml();
+}
+
+async function gzipB64(s: string) {
+  const st = new Blob([new TextEncoder().encode(s)]).stream().pipeThrough(new CompressionStream("gzip"));
+  return b64(new Uint8Array(await new Response(st).arrayBuffer()));
+}
+async function gunzipB64(s: string) {
+  const st = new Blob([deb64(s)]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new TextDecoder().decode(await new Response(st).arrayBuffer());
+}
+function b64(u: Uint8Array) {
+  let s = "";
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function deb64(s: string) {
+  const b = atob(s), u = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+  return u;
+}
+
+/* ------------------------------------------------------------------ Sefin Nacional (NFS-e) */
+
+const SEFIN = { producao: "https://sefin.nfse.gov.br/SefinNacional", homologacao: "https://sefin.producaorestrita.nfse.gov.br/SefinNacional" };
+const sefinBase = (amb: string) => env("NFSE_URL_" + (amb === "producao" ? "PRODUCAO" : "HOMOLOGACAO")) || SEFIN[amb === "producao" ? "producao" : "homologacao"];
+
+/** Erros da Sefin vêm em formatos diferentes; vira uma lista de textos legíveis. */
+function errosSefin(j: unknown, status: number): string[] {
+  const lista: unknown[] = Array.isArray(j) ? j : j && typeof j === "object"
+    ? ((j as Record<string, unknown>).erros || (j as Record<string, unknown>).erro || []) as unknown[] : [];
+  const val = (o: Record<string, unknown>, ...k: string[]) => {
+    for (const [a, v] of Object.entries(o)) if (k.includes(a.toLowerCase()) && v) return String(v);
+    return "";
+  };
+  const out = (Array.isArray(lista) ? lista : []).filter((x) => x && typeof x === "object").map((x) => {
+    const o = x as Record<string, unknown>, cod = val(o, "codigo"), d = val(o, "descricao", "mensagem"), c = val(o, "complemento");
+    return [cod, d].filter(Boolean).join(" ") + (c ? ` (${c})` : "");
+  }).filter(Boolean);
+  if (!out.length && j && typeof j === "object") {
+    const m = val(j as Record<string, unknown>, "mensagem", "message", "title", "detail");
+    if (m) out.push(m);
+  }
+  if (!out.length) out.push(`A Sefin respondeu com erro ${status}.`);
+  return out;
+}
+
+async function sefin(amb: string, metodo: string, caminho: string, corpo?: unknown) {
+  const c = certificado();
+  let r: Resp;
+  try {
+    r = await https(sefinBase(amb) + caminho, c, {
+      method: metodo, body: corpo ? JSON.stringify(corpo) : undefined,
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+    });
+  } catch (e) {
+    throw new Falha(`Sem resposta da Sefin Nacional: ${(e as Error).message}`, 502);
+  }
+  return { status: r.status, json: lerJson(r.texto), texto: r.texto };
+}
+
+async function nfseEmitir(d: Dps) {
+  const c = certificado();
+  if (c.cnpj && dig(d.prestador.cnpj) !== c.cnpj) throw new Falha(`O certificado é do CNPJ ${c.cnpj}, diferente do CNPJ do emissor em Configurar.`);
+  const xml = assinar(montarDps(d), "infDPS");
+  const r = await sefin(d.ambiente, "POST", "/nfse", { dpsXmlGZipB64: await gzipB64(xml) });
+  const j = r.json as Record<string, unknown> | null;
+  if (r.status >= 200 && r.status < 300 && j && j.chaveAcesso) {
+    const xmlNfse = j.nfseXmlGZipB64 ? await gunzipB64(String(j.nfseXmlGZipB64)) : "";
+    return {
+      ok: true, chave: String(j.chaveAcesso), idDps: String(j.idDps || idDps(d)),
+      numero: (xmlNfse.match(/<nNFSe>(\d+)<\/nNFSe>/) || [])[1] || "",
+      dhProc: String(j.dataHoraProcessamento || (xmlNfse.match(/<dhProc>([^<]+)<\/dhProc>/) || [])[1] || ""),
+      xmlGz: String(j.nfseXmlGZipB64 || ""), alertas: errosSefin({ erros: j.alertas || [] }, 0).filter((x) => !/respondeu com erro/.test(x)),
+    };
+  }
+  // DPS já enviada (rede caiu depois de a Sefin aceitar): busca a nota pelo Id da DPS
+  const erros = errosSefin(j, r.status);
+  return { ok: false, status: r.status, erros, idDps: idDps(d) };
+}
+
+async function nfseConsultar(amb: string, chave: string) {
+  if (!/^\d{50}$/.test(chave)) throw new Falha("Chave de acesso inválida.");
+  const r = await sefin(amb, "GET", `/nfse/${chave}`);
+  const j = r.json as Record<string, unknown> | null;
+  if (r.status === 200 && j && j.nfseXmlGZipB64) {
+    const xml = await gunzipB64(String(j.nfseXmlGZipB64));
+    return { ok: true, chave, xmlGz: String(j.nfseXmlGZipB64), numero: (xml.match(/<nNFSe>(\d+)<\/nNFSe>/) || [])[1] || "", cStat: (xml.match(/<cStat>(\d+)<\/cStat>/) || [])[1] || "" };
+  }
+  return { ok: false, status: r.status, erros: errosSefin(j, r.status) };
+}
+
+async function nfsePorDps(amb: string, id: string) {
+  if (!/^DPS\d{7}[12][0-9A-Z]{14}\d{20}$/.test(id)) throw new Falha("Id da DPS inválido.");
+  const r = await sefin(amb, "GET", `/dps/${id}`);
+  const j = r.json as Record<string, unknown> | null;
+  const chave = j && (j.chaveAcesso || (JSON.stringify(j).match(/\d{50}/) || [])[0]);
+  if (r.status === 200 && chave) return nfseConsultar(amb, String(chave));
+  return { ok: false, status: r.status, erros: errosSefin(j, r.status) };
+}
+
+async function nfseCancelar(amb: string, chave: string, cnpj: string, motivo: string, codigo: string) {
+  if (!/^\d{50}$/.test(chave)) throw new Falha("Chave de acesso inválida.");
+  const xml = assinar(montarCancelamento(chave, cnpj, amb, motivo, codigo), "infPedReg");
+  const r = await sefin(amb, "POST", `/nfse/${chave}/eventos`, { pedidoRegistroEventoXmlGZipB64: await gzipB64(xml) });
+  const j = r.json as Record<string, unknown> | null;
+  if (r.status >= 200 && r.status < 300) {
+    const ret = j && (j.retEvento as Record<string, unknown>);
+    if (ret && ret.cStat && String(ret.cStat) !== "144" && String(ret.cStat) !== "135") {
+      return { ok: false, status: r.status, erros: [String(ret.xMotivo || `Evento recusado (${ret.cStat}).`)] };
+    }
+    return { ok: true, eventoXmlGz: String((j && j.eventoXmlGZipB64) || ""), em: new Date().toISOString() };
+  }
+  return { ok: false, status: r.status, erros: errosSefin(j, r.status) };
+}
+
+/* ------------------------------------------------------------------ Banco Inter (Cobrança v3) */
+
+const INTER = { producao: "https://cdpj.partners.bancointer.com.br", sandbox: "https://cdpj-sandbox.partners.uatinter.co" };
+const interBase = () => env("INTER_URL") || (env("INTER_AMBIENTE").toLowerCase() === "sandbox" ? INTER.sandbox : INTER.producao);
+let _token: { valor: string; ate: number } | null = null;
+
+function interTls(): Tls & { id: string; segredo: string } {
+  const falta = ["INTER_CLIENT_ID", "INTER_CLIENT_SECRET", "INTER_CERT", "INTER_KEY"].filter((k) => !env(k));
+  if (falta.length) throw new Falha("Falta configurar o Banco Inter nos segredos da função.", 500, { falta });
+  const pem = (s: string) => s.replace(/\\n/g, "\n");
+  return { cert: pem(env("INTER_CERT")), key: pem(env("INTER_KEY")), id: env("INTER_CLIENT_ID"), segredo: env("INTER_CLIENT_SECRET") };
+}
+
+async function interToken() {
+  if (_token && _token.ate > Date.now() + 60000) return _token.valor;
+  const t = interTls();
+  const corpo = new URLSearchParams({ client_id: t.id, client_secret: t.segredo, grant_type: "client_credentials", scope: "boleto-cobranca.read boleto-cobranca.write" });
+  let r: Resp;
+  try {
+    r = await https(`${interBase()}/oauth/v2/token`, t, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: corpo.toString() });
+  } catch (e) {
+    throw new Falha(`Sem resposta do Banco Inter: ${(e as Error).message}`, 502);
+  }
+  const j = lerJson(r.texto);
+  if (r.status !== 200 || !j || !j.access_token) throw new Falha(`O Banco Inter recusou as credenciais (${r.status}). Confira Client Id, Client Secret, certificado e os escopos de cobrança da aplicação.`, 502, { detalhe: j || r.texto.slice(0, 300) });
+  _token = { valor: j.access_token, ate: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
+  return _token.valor;
+}
+
+function errosInter(j: unknown, status: number): string[] {
+  const o = (j && typeof j === "object" ? j : {}) as Record<string, unknown>;
+  const out: string[] = [];
+  if (o.title) out.push(String(o.title) + (o.detail ? `: ${o.detail}` : ""));
+  else if (o.detail) out.push(String(o.detail));
+  for (const v of (Array.isArray(o.violacoes) ? o.violacoes : []) as Record<string, unknown>[]) {
+    out.push([v.propriedade, v.razao, v.valor !== undefined ? `(valor: ${v.valor})` : ""].filter(Boolean).join(" "));
+  }
+  if (!out.length) out.push(`O Banco Inter respondeu com erro ${status}.`);
+  return out;
+}
+
+// deno-lint-ignore no-explicit-any
+async function inter(metodo: string, caminho: string, corpo?: unknown, tentativa = 0): Promise<{ status: number; json: any }> {
+  const t = interTls(), tok = await interToken();
+  const h: Record<string, string> = { Authorization: `Bearer ${tok}`, "Content-Type": "application/json", Accept: "application/json" };
+  if (env("INTER_CONTA")) h["x-conta-corrente"] = dig(env("INTER_CONTA"));
+  let r: Resp;
+  try {
+    r = await https(`${interBase()}/cobranca/v3${caminho}`, t, { method: metodo, headers: h, body: corpo ? JSON.stringify(corpo) : undefined });
+  } catch (e) {
+    throw new Falha(`Sem resposta do Banco Inter: ${(e as Error).message}`, 502);
+  }
+  // token revogado ou vencido antes da hora: pede outro e tenta uma vez mais (com 401 o banco não processou nada)
+  if (r.status === 401) { _token = null; if (!tentativa) return inter(metodo, caminho, corpo, 1); }
+  return { status: r.status, json: lerJson(r.texto) };
+}
+
+type Pagador = { doc: string; nome: string; email?: string; fone?: string; end: Endereco & { cidade?: string; uf?: string } };
+
+function corpoBoleto(b: { seuNumero: string; valor: number; vencimento: string; pagador: Pagador; diasAgenda?: number; multa?: number; juros?: number; mensagem?: string[] }) {
+  const doc = dig(b.pagador.doc), e = b.pagador.end || {} as Pagador["end"];
+  if (![11, 14].includes(doc.length)) throw new Falha("CPF ou CNPJ do pagador inválido.");
+  if (!(b.valor >= 2.5)) throw new Falha("O Banco Inter só emite boleto a partir de R$ 2,50.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.vencimento)) throw new Falha("Data de vencimento inválida.");
+  const falta = [!texto(b.pagador.nome) && "nome", !texto(e.logradouro) && "endereço", !texto(e.cidade) && "cidade", !/^[A-Z]{2}$/.test(String(e.uf || "").toUpperCase()) && "UF", dig(e.cep).length !== 8 && "CEP"].filter(Boolean);
+  if (falta.length) throw new Falha(`Faltam dados do pagador: ${falta.join(", ")}.`);
+  const fone = dig(b.pagador.fone);
+  const corpo: Record<string, unknown> = {
+    seuNumero: texto(b.seuNumero, 15) || "1",
+    valorNominal: Number(dec2(b.valor)),
+    dataVencimento: b.vencimento,
+    numDiasAgenda: Math.max(0, Math.min(60, Math.round(b.diasAgenda ?? 30))),
+    pagador: {
+      cpfCnpj: doc, tipoPessoa: doc.length === 14 ? "JURIDICA" : "FISICA", nome: texto(b.pagador.nome, 100),
+      endereco: texto(e.logradouro, 100), numero: texto(e.numero, 10) || undefined, complemento: texto(e.complemento, 30) || undefined,
+      bairro: texto(e.bairro, 60) || undefined, cidade: texto(e.cidade, 60), uf: String(e.uf).toUpperCase(), cep: dig(e.cep),
+      email: texto(b.pagador.email, 50) || undefined,
+      ddd: fone.length >= 10 ? fone.slice(-11, -9) || fone.slice(0, 2) : undefined,
+      telefone: fone.length >= 10 ? fone.slice(2).slice(-9) : undefined,
+    },
+    formasRecebimento: ["BOLETO", "PIX"],
+  };
+  if (Number(b.multa) > 0) corpo.multa = { codigo: "PERCENTUAL", taxa: Number(dec2(b.multa)) };
+  if (Number(b.juros) > 0) corpo.mora = { codigo: "TAXAMENSAL", taxa: Number(dec2(b.juros)) };
+  const ls = (b.mensagem || []).map((l) => texto(l, 78)).filter(Boolean).slice(0, 5);
+  if (ls.length) corpo.mensagem = Object.fromEntries(ls.map((l, i) => [`linha${i + 1}`, l]));
+  return corpo;
+}
+
+function resumoCobranca(j: Record<string, unknown>) {
+  const c = (j.cobranca || {}) as Record<string, unknown>, b = (j.boleto || {}) as Record<string, unknown>, p = (j.pix || {}) as Record<string, unknown>;
+  return {
+    codigo: String(c.codigoSolicitacao || ""), seuNumero: String(c.seuNumero || ""), situacao: String(c.situacao || ""),
+    dataSituacao: String(c.dataSituacao || ""), vencimento: String(c.dataVencimento || ""), valor: Number(c.valorNominal) || 0,
+    valorRecebido: Number(c.valorTotalRecebido) || 0, origem: String(c.origemRecebimento || ""), motivoCancelamento: String(c.motivoCancelamento || ""),
+    nossoNumero: String(b.nossoNumero || ""), linha: String(b.linhaDigitavel || ""), codigoBarras: String(b.codigoBarras || ""), pix: String(p.pixCopiaECola || ""),
+  };
+}
+
+async function boletoConsultar(codigo: string) {
+  if (!/^[0-9a-fA-F-]{8,40}$/.test(codigo)) throw new Falha("Código da cobrança inválido.");
+  const r = await inter("GET", `/cobrancas/${codigo}`);
+  if (r.status === 200 && r.json) return { ok: true as const, ...resumoCobranca(r.json) };
+  return { ok: false as const, status: r.status, codigo, erros: errosInter(r.json, r.status) };
+}
+
+async function boletoEmitir(b: Parameters<typeof corpoBoleto>[0]) {
+  const r = await inter("POST", "/cobrancas", corpoBoleto(b));
+  if (r.status !== 200 || !r.json || !r.json.codigoSolicitacao) return { ok: false, status: r.status, erros: errosInter(r.json, r.status) };
+  const codigo = String(r.json.codigoSolicitacao);
+  // a emissão é assíncrona: espera a linha digitável por alguns segundos
+  let c: Record<string, unknown> = { ok: true, codigo, situacao: "EM_PROCESSAMENTO" };
+  for (let i = 0; i < 5; i++) {
+    await new Promise((ok) => setTimeout(ok, i ? 1500 : 600));
+    const x = await boletoConsultar(codigo);
+    if (x.ok) { c = x; if (x.linha || x.situacao === "FALHA_EMISSAO") break; }
+  }
+  return { ...c, ambiente: env("INTER_AMBIENTE").toLowerCase() === "sandbox" ? "sandbox" : "producao" };
+}
+
+/* ------------------------------------------------------------------ ações */
+
+type Corpo = Record<string, unknown>;
+const ACOES: Record<string, (c: Corpo) => Promise<unknown>> = {
+  async ping(c) {
+    const out: Record<string, unknown> = { versao: VERSAO, falta: [] as string[] };
+    const falta = out.falta as string[];
+    try { const k = certificado(); out.certificado = { titular: k.titular, cnpj: k.cnpj, validade: k.validade }; }
+    catch (e) { out.certificadoErro = (e as Error).message; falta.push(...(((e as Falha).extra || {}).falta as string[] || [])); }
+    if (c.inter !== false) {
+      try { await interToken(); out.inter = { ok: true, ambiente: env("INTER_AMBIENTE") || "producao" }; }
+      catch (e) { out.interErro = (e as Error).message; falta.push(...(((e as Falha).extra || {}).falta as string[] || [])); }
+    }
+    return out;
+  },
+  "nfse.emitir": (c) => nfseEmitir(c.dps as Dps),
+  "nfse.consultar": (c) => nfseConsultar(String(c.ambiente), String(c.chave)),
+  "nfse.porDps": (c) => nfsePorDps(String(c.ambiente), String(c.idDps)),
+  "nfse.cancelar": (c) => nfseCancelar(String(c.ambiente), String(c.chave), String(c.cnpj), String(c.motivo || ""), String(c.codigo || "1")),
+  "nfse.previa": async (c) => ({ ok: true, xml: montarDps(c.dps as Dps), id: idDps(c.dps as Dps) }),
+  "boleto.emitir": (c) => boletoEmitir(c.boleto as Parameters<typeof corpoBoleto>[0]),
+  "boleto.consultar": (c) => boletoConsultar(String(c.codigo)),
+  async "boleto.situacoes"(c) {
+    const cods = (Array.isArray(c.codigos) ? c.codigos : []).map(String).slice(0, 40);
+    const out = [];
+    for (const k of cods) out.push(await boletoConsultar(k).catch((e) => ({ ok: false, codigo: k, erros: [(e as Error).message] })));
+    return { ok: true, lista: out };
+  },
+  async "boleto.pdf"(c) {
+    const r = await inter("GET", `/cobrancas/${String(c.codigo)}/pdf`);
+    if (r.status === 200 && r.json && r.json.pdf) return { ok: true, pdf: String(r.json.pdf) };
+    return { ok: false, status: r.status, erros: errosInter(r.json, r.status) };
+  },
+  async "boleto.cancelar"(c) {
+    const r = await inter("POST", `/cobrancas/${String(c.codigo)}/cancelar`, { motivoCancelamento: texto(c.motivo || "Cancelado pelo emissor", 50) });
+    if (r.status >= 200 && r.status < 300) return { ok: true };
+    return { ok: false, status: r.status, erros: errosInter(r.json, r.status) };
+  },
+  async "boleto.pagarSandbox"(c) {
+    if (env("INTER_AMBIENTE").toLowerCase() !== "sandbox") throw new Falha("Só no sandbox do Inter.");
+    const r = await inter("POST", `/cobrancas/${String(c.codigo)}/pagar`, { pagarCom: c.pix ? "PIX" : "BOLETO" });
+    return r.status >= 200 && r.status < 300 ? { ok: true } : { ok: false, status: r.status, erros: errosInter(r.json, r.status) };
+  },
+};
+
+export async function tratar(req: Request): Promise<Response> {
+  const h = cors(req);
+  if (req.method === "OPTIONS") return new Response("ok", { headers: h });
+  const resp = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status, headers: { ...h, "Content-Type": "application/json; charset=utf-8" } });
+  try {
+    if (req.method !== "POST") throw new Falha("Use POST.", 405);
+    await dono(req);
+    const c = (await req.json().catch(() => ({}))) as Corpo;
+    const fn = ACOES[String(c.acao || "")];
+    if (!fn) throw new Falha("Ação desconhecida.", 400);
+    return resp(await fn(c));
+  } catch (e) {
+    const f = e instanceof Falha ? e : new Falha((e as Error).message || "Erro inesperado.", 500);
+    return resp({ ok: false, erro: f.message, ...f.extra }, f.status);
+  }
+}
+
+if (import.meta.main) {
+  const porta = Number(env("PORTA_LOCAL"));
+  if (porta) Deno.serve({ port: porta }, tratar); else Deno.serve(tratar);
+}

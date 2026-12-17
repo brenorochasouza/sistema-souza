@@ -271,7 +271,7 @@
       const atras = !p.pago && p.venc && p.venc < hoje;
       const q = p.pago ? 'Recebido em ' + dataBR(p.dataPago) : p.venc ? 'Vence ' + dataBR(p.venc) + (atras ? ', vencida' : '') : med ? 'A receber' : 'Aguardando a entrega';
       return `<li class="parc ${p.pago ? 'pago' : ''} ${atras ? 'venc' : ''}"><button class="ck ${p.pago ? 'on' : ''}" data-a="cl-parcela" data-id="${s.id}" data-i="${i}" aria-label="${p.pago ? `Desfazer o recebimento de ${esc(p.desc)}` : `Registrar o recebimento de ${esc(p.desc)}`}">${icone('check')}</button>
-        <button type="button" class="pd" data-a="cl-parc-editar" data-id="${s.id}" data-i="${i}" title="Editar a parcela">${esc(p.desc)}<span class="pq">${q}</span></button><span class="pv">${brl(p.valor)}</span></li>`;
+        <button type="button" class="pd" data-a="cl-parc-editar" data-id="${s.id}" data-i="${i}" title="Editar a parcela">${esc(p.desc)}<span class="pq">${q}</span>${Sis.cobranca ? `<span class="cb-pchips">${Sis.cobranca.chipsParcela(p)}</span>` : ''}</button><span class="pv">${brl(p.valor)}</span></li>`;
     }).join('');
     const FORMA = { parcelado: 'parcelado', entrega: 'por entrega', medicao: 'por medição' };
     return `<article class="cc"><h4>${esc(c.nome)}</h4><div class="srv">${esc(s.tipo)}</div>
@@ -562,6 +562,7 @@
           <label class="chk span2" ${receber ? 'hidden' : ''}><input type="checkbox" name="pago" ${pago ? 'checked' : ''}><span>Recebida</span></label>
           <label class="f" data-pg ${pago ? '' : 'hidden'}><span>Data do pagamento</span><input class="inp" type="date" name="dataPago" value="${esc(p.dataPago || hojeISO())}" max="${hojeISO()}"></label>
         </div>${med && saldo > 0.005 ? `<p class="small muted">Saldo a medir do contrato: ${brl(saldo)}.</p>` : ''}
+        ${!nova && !receber && Sis.cobranca ? Sis.cobranca.acoesParcela(sid, i) : ''}
         <p class="small muted">A data do pagamento vai para o avanço financeiro do painel da obra.</p>`,
       aoAbrir: (el) => { const ck = $('[name=pago]', el); ck.addEventListener('change', () => { $('[data-pg]', el).hidden = !ck.checked; }); },
       botoes: [...(nova || receber ? [] : [{ rot: 'Excluir', classe: 'danger', esq: true, acao: async (m) => {

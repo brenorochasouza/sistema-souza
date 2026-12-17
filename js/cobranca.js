@@ -1,0 +1,837 @@
+/* Notas e boletos: boleto com Pix pelo Banco Inter e NFS-e pelo Emissor Nacional (Sefin Nacional).
+   As duas integrações passam pela função "cobranca" do Supabase, que guarda o e-CNPJ A1 e as chaves do banco.
+   Aqui ficam só os registros (tabela comercial, tipos "boleto" e "nfse") e a configuração ("config-cobranca").
+   A parcela do contrato guarda o id do boleto e da nota; quando o Inter confirma o pagamento, a parcela
+   fica recebida com a data e o valor pagos. */
+(function () {
+  const { $, $$, esc, r2, brl, uid, hojeISO, dataBR, isoData, somaDias, MESES_LONGOS } = Sis.util;
+  const diasDeHoje = (n) => isoData(somaDias(new Date(), n));
+  const { store, ui, icone, clientes } = Sis;
+  const A = Sis.acoes;
+  const T = 'comercial', CFG = 'cfg-cobranca';
+  const IBGE_SALVADOR = '2927408';
+  const CONSULTA = 'https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave=';
+
+  Object.assign(Sis.ICONES, {
+    boleto: '<path d="M4 6v12M7 6v12M10 6v12M13 6v12M16 6v12M19 6v12"/><path d="M3 4h18v16H3z" opacity=".35"/>',
+    pix: '<path d="M12 3l4 4-4 4-4-4z"/><path d="M12 13l4 4-4 4-4-4z"/><path d="M3 12l4-4 4 4-4 4z"/><path d="M13 12l4-4 4 4-4 4z"/>',
+    atualizar: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+    imprimir: '<path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+  });
+
+  /* ---------------- configuração ---------------- */
+  const PADRAO = {
+    emissor: { cnpj: '', razao: '', im: '', email: '', fone: '', cMun: IBGE_SALVADOR, regApTribSN: '1', pTotTribSN: '', serie: '70', proxDps: 1, ambiente: 'homologacao' },
+    servicos: [
+      { id: 's1', nome: 'Laudos e inspeções (engenharia)', cTribNac: '070101', cNBS: '', descricao: 'Serviços de engenharia: ', obra: false },
+      { id: 's2', nome: 'Fiscalização de obra', cTribNac: '071901', cNBS: '', descricao: 'Acompanhamento e fiscalização da execução de obra de engenharia: ', obra: true },
+      { id: 's3', nome: 'Obra de impermeabilização e reforma', cTribNac: '070201', cNBS: '', descricao: 'Execução de obra de construção civil: ', obra: true },
+    ],
+    ibscbs: { ativo: false, cIndOp: '', cst: '', cClassTrib: '' },
+    boleto: { multa: 2, juros: 1, diasAgenda: 30, prazo: 7, mensagem: 'Souza Engenharia. Dúvidas: (71) 99723-7168' },
+  };
+  function cfg() {
+    const r = store.get(T, CFG), d = (r && r.dados) || {};
+    return {
+      emissor: Object.assign({}, PADRAO.emissor, d.emissor || {}),
+      servicos: Array.isArray(d.servicos) ? d.servicos : PADRAO.servicos.map((s) => Object.assign({}, s)),
+      ibscbs: Object.assign({}, PADRAO.ibscbs, d.ibscbs || {}),
+      boleto: Object.assign({}, PADRAO.boleto, d.boleto || {}),
+    };
+  }
+  function salvarCfg(muda) {
+    const c = cfg();
+    store.salvar(T, CFG, 'config-cobranca', Object.assign(c, muda));
+  }
+  const dig = (s) => String(s == null ? '' : s).replace(/\D/g, '');
+  const emissorPronto = (c = cfg()) => dig(c.emissor.cnpj).length === 14 && /^\d{7}$/.test(dig(c.emissor.cMun));
+  const producao = (c = cfg()) => c.emissor.ambiente === 'producao';
+
+  /* ---------------- registros ---------------- */
+  const boletos = () => store.dados(T, 'boleto').sort((a, b) => String(b.emitidoEm || '').localeCompare(String(a.emitidoEm || '')));
+  const notas = () => store.dados(T, 'nfse').sort((a, b) => String(b.emitidaEm || '').localeCompare(String(a.emitidaEm || '')));
+  const boleto = (id) => { const r = id && store.get(T, id); return r && r.tipo === 'boleto' ? Object.assign({ id: r.id }, r.dados) : null; };
+  const nota = (id) => { const r = id && store.get(T, id); return r && r.tipo === 'nfse' ? Object.assign({ id: r.id }, r.dados) : null; };
+  const salvarBoleto = (b) => { const { id, ...d } = b; store.salvar(T, id, 'boleto', d, d.clienteId || null); };
+  const salvarNota = (n) => { const { id, ...d } = n; store.salvar(T, id, 'nfse', d, d.clienteId || null); };
+
+  const PAGO = ['RECEBIDO', 'MARCADO_RECEBIDO'], FIM = ['CANCELADO', 'EXPIRADO', 'FALHA_EMISSAO'];
+  const pagoB = (b) => PAGO.includes(b.situacao);
+  const abertoB = (b) => !pagoB(b) && !FIM.includes(b.situacao);
+  const vencidoB = (b) => abertoB(b) && b.vencimento && b.vencimento < hojeISO();
+  function sitBoleto(b) {
+    if (pagoB(b)) return { cls: 'ok', rot: 'Pago', txt: `Pago em ${dataBR(b.dataSituacao || b.pagoEm || '')}${b.origem ? ` (${b.origem === 'PIX' ? 'Pix' : 'boleto'})` : ''}` };
+    if (b.situacao === 'CANCELADO') return { cls: 'neutro', rot: 'Cancelado', txt: 'Cancelado' };
+    if (b.situacao === 'EXPIRADO') return { cls: 'neutro', rot: 'Expirado', txt: 'Expirou sem pagamento' };
+    if (b.situacao === 'FALHA_EMISSAO') return { cls: 'estourado', rot: 'Falhou', txt: 'O banco não conseguiu emitir' };
+    if (b.situacao === 'EM_PROCESSAMENTO') return { cls: 'atencao', rot: 'Processando', txt: 'O banco ainda está registrando' };
+    if (vencidoB(b)) return { cls: 'estourado', rot: 'Vencido', txt: `Venceu em ${dataBR(b.vencimento)}` };
+    return { cls: 'atencao', rot: 'A receber', txt: `Vence em ${dataBR(b.vencimento)}` };
+  }
+  const sitNota = (n) => (n.situacao === 'cancelada' ? { cls: 'neutro', rot: 'Cancelada' } : { cls: 'ok', rot: n.ambiente === 'producao' ? 'Emitida' : 'Teste' });
+
+  /* ---------------- servidor (função do Supabase) ---------------- */
+  let foraDoAr = false;
+  async function chamar(acao, corpo = {}) {
+    if (!navigator.onLine) throw new Error('Sem internet. Notas e boletos só saem com conexão.');
+    try {
+      const j = await Sis.funcao('cobranca', Object.assign({ acao }, corpo));
+      foraDoAr = false;
+      return j;
+    } catch (e) {
+      if (e.status === 404 && /publicada/.test(e.message)) foraDoAr = true;
+      const falta = e.dados && e.dados.falta && e.dados.falta.length ? ` Falta no Supabase: ${e.dados.falta.join(', ')}.` : '';
+      throw Object.assign(new Error(e.message + falta), { status: e.status, dados: e.dados });
+    }
+  }
+
+  /* ---------------- cliente: dados para nota e boleto ---------------- */
+  /** Os dados fiscais do cliente (CNPJ, e-mail, endereço com CEP e código IBGE). */
+  function fiscalDe(clienteId) {
+    const c = clienteId ? clientes.get(clienteId) || {} : {};
+    const f = c.fiscal || {};
+    return { doc: f.doc || '', nome: f.nome || c.nome || '', email: f.email || '', fone: f.fone || '',
+      end: Object.assign({ cep: '', logradouro: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '', cMun: '' }, f.end || {}) };
+  }
+  function guardarFiscal(clienteId, f) {
+    if (!clienteId || !clientes.get(clienteId)) return;
+    clientes.alterar(clienteId, { fiscal: { doc: f.doc, nome: f.nome, email: f.email, fone: f.fone, end: f.end } });
+  }
+  const docFmt = (d) => { d = dig(d); return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : d.length === 11 ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') : d; };
+  function docValido(d) {
+    d = dig(d);
+    const calc = (b, pesos) => { const s = pesos.reduce((t, p, i) => t + Number(b[i]) * p, 0) % 11; return s < 2 ? 0 : 11 - s; };
+    if (d.length === 11) {
+      if (/^(\d)\1+$/.test(d)) return false;
+      const c1 = (d.slice(0, 9).split('').reduce((t, n, i) => t + Number(n) * (10 - i), 0) * 10) % 11 % 10;
+      const c2 = (d.slice(0, 10).split('').reduce((t, n, i) => t + Number(n) * (11 - i), 0) * 10) % 11 % 10;
+      return c1 === Number(d[9]) && c2 === Number(d[10]);
+    }
+    if (d.length === 14) {
+      if (/^(\d)\1+$/.test(d)) return false;
+      return calc(d, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === Number(d[12]) && calc(d, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === Number(d[13]);
+    }
+    return false;
+  }
+  /** Endereço pelo CEP (ViaCEP), com o código IBGE do município. */
+  async function buscarCep(cep) {
+    const c = dig(cep);
+    if (c.length !== 8) return null;
+    try {
+      const r = await fetch(`https://viacep.com.br/ws/${c}/json/`);
+      const j = await r.json();
+      return j && !j.erro ? { logradouro: j.logradouro || '', bairro: j.bairro || '', cidade: j.localidade || '', uf: j.uf || '', cMun: j.ibge || '' } : null;
+    } catch { return null; }
+  }
+  /** Campos de pessoa (tomador ou pagador) para os modais. */
+  function htmlPessoa(f, titulo) {
+    const e = f.end;
+    return `<fieldset class="cb-pes"><legend>${esc(titulo)}</legend><div class="grid2">
+        <label class="f req"><span>CNPJ ou CPF</span><input class="inp" name="doc" inputmode="numeric" value="${esc(docFmt(f.doc))}"></label>
+        <label class="f req"><span>Nome ou razão social</span><input class="inp" name="pnome" value="${esc(f.nome)}"></label>
+        <label class="f"><span>E-mail</span><input class="inp" name="email" type="email" value="${esc(f.email)}"></label>
+        <label class="f"><span>Telefone</span><input class="inp" name="fone" inputmode="tel" value="${esc(f.fone)}"></label>
+        <label class="f req"><span>CEP</span><input class="inp" name="cep" inputmode="numeric" value="${esc(e.cep)}" placeholder="Preenche o endereço"></label>
+        <label class="f req"><span>Logradouro</span><input class="inp" name="logradouro" value="${esc(e.logradouro)}"></label>
+        <label class="f req"><span>Número</span><input class="inp" name="numero" value="${esc(e.numero)}"></label>
+        <label class="f"><span>Complemento</span><input class="inp" name="complemento" value="${esc(e.complemento)}"></label>
+        <label class="f req"><span>Bairro</span><input class="inp" name="bairro" value="${esc(e.bairro)}"></label>
+        <label class="f req"><span>Cidade / UF</span><span class="cb-cid"><input class="inp" name="cidade" value="${esc(e.cidade)}"><input class="inp" name="uf" maxlength="2" value="${esc(e.uf)}"></span></label>
+        <input type="hidden" name="cMun" value="${esc(e.cMun)}">
+      </div><label class="chk"><input type="checkbox" name="guardar" checked><span>Guardar estes dados no cadastro do cliente</span></label></fieldset>`;
+  }
+  function ligarCep(el) {
+    const i = $('[name=cep]', el); if (!i) return;
+    i.addEventListener('change', async () => {
+      const r = await buscarCep(i.value); if (!r) return;
+      for (const k of ['logradouro', 'bairro', 'cidade', 'uf', 'cMun']) { const x = $(`[name=${k}]`, el); if (x && (k === 'cMun' || !x.value.trim() || k === 'cidade' || k === 'uf')) x.value = r[k]; }
+      const n = $('[name=numero]', el); if (n && !n.value) n.focus();
+    });
+  }
+  function lerPessoa(el) {
+    const v = (n) => ($(`[name=${n}]`, el) ? $(`[name=${n}]`, el).value.trim() : '');
+    return { doc: dig(v('doc')), nome: v('pnome'), email: v('email'), fone: v('fone'),
+      end: { cep: dig(v('cep')), logradouro: v('logradouro'), numero: v('numero'), complemento: v('complemento'), bairro: v('bairro'), cidade: v('cidade'), uf: v('uf').toUpperCase(), cMun: dig(v('cMun')) } };
+  }
+  /** Confere a pessoa e marca os campos que faltam. */
+  function checarPessoa(el, f, { ibge = false } = {}) {
+    const ruins = [];
+    if (!docValido(f.doc)) ruins.push('doc');
+    if (!f.nome) ruins.push('pnome');
+    if (dig(f.end.cep).length !== 8) ruins.push('cep');
+    for (const k of ['logradouro', 'numero', 'bairro', 'cidade']) if (!f.end[k]) ruins.push(k);
+    if (!/^[A-Z]{2}$/.test(f.end.uf)) ruins.push('uf');
+    if (f.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email)) ruins.push('email');
+    ruins.forEach((n) => { const x = $(`[name=${n}]`, el); if (x) x.classList.add('erro'); });
+    if (ibge && !/^\d{7}$/.test(f.end.cMun)) { ruins.push('cMun'); $('[name=cep]', el).classList.add('erro'); }
+    if (ruins.includes('doc')) return 'CNPJ ou CPF inválido.';
+    if (ruins.includes('cMun')) return 'Confirme o CEP: a nota precisa do código IBGE do município, que vem pelo CEP.';
+    return ruins.length ? 'Preencha os campos marcados.' : '';
+  }
+
+  /* ---------------- parcelas do contrato ---------------- */
+  /** Localiza a parcela pelo id (e dá um id à parcela que ainda não tem). */
+  function parcelaDe(sid, pid) {
+    const s = Sis.comercial && Sis.comercial.servico(sid);
+    if (!s || !s.contrato) return null;
+    const i = (s.contrato.parcelas || []).findIndex((p) => p.id === pid);
+    return i < 0 ? null : { s, i, p: s.contrato.parcelas[i] };
+  }
+  function ligarParcela(sid, i, campos) {
+    const s = Sis.comercial && Sis.comercial.servico(sid);
+    if (!s || !s.contrato || !s.contrato.parcelas[i]) return null;
+    const p = s.contrato.parcelas[i];
+    if (!p.id) p.id = 'p' + uid().slice(0, 8);
+    Object.assign(p, campos);
+    const r = store.get(T, s.id);
+    store.salvar(T, s.id, 'servico', Object.assign({}, r.dados, { contrato: s.contrato }), r.grupo || null);
+    return p.id;
+  }
+  const refTexto = (ref) => { const x = ref && parcelaDe(ref.sid, ref.pid); return x ? `${x.p.desc}${x.s.tipo ? ` · ${x.s.tipo}` : ''}` : ''; };
+
+  /* ---------------- boleto ---------------- */
+  const seuNumero = () => ('S' + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 36).toString(36).toUpperCase()).slice(0, 15);
+  const vencPadrao = () => { const c = cfg(); return diasDeHoje(Number(c.boleto.prazo) || 7); };
+
+  /** Emite boleto. `ref` liga à parcela do contrato ({ sid, i }). */
+  function modalBoleto({ clienteId = '', valor = 0, vencimento = '', descricao = '', ref = null } = {}) {
+    const c = cfg();
+    let cli = clienteId;
+    const f = fiscalDe(cli);
+    const m = ui.abrirModal({
+      titulo: 'Emitir boleto com Pix', largo: true,
+      sub: ref ? esc(descricao) : 'Banco Inter: boleto e Pix no mesmo documento',
+      corpo: `${ref ? '' : '<div data-q="cli"></div>'}
+        <div class="grid2"><label class="f req"><span>Valor (R$)</span><input class="inp money" name="valor" inputmode="decimal" value="${valor > 0 ? esc(r2(valor).toFixed(2).replace('.', ',')) : ''}"></label>
+          <label class="f req"><span>Vencimento</span><input class="inp" type="date" name="venc" value="${esc(vencimento && vencimento >= hojeISO() ? vencimento : vencPadrao())}" min="${hojeISO()}"></label>
+          <label class="f span2"><span>Referente a (sai no boleto)</span><input class="inp" name="desc" maxlength="78" value="${esc(descricao)}"></label>
+          <label class="f"><span>Multa após o vencimento (%)</span><input class="inp" name="multa" inputmode="decimal" value="${esc(String(c.boleto.multa).replace('.', ','))}"></label>
+          <label class="f"><span>Juros ao mês (%)</span><input class="inp" name="juros" inputmode="decimal" value="${esc(String(c.boleto.juros).replace('.', ','))}"></label></div>
+        <div data-q="pes">${htmlPessoa(f, 'Pagador')}</div>
+        ${c.boleto.mensagem ? `<p class="small muted">Mensagem no boleto: ${esc(c.boleto.mensagem)}</p>` : ''}`,
+      aoAbrir: (el) => {
+        ligarCep(el);
+        if (!ref) Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Pagador'); ligarCep(el); } });
+      },
+      botoes: [{ rot: 'Cancelar' }, { rot: 'Emitir boleto', classe: 'primary', acao: async (mm) => {
+        const el = mm.el;
+        $$('.erro', el).forEach((x) => x.classList.remove('erro'));
+        const v = (n) => $(`[name=${n}]`, el).value.trim();
+        const val = Number(v('valor').replace(/\./g, '').replace(',', '.'));
+        const p = lerPessoa(el);
+        let erro = checarPessoa(el, p);
+        if (!cli && !ref) erro = 'Escolha o cliente.';
+        if (!(val >= 2.5)) { $('[name=valor]', el).classList.add('erro'); erro = erro || 'O Banco Inter só emite boleto a partir de R$ 2,50.'; }
+        if (!v('venc') || v('venc') < hojeISO()) { $('[name=venc]', el).classList.add('erro'); erro = erro || 'O vencimento não pode ser no passado.'; }
+        if (erro) { ui.toast(erro); return; }
+        const bt = $('.mf .primary', el); bt.disabled = true; bt.textContent = 'Emitindo…';
+        const corpo = { seuNumero: seuNumero(), valor: r2(val), vencimento: v('venc'), diasAgenda: Number(c.boleto.diasAgenda) || 30,
+          multa: Number(v('multa').replace(',', '.')) || 0, juros: Number(v('juros').replace(',', '.')) || 0,
+          mensagem: [v('desc'), c.boleto.mensagem].filter(Boolean), pagador: p };
+        let r;
+        try { r = await chamar('boleto.emitir', { boleto: corpo }); }
+        catch (e) { bt.disabled = false; bt.textContent = 'Emitir boleto'; ui.alerta({ titulo: 'O boleto não saiu', msg: e.message }); return; }
+        if (!r || !r.ok) { bt.disabled = false; bt.textContent = 'Emitir boleto'; ui.alerta({ titulo: 'O banco recusou o boleto', msg: (r && r.erros || ['Erro desconhecido.']).join('\n') }); return; }
+        const cid = cli || (ref && Sis.comercial.servico(ref.sid).clienteId) || '';
+        if ($('[name=guardar]', el).checked) guardarFiscal(cid, p);
+        const id = 'bol' + uid().slice(0, 10);
+        let refOk = null;
+        if (ref) { const pid = ligarParcela(ref.sid, ref.i, { boletoId: id }); if (pid) refOk = { sid: ref.sid, pid }; }
+        salvarBoleto({ id, codigo: r.codigo, seuNumero: corpo.seuNumero, valor: corpo.valor, vencimento: corpo.vencimento, descricao: v('desc'), clienteId: cid,
+          pagador: { nome: p.nome, doc: p.doc }, situacao: r.situacao || 'EM_PROCESSAMENTO', dataSituacao: r.dataSituacao || '', nossoNumero: r.nossoNumero || '', ambiente: r.ambiente || 'producao',
+          linha: r.linha || '', pix: r.pix || '', emitidoEm: new Date().toISOString(), ref: refOk });
+        mm.fechar();
+        Sis.desenhar(true);
+        modalBoletoPronto(id);
+      } }],
+    });
+    return m;
+  }
+
+  function modalBoletoPronto(id) {
+    const b = boleto(id); if (!b) return;
+    ui.abrirModal({
+      titulo: 'Boleto emitido', sub: `${brl(b.valor)} · vence ${dataBR(b.vencimento)}`,
+      corpo: `${b.linha ? `<label class="f"><span>Linha digitável</span><input class="inp cb-cod" readonly value="${esc(linhaFmt(b.linha))}"></label>` : '<p class="small">O banco ainda está registrando. A linha digitável aparece em instantes na lista de boletos.</p>'}
+        ${b.pix ? `<div class="cb-pix"><div class="cb-qr" data-q="qr"></div><label class="f"><span>Pix copia e cola</span><textarea class="inp cb-cod" rows="3" readonly>${esc(b.pix)}</textarea></label></div>` : ''}`,
+      aoAbrir: (el) => { if (b.pix && window.Fiscal) window.Fiscal.qrSvg(b.pix).then((s) => { const q = $('[data-q=qr]', el); if (q) q.innerHTML = s; }).catch(() => {}); },
+      botoes: [{ rot: 'Fechar' }, { rot: 'PDF', icone: 'baixar', acao: () => baixarPdf(id) }, { rot: 'Enviar pelo WhatsApp', classe: 'primary', icone: 'compartilhar', acao: () => window.open(whatsBoleto(b), '_blank', 'noopener') }],
+    });
+  }
+  const linhaFmt = (l) => { const d = dig(l); return d.length === 47 ? `${d.slice(0, 5)}.${d.slice(5, 10)} ${d.slice(10, 15)}.${d.slice(15, 21)} ${d.slice(21, 26)}.${d.slice(26, 32)} ${d.slice(32, 33)} ${d.slice(33)}` : l; };
+  function whatsBoleto(b) {
+    const t = `Olá! Segue o boleto de ${brl(b.valor)}${b.descricao ? `, referente a ${b.descricao}` : ''}, com vencimento em ${dataBR(b.vencimento)}.`
+      + `${b.linha ? `\n\nLinha digitável:\n${linhaFmt(b.linha)}` : ''}${b.pix ? `\n\nPix copia e cola:\n${b.pix}` : ''}\n\nSouza Engenharia`;
+    return `https://wa.me/?text=${encodeURIComponent(t)}`;
+  }
+  async function baixarPdf(id) {
+    const b = boleto(id); if (!b) return;
+    ui.toast('Buscando o PDF no banco…');
+    try {
+      const r = await chamar('boleto.pdf', { codigo: b.codigo });
+      if (!r.ok) throw new Error((r.erros || []).join(' '));
+      baixar(b64Bytes(r.pdf), `Boleto ${b.pagador && b.pagador.nome ? b.pagador.nome + ' ' : ''}${dataBR(b.vencimento).replace(/\//g, '-')}.pdf`, 'application/pdf');
+    } catch (e) { ui.alerta({ titulo: 'Não deu para baixar o PDF', msg: e.message }); }
+  }
+  async function cancelarBoleto(id) {
+    const b = boleto(id); if (!b) return;
+    const ok = await ui.confirmar({ titulo: 'Cancelar o boleto?', msg: `${b.pagador ? b.pagador.nome + ', ' : ''}${brl(b.valor)}, vence ${dataBR(b.vencimento)}. O banco baixa o boleto e o Pix; quem tentar pagar não consegue.`, ok: 'Cancelar boleto', perigo: true });
+    if (!ok) return;
+    try {
+      const r = await chamar('boleto.cancelar', { codigo: b.codigo, motivo: 'Cancelado pelo emissor' });
+      if (!r.ok) throw new Error((r.erros || []).join(' '));
+      salvarBoleto(Object.assign(b, { situacao: 'CANCELADO', dataSituacao: hojeISO() }));
+      if (b.ref) { const x = parcelaDe(b.ref.sid, b.ref.pid); if (x && x.p.boletoId === id) ligarParcela(x.s.id, x.i, { boletoId: '' }); }
+      ui.toast('Boleto cancelado.'); Sis.desenhar(true);
+    } catch (e) { ui.alerta({ titulo: 'O banco não cancelou', msg: e.message }); }
+  }
+
+  /** Baixa automática: pergunta ao banco a situação dos boletos em aberto e marca as parcelas pagas. */
+  let _sinc = null, _ultimo = 0;
+  async function sincronizarBoletos({ silencioso = true, forcar = false } = {}) {
+    if (_sinc) return _sinc;
+    if (foraDoAr && !forcar) return 0;
+    const abertos = boletos().filter((b) => !pagoB(b) && !FIM.includes(b.situacao) && b.codigo);
+    if (!abertos.length || !navigator.onLine) return 0;
+    if (!forcar && Date.now() - _ultimo < 5 * 60000) return 0;
+    _ultimo = Date.now();
+    _sinc = (async () => {
+      let pagos = 0;
+      try {
+        for (let i = 0; i < abertos.length; i += 40) {
+          const r = await chamar('boleto.situacoes', { codigos: abertos.slice(i, i + 40).map((b) => b.codigo) });
+          for (const x of (r && r.lista) || []) {
+            if (!x.ok) continue;
+            const b = abertos.find((y) => y.codigo === x.codigo); if (!b) continue;
+            const novo = Object.assign({}, b, { situacao: x.situacao, dataSituacao: x.dataSituacao || b.dataSituacao || '', linha: x.linha || b.linha, pix: x.pix || b.pix,
+              nossoNumero: x.nossoNumero || b.nossoNumero, valorRecebido: x.valorRecebido || b.valorRecebido || 0, origem: x.origem || b.origem || '' });
+            if (JSON.stringify(novo) === JSON.stringify(b)) continue;
+            salvarBoleto(novo);
+            if (pagoB(novo)) {
+              pagos++;
+              const p = novo.ref && parcelaDe(novo.ref.sid, novo.ref.pid);
+              if (p && !p.p.pago && Sis.comercial) Sis.comercial.marcarParcela(p.s.id, p.i, true, { data: novo.dataSituacao || hojeISO(), valor: novo.valorRecebido || novo.valor });
+            }
+          }
+        }
+        if (pagos) ui.toast(pagos === 1 ? 'Um boleto foi pago e a parcela já está como recebida.' : `${pagos} boletos foram pagos e as parcelas já estão como recebidas.`);
+        if (pagos || !silencioso) Sis.desenhar(true);
+      } catch (e) {
+        if (!silencioso) ui.toast(e.message);
+      } finally { _sinc = null; }
+      return pagos;
+    })();
+    return _sinc;
+  }
+
+  /* ---------------- nota fiscal ---------------- */
+  function modalNota({ clienteId = '', valor = 0, descricao = '', ref = null, boletoId = '' } = {}) {
+    const c = cfg();
+    if (!emissorPronto(c)) { ui.alerta({ titulo: 'Falta configurar o emissor', msg: 'Preencha o CNPJ e o município em Notas e boletos > Configurar.' }); location.hash = '#/cobranca?aba=config'; return; }
+    let cli = clienteId;
+    const f = fiscalDe(cli);
+    const sv = c.servicos[0] || { cTribNac: '', descricao: '' };
+    const m = ui.abrirModal({
+      titulo: `Emitir nota fiscal${producao(c) ? '' : ' de teste'}`, largo: true,
+      sub: producao(c) ? 'NFS-e pelo Emissor Nacional, com o seu e-CNPJ' : 'Ambiente de homologação: a nota sai sem valor fiscal',
+      corpo: `${ref ? '' : '<div data-q="cli"></div>'}
+        <div class="grid2"><label class="f req span2"><span>Serviço</span><select class="inp" name="serv">${c.servicos.map((s) => `<option value="${esc(s.id)}">${esc(s.nome)} (${esc(s.cTribNac)})</option>`).join('')}</select></label>
+          <label class="f req span2"><span>Descrição do serviço (sai na nota)</span><textarea class="inp" name="desc" rows="4" maxlength="2000">${esc(descricao ? (sv.descricao || '') + descricao : sv.descricao || '')}</textarea></label>
+          <label class="f req"><span>Valor do serviço (R$)</span><input class="inp money" name="valor" inputmode="decimal" value="${valor > 0 ? esc(r2(valor).toFixed(2).replace('.', ',')) : ''}"></label>
+          <label class="f req"><span>Competência</span><input class="inp" type="date" name="compet" value="${hojeISO()}" max="${hojeISO()}"></label>
+          <label class="chk span2"><input type="checkbox" name="retido"><span>O tomador retém o ISS</span></label></div>
+        <fieldset class="cb-pes" data-q="obra" ${sv.obra ? '' : 'hidden'}><legend>Endereço da obra</legend><div class="grid2">
+          <label class="f"><span>CEP</span><input class="inp" name="ocep" inputmode="numeric"></label>
+          <label class="f"><span>Logradouro</span><input class="inp" name="olgr"></label>
+          <label class="f"><span>Número</span><input class="inp" name="onro"></label>
+          <label class="f"><span>Bairro</span><input class="inp" name="obai"></label></div>
+          <p class="small muted">Para obra, o ISS é do município onde ela fica. Deixe em branco se a obra é no endereço do tomador.</p></fieldset>
+        <div data-q="pes">${htmlPessoa(f, 'Tomador')}</div>`,
+      aoAbrir: (el) => {
+        ligarCep(el);
+        const selS = $('[name=serv]', el);
+        selS.addEventListener('change', () => {
+          const s = c.servicos.find((x) => x.id === selS.value) || {};
+          $('[data-q=obra]', el).hidden = !s.obra;
+          const d = $('[name=desc]', el), antes = (c.servicos.find((x) => d.value.startsWith(x.descricao || '\u0000')) || {}).descricao || '';
+          d.value = (s.descricao || '') + d.value.slice(antes.length);
+        });
+        const oc = $('[name=ocep]', el);
+        oc.addEventListener('change', async () => { const r = await buscarCep(oc.value); if (r) { $('[name=olgr]', el).value = r.logradouro; $('[name=obai]', el).value = r.bairro; } });
+        if (!ref) Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Tomador'); ligarCep(el); } });
+      },
+      botoes: [{ rot: 'Cancelar' }, { rot: producao(c) ? 'Emitir nota' : 'Emitir nota de teste', classe: 'primary', acao: async (mm) => {
+        const el = mm.el;
+        $$('.erro', el).forEach((x) => x.classList.remove('erro'));
+        const v = (n) => $(`[name=${n}]`, el).value.trim();
+        const val = Number(v('valor').replace(/\./g, '').replace(',', '.'));
+        const s = c.servicos.find((x) => x.id === v('serv'));
+        const p = lerPessoa(el);
+        let erro = checarPessoa(el, p, { ibge: true });
+        if (!cli && !ref) erro = 'Escolha o cliente.';
+        if (!(val > 0)) { $('[name=valor]', el).classList.add('erro'); erro = erro || 'Informe o valor.'; }
+        if (!v('desc')) { $('[name=desc]', el).classList.add('erro'); erro = erro || 'Escreva a descrição do serviço.'; }
+        if (!s || !/^\d{6}$/.test(dig(s.cTribNac))) erro = erro || 'O serviço escolhido está sem o código de tributação nacional (Configurar).';
+        if (erro) { ui.toast(erro); return; }
+        const ok = await ui.confirmar({ titulo: producao(c) ? 'Emitir a nota fiscal?' : 'Emitir a nota de teste?',
+          msg: `${brl(val)} para ${p.nome} (${docFmt(p.doc)}).\n${s.nome}.${producao(c) ? '\nA nota vale na hora. Para desfazer, só cancelando.' : ''}`, ok: 'Emitir' });
+        if (!ok) return;
+        const bt = $('.mf .primary', el); bt.disabled = true; bt.textContent = 'Emitindo…';
+        const obra = s.obra && dig(v('ocep')).length === 8 ? { end: { cep: dig(v('ocep')), logradouro: v('olgr'), numero: v('onro') || 'S/N', bairro: v('obai') } } : null;
+        const cid = cli || (ref && Sis.comercial.servico(ref.sid).clienteId) || '';
+        if ($('[name=guardar]', el).checked) guardarFiscal(cid, p);
+        const r = await emitirNota({ tomador: p, servico: s, descricao: v('desc'), valor: r2(val), competencia: v('compet'), issRetido: $('[name=retido]', el).checked, obra });
+        if (!r.ok) { bt.disabled = false; bt.textContent = producao(c) ? 'Emitir nota' : 'Emitir nota de teste'; ui.alerta({ titulo: 'A Receita não aceitou a nota', msg: r.erros.join('\n') }); return; }
+        const id = 'nf' + uid().slice(0, 10);
+        let refOk = null;
+        if (ref) { const pid = ligarParcela(ref.sid, ref.i, { nfseId: id }); if (pid) refOk = { sid: ref.sid, pid }; }
+        salvarNota({ id, chave: r.chave, numero: r.numero, idDps: r.idDps, serie: r.serie, nDps: r.nDps, emitidaEm: r.dhProc || new Date().toISOString(), competencia: v('compet'),
+          valor: r2(val), descricao: v('desc'), servico: s.nome, cTribNac: s.cTribNac, tomador: { nome: p.nome, doc: p.doc }, clienteId: cid, ref: refOk, boletoId,
+          ambiente: c.emissor.ambiente, situacao: 'emitida', xmlGz: r.xmlGz || '' });
+        if (boletoId) { const b = boleto(boletoId); if (b) salvarBoleto(Object.assign(b, { nfseId: id })); }
+        mm.fechar();
+        Sis.desenhar(true);
+        modalNotaPronta(id, r.alertas);
+      } }],
+    });
+    return m;
+  }
+
+  /** Monta a DPS, envia e trata a DPS já enviada (rede caiu depois de a Receita aceitar). */
+  async function emitirNota({ tomador, servico, descricao, valor, competencia, issRetido, obra }) {
+    const c = cfg(), e = c.emissor;
+    const numero = Number(e.proxDps) || 1;
+    const dps = {
+      ambiente: e.ambiente, serie: String(e.serie || '70'), numero, competencia,
+      prestador: { cnpj: e.cnpj, im: e.im, fone: e.fone, email: e.email, cMun: e.cMun, regApTribSN: e.regApTribSN, pTotTribSN: Number(String(e.pTotTribSN).replace(',', '.')) || 0 },
+      tomador: { doc: tomador.doc, nome: tomador.nome, email: tomador.email, fone: tomador.fone, end: tomador.end },
+      servico: { cTribNac: dig(servico.cTribNac), cNBS: dig(servico.cNBS), descricao, obra },
+      valor, issRetido,
+      ibscbs: c.ibscbs.ativo ? { cIndOp: c.ibscbs.cIndOp, cst: c.ibscbs.cst, cClassTrib: c.ibscbs.cClassTrib } : null,
+    };
+    let r;
+    try { r = await chamar('nfse.emitir', { dps }); }
+    catch (err) { return { ok: false, erros: [err.message] }; }
+    // o número foi usado (deu certo, ou a Receita já tinha essa DPS): o próximo é outro
+    const usado = r.ok || (r.erros || []).some((x) => /E0014|já processada|duplic/i.test(x));
+    if (usado) salvarCfg({ emissor: Object.assign({}, cfg().emissor, { proxDps: numero + 1 }) });
+    if (!r.ok && usado && r.idDps) {
+      // a Receita já tem essa DPS: se for esta mesma nota (a conexão caiu depois do envio), recupera; se for outra, só pula o número
+      try {
+        const x = await chamar('nfse.porDps', { ambiente: e.ambiente, idDps: r.idDps });
+        if (x.ok && (await mesmaNota(x.xmlGz, valor, tomador.doc))) {
+          return { ok: true, chave: x.chave, numero: x.numero, idDps: r.idDps, xmlGz: x.xmlGz, serie: dps.serie, nDps: numero, alertas: ['A conexão tinha caído depois do envio: a nota foi recuperada na Receita, sem emitir outra.'] };
+        }
+      } catch { /* segue com o erro */ }
+      return { ok: false, erros: [`O número ${numero} da série ${dps.serie} já tinha sido usado em outra nota. O próximo número já está reservado: é só emitir de novo.`] };
+    }
+    return r.ok ? Object.assign(r, { serie: dps.serie, nDps: numero }) : { ok: false, erros: r.erros || ['Erro desconhecido.'] };
+  }
+
+  function modalNotaPronta(id, alertas) {
+    const n = nota(id); if (!n) return;
+    ui.abrirModal({
+      titulo: `Nota fiscal nº ${n.numero || '-'} emitida`, sub: `${brl(n.valor)} · ${esc(n.tomador.nome)}${n.ambiente === 'producao' ? '' : ' · teste, sem valor fiscal'}`,
+      corpo: `<p class="small">Chave de acesso: <span class="cb-chave">${esc(n.chave)}</span></p>${(alertas || []).length ? `<p class="small muted">${alertas.map(esc).join('<br>')}</p>` : ''}`,
+      botoes: [{ rot: 'Fechar' }, { rot: 'DANFSe', icone: 'nota', acao: () => imprimirDanfse(id) }, { rot: 'Enviar pelo WhatsApp', classe: 'primary', icone: 'compartilhar', acao: () => window.open(whatsNota(n), '_blank', 'noopener') }],
+    });
+  }
+  const urlConsulta = (n) => CONSULTA + n.chave;
+  function whatsNota(n) {
+    const t = `Olá! Segue a nota fiscal de serviço nº ${n.numero} de ${brl(n.valor)}${n.descricao ? `, referente a ${n.descricao.split('\n')[0].slice(0, 120)}` : ''}.\n\nConsulta e PDF oficial:\n${urlConsulta(n)}\n\nSouza Engenharia`;
+    return `https://wa.me/?text=${encodeURIComponent(t)}`;
+  }
+  async function cancelarNota(id) {
+    const n = nota(id); if (!n) return;
+    ui.abrirModal({
+      titulo: `Cancelar a nota nº ${n.numero}?`, sub: `${brl(n.valor)} · ${esc(n.tomador.nome)}`,
+      corpo: `<div class="grid2"><label class="f span2"><span>Motivo</span><select class="inp" name="cod"><option value="1">Erro na emissão</option><option value="2">Serviço não prestado</option><option value="9">Outros</option></select></label>
+        <label class="f req span2"><span>Explique (mínimo 15 letras)</span><input class="inp" name="mot" maxlength="255"></label></div>
+        <p class="small muted">O cancelamento vai para a Receita na hora e não dá para desfazer. Prazos e regras de cancelamento do município valem: se recusar, a mensagem diz o motivo.</p>`,
+      botoes: [{ rot: 'Voltar' }, { rot: 'Cancelar a nota', classe: 'danger', acao: async (m) => {
+        const mot = $('[name=mot]', m.el).value.trim();
+        if (mot.length < 15) { $('[name=mot]', m.el).classList.add('erro'); ui.toast('Explique com pelo menos 15 letras.'); return; }
+        const bt = $('.mf .danger', m.el); bt.disabled = true;
+        try {
+          const r = await chamar('nfse.cancelar', { ambiente: n.ambiente, chave: n.chave, cnpj: cfg().emissor.cnpj, motivo: mot, codigo: $('[name=cod]', m.el).value });
+          if (!r.ok) throw new Error((r.erros || []).join('\n'));
+          salvarNota(Object.assign(n, { situacao: 'cancelada', canceladaEm: r.em || new Date().toISOString(), motivoCanc: mot }));
+          if (n.ref) { const x = parcelaDe(n.ref.sid, n.ref.pid); if (x && x.p.nfseId === id) ligarParcela(x.s.id, x.i, { nfseId: '' }); }
+          m.fechar(); ui.toast('Nota cancelada.'); Sis.desenhar(true);
+        } catch (e) { bt.disabled = false; ui.alerta({ titulo: 'A Receita não cancelou', msg: e.message }); }
+      } }],
+    });
+  }
+
+  /* ---------------- DANFSe (modelo da NT 008, a partir do XML da nota) ---------------- */
+  async function gunzip(b64) {
+    const st = new Blob([b64Bytes(b64)]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new TextDecoder().decode(await new Response(st).arrayBuffer());
+  }
+  const xmlDe = (n) => (n.xmlGz ? gunzip(n.xmlGz) : Promise.resolve(''));
+  /** A nota que a Receita devolveu é a que se tentou emitir (mesmo valor e mesmo tomador)? */
+  async function mesmaNota(xmlGz, valor, doc) {
+    if (!xmlGz) return false;
+    try {
+      const x = await gunzip(xmlGz);
+      const v = Number((x.match(/<vServ>([\d.]+)<\/vServ>/) || [])[1]);
+      const t = ((x.match(/<toma>[\s\S]*?<(?:CNPJ|CPF)>(\d+)</) || [])[1]) || '';
+      return Math.abs(v - valor) < 0.005 && t === dig(doc);
+    } catch { return false; }
+  }
+  async function imprimirDanfse(id) {
+    const n = nota(id); if (!n) return;
+    const xml = await xmlDe(n);
+    if (!xml) { window.open(urlConsulta(n), '_blank', 'noopener'); return; }
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const g = (sel, base = doc) => { const e = base.getElementsByTagName(sel)[0]; return e ? e.textContent.trim() : ''; };
+    const no = (sel, base = doc) => base.getElementsByTagName(sel)[0] || null;
+    const dps = no('infDPS'), prest = no('prest', dps), toma = no('toma', dps), emit = no('emit');
+    const c = cfg(), homolog = g('tpAmb', dps) === '2';
+    const ch = (g('chaveAcesso') || (no('infNFSe') && no('infNFSe').getAttribute('Id') || '').replace(/^NFS/, '')) || n.chave;
+    let qr = '';
+    try { qr = window.Fiscal ? await window.Fiscal.qrSvg(CONSULTA + ch) : ''; } catch { /* sem QR */ }
+    const dh = (s) => (s ? `${dataBR(s.slice(0, 10))} ${s.slice(11, 19)}` : '-');
+    const campo = (rot, val, cls = '') => `<div class="dn-c ${cls}"><b>${esc(rot)}</b><span>${val === '' || val == null ? '-' : esc(val)}</span></div>`;
+    const endTxt = (base) => base ? [g('xLgr', base), g('nro', base), g('xCpl', base), g('xBairro', base)].filter(Boolean).join(', ') : '';
+    const v = (s) => (s ? brl(Number(s)) : '-');
+    const cepFmt = (c) => (/^\d{8}$/.test(c) ? `${c.slice(0, 5)}-${c.slice(5)}` : c);
+    const tribIss = { 1: 'Operação tributável', 2: 'Imunidade', 3: 'Exportação de serviço', 4: 'Não incidência' }[g('tribISSQN', dps)] || '-';
+    const ret = { 1: 'Não retido', 2: 'Retido pelo tomador', 3: 'Retido pelo intermediário' }[g('tpRetISSQN', dps)] || '-';
+    const sn = { 1: 'Não optante', 2: 'MEI', 3: 'Optante: microempresa ou empresa de pequeno porte' }[g('opSimpNac', prest)] || '-';
+    const regAp = { 1: 'Tributos federais e municipal pelo Simples Nacional', 2: 'Federais pelo Simples, ISSQN por fora', 3: 'Federais e municipal por fora' }[g('regApTribSN', prest)] || '-';
+    const pTot = g('pTotTribSN', dps);
+    const html = `<div class="dn">
+      <div class="dn-cab"><div class="dn-tit"><b>DANFSe v2.0</b><b>Documento Auxiliar da NFS-e</b>${homolog ? '<b class="dn-hom">NFS-e SEM VALIDADE JURÍDICA</b>' : ''}</div>
+        <div class="dn-mun"><span>${esc(g('xLocEmi') || 'Salvador')}</span><small>Ambiente gerador: ${g('ambGer') === '2' ? 'Sefin Nacional' : g('ambGer') || '-'} · ${homolog ? 'Homologação' : 'Produção'}</small></div>
+        <div class="dn-qr">${qr}<small>A autenticidade desta NFS-e pode ser verificada pela leitura deste código QR ou pela consulta da chave de acesso no portal nacional da NFS-e</small></div></div>
+      <div class="dn-b"><h4>Chave de acesso da NFS-e</h4><div class="dn-chave">${esc(ch)}</div>
+        <div class="dn-g4">${campo('Número da NFS-e', g('nNFSe'))}${campo('Competência', g('dCompet', dps) ? dataBR(g('dCompet', dps)) : '')}${campo('Data e hora da emissão', dh(g('dhProc')))}${campo('Situação', n.situacao === 'cancelada' ? 'Cancelada' : 'Normal')}
+          ${campo('Número da DPS', g('nDPS', dps))}${campo('Série da DPS', g('serie', dps))}${campo('Data e hora da DPS', dh(g('dhEmi', dps)))}${campo('Emitente', g('tpEmit', dps) === '1' ? 'Prestador' : g('tpEmit', dps))}</div></div>
+      <div class="dn-b"><h4>Prestador do serviço</h4><div class="dn-g4">${campo('CNPJ / CPF', docFmt(g('CNPJ', prest) || g('CPF', prest)))}${campo('Inscrição municipal', g('IM', prest))}${campo('Telefone', g('fone', prest))}${campo('E-mail', g('email', prest))}
+        ${campo('Nome / razão social', g('xNome', emit) || c.emissor.razao, 'dn-2')}${campo('Endereço', endTxt(no('enderNac', emit)), 'dn-2')}
+        ${campo('Município', `${g('xLocEmi') || ''}${g('UF', emit) ? ' - ' + g('UF', emit) : ''}`)}${campo('CEP', cepFmt(g('CEP', emit)))}${campo('Simples Nacional', sn, 'dn-2')}${campo('Regime de apuração', regAp, 'dn-4')}</div></div>
+      <div class="dn-b"><h4>Tomador do serviço</h4><div class="dn-g4">${campo('CNPJ / CPF', docFmt(g('CNPJ', toma) || g('CPF', toma)))}${campo('Inscrição municipal', g('IM', toma))}${campo('Telefone', g('fone', toma))}${campo('E-mail', g('email', toma))}
+        ${campo('Nome / razão social', g('xNome', toma), 'dn-2')}${campo('Endereço', endTxt(no('end', toma)), 'dn-2')}${campo('Código IBGE', g('cMun', toma))}${campo('CEP', cepFmt(g('CEP', toma)))}</div></div>
+      <div class="dn-b"><h4>Intermediário do serviço</h4><p class="dn-vz">Não identificado na NFS-e</p></div>
+      <div class="dn-b"><h4>Serviço prestado</h4><div class="dn-g4">${campo('Código de tributação nacional', `${g('cTribNac', dps)}${g('xTribNac') ? ' - ' + g('xTribNac') : ''}`, 'dn-2')}${campo('Código NBS', g('cNBS', dps))}${campo('Local da prestação', g('xLocPrestacao') || g('cLocPrestacao', dps))}
+        ${campo('Descrição do serviço', g('xDescServ', dps), 'dn-4 dn-desc')}</div></div>
+      <div class="dn-b"><h4>Tributação municipal</h4><div class="dn-g4">${campo('Tributação do ISSQN', tribIss)}${campo('Município de incidência', g('xLocIncid'))}${campo('Regime especial', g('regEspTrib', prest) === '0' ? 'Nenhum' : g('regEspTrib', prest))}${campo('Retenção do ISSQN', ret)}
+        ${campo('Base de cálculo', v(g('vBC')))}${campo('Alíquota aplicada', g('pAliqAplic') ? g('pAliqAplic') + '%' : '')}${campo('ISSQN apurado', v(g('vISSQN')))}${campo('Desconto incondicionado', v(g('vDescIncond', dps)))}</div></div>
+      <div class="dn-b"><h4>Tributação federal</h4><div class="dn-g4">${campo('IRRF', v(g('vRetIRRF', dps)))}${campo('Contribuição previdenciária retida', v(g('vRetCP', dps)))}${campo('CSLL retida', v(g('vRetCSLL', dps)))}${campo('PIS / COFINS', '-')}</div></div>
+      <div class="dn-b"><h4>Valor total da NFS-e</h4><div class="dn-g4">${campo('Valor do serviço', v(g('vServ', dps)))}${campo('Desconto condicionado', v(g('vDescCond', dps)))}${campo('Total das retenções', v(g('vTotalRet')))}${campo('Valor líquido', v(g('vLiq') || g('vServ', dps)), 'dn-forte')}</div></div>
+      <div class="dn-b"><h4>Informações complementares</h4><p class="dn-inf">${g('xInfComp', dps) ? esc(g('xInfComp', dps)) + '<br>' : ''}Totais aproximados dos tributos: ${pTot ? `${esc(Number(pTot).toFixed(2).replace('.', ','))}% (Simples Nacional, Lei 12.741/2012)` : 'não informados'}.${n.situacao === 'cancelada' ? `<br><b>NFS-e cancelada em ${dataBR(String(n.canceladaEm).slice(0, 10))}.</b>` : ''}</p></div>
+    </div>`;
+    window.ObraPainel.imprimir(html, { titulo: `NFS-e ${n.numero} - ${n.tomador.nome}`.replace(/[\\/:*?"<>|]/g, '-'), rodape: `NFS-e nº ${n.numero} · chave ${ch}`, margem: '8mm 8mm 10mm 8mm' });
+  }
+  async function baixarXml(id) {
+    const n = nota(id); if (!n) return;
+    const xml = await xmlDe(n);
+    if (!xml) { ui.toast('Esta nota está sem o XML guardado.'); return; }
+    baixar(new TextEncoder().encode(xml), `NFS-e ${n.numero} - ${n.chave}.xml`, 'application/xml');
+  }
+
+  /* ---------------- arquivos ---------------- */
+  function b64Bytes(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  function baixar(bytes, nome, tipo) {
+    const url = URL.createObjectURL(new Blob([bytes], { type: tipo }));
+    const a = document.createElement('a'); a.href = url; a.download = nome.replace(/[\\/:*?"<>|]/g, '-');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  /** ZIP simples (sem compressão), suficiente para mandar os XMLs ao contador. */
+  function zip(arquivos) {
+    const enc = new TextEncoder(), tab = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; tab[n] = c >>> 0; }
+    const crc = (u) => { let c = 0xffffffff; for (let i = 0; i < u.length; i++) c = tab[(c ^ u[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+    const partes = [], central = [];
+    let off = 0;
+    const d = new Date(), dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)), dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate());
+    for (const f of arquivos) {
+      const nome = enc.encode(f.nome), dados = typeof f.dados === 'string' ? enc.encode(f.dados) : f.dados, c = crc(dados);
+      const loc = new DataView(new ArrayBuffer(30));
+      [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, dt, 2], [12, dd, 2], [14, c, 4], [18, dados.length, 4], [22, dados.length, 4], [26, nome.length, 2], [28, 0, 2]]
+        .forEach(([o, v, t]) => (t === 4 ? loc.setUint32(o, v, true) : loc.setUint16(o, v, true)));
+      partes.push(new Uint8Array(loc.buffer), nome, dados);
+      const cen = new DataView(new ArrayBuffer(46));
+      [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, dt, 2], [14, dd, 2], [16, c, 4], [20, dados.length, 4], [24, dados.length, 4], [28, nome.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, off, 4]]
+        .forEach(([o, v, t]) => (t === 4 ? cen.setUint32(o, v, true) : cen.setUint16(o, v, true)));
+      central.push(new Uint8Array(cen.buffer), nome);
+      off += 30 + nome.length + dados.length;
+    }
+    const tamC = central.reduce((t, p) => t + p.length, 0);
+    const fim = new DataView(new ArrayBuffer(22));
+    [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, arquivos.length, 2], [10, arquivos.length, 2], [12, tamC, 4], [16, off, 4], [20, 0, 2]]
+      .forEach(([o, v, t]) => (t === 4 ? fim.setUint32(o, v, true) : fim.setUint16(o, v, true)));
+    return new Blob(partes.concat(central, [new Uint8Array(fim.buffer)]), { type: 'application/zip' });
+  }
+  /** Notas do mês para o contador: planilha (CSV) e os XMLs num ZIP. */
+  async function exportarMes(mes) {
+    const ns = notas().filter((n) => n.ambiente === 'producao' && String(n.competencia || n.emitidaEm || '').slice(0, 7) === mes);
+    if (!ns.length) { ui.toast('Nenhuma nota de produção nessa competência.'); return; }
+    const csvCel = (x) => `"${String(x == null ? '' : x).replace(/"/g, '""')}"`;
+    const linhas = [['Número', 'Emissão', 'Competência', 'Tomador', 'CPF/CNPJ', 'Serviço', 'Código', 'Valor', 'Situação', 'Chave de acesso'].map(csvCel).join(';')]
+      .concat(ns.map((n) => [n.numero, dataBR(String(n.emitidaEm).slice(0, 10)), dataBR(n.competencia), n.tomador.nome, docFmt(n.tomador.doc), n.servico, n.cTribNac, r2(n.valor).toFixed(2).replace('.', ','), n.situacao === 'cancelada' ? 'Cancelada' : 'Emitida', `'${n.chave}`].map(csvCel).join(';')));
+    const total = ns.filter((n) => n.situacao !== 'cancelada').reduce((t, n) => t + n.valor, 0);
+    linhas.push(['', '', '', '', '', '', 'Total', r2(total).toFixed(2).replace('.', ','), '', ''].map(csvCel).join(';'));
+    const arqs = [{ nome: `Notas ${mes}.csv`, dados: '\ufeff' + linhas.join('\r\n') }];
+    for (const n of ns) { const x = await xmlDe(n); if (x) arqs.push({ nome: `XML/NFS-e ${n.numero} - ${n.chave}.xml`, dados: x }); }
+    const blob = zip(arqs);
+    baixar(new Uint8Array(await blob.arrayBuffer()), `Souza Engenharia - NFS-e ${mes}.zip`, 'application/zip');
+  }
+
+  /* ---------------- certificado: preparar o texto para o Supabase ---------------- */
+  let _forge = null;
+  function forge() {
+    if (window.forge) return Promise.resolve(window.forge);
+    if (!_forge) _forge = new Promise((ok, erro) => { const s = document.createElement('script'); s.src = 'js/lib/forge-1.4.5.min.js'; s.onload = () => ok(window.forge); s.onerror = () => { _forge = null; erro(new Error('Sem a biblioteca do certificado (confira a internet).')); }; document.head.appendChild(s); });
+    return _forge;
+  }
+  async function lerPfx(arquivo, senha) {
+    const fg = await forge();
+    const bytes = new Uint8Array(await arquivo.arrayBuffer());
+    let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    let p12;
+    try { p12 = fg.pkcs12.pkcs12FromAsn1(fg.asn1.fromDer(bin), false, senha); }
+    catch { throw new Error('Não abriu: a senha está errada ou o arquivo não é um .pfx.'); }
+    const kb = (p12.getBags({ bagType: fg.pki.oids.pkcs8ShroudedKeyBag })[fg.pki.oids.pkcs8ShroudedKeyBag] || [])[0] || (p12.getBags({ bagType: fg.pki.oids.keyBag })[fg.pki.oids.keyBag] || [])[0];
+    if (!kb || !kb.key) throw new Error('O arquivo não tem a chave privada. Exporte o certificado com a chave.');
+    const certs = (p12.getBags({ bagType: fg.pki.oids.certBag })[fg.pki.oids.certBag] || []).map((b) => b.cert).filter(Boolean);
+    const t = certs.find((c) => c.publicKey.n && c.publicKey.n.toString(16) === kb.key.n.toString(16));
+    if (!t) throw new Error('O certificado do titular não está no arquivo.');
+    const cn = String((t.subject.getField('CN') || {}).value || '');
+    return { titular: cn.replace(/:\d{14}$/, ''), cnpj: (cn.match(/:(\d{14})$/) || [])[1] || '', validade: t.validity.notAfter.toISOString().slice(0, 10), b64: btoa(bin) };
+  }
+
+  /* ---------------- telas ---------------- */
+  const est = { aba: 'boletos', filtro: 'abertos', mes: hojeISO().slice(0, 7), teste: null };
+  const chip = (s) => `<span class="chip ${s.cls}">${esc(s.rot)}</span>`;
+  const bti = (a, ic, rot, extra = '') => `<button class="btn icon sm" data-a="${a}" ${extra} aria-label="${esc(rot)}" title="${esc(rot)}">${icone(ic)}</button>`;
+
+  function linhaBoleto(b) {
+    const s = sitBoleto(b), cli = clientes.nome(b.clienteId) || (b.pagador && b.pagador.nome) || '';
+    const nf = b.nfseId && nota(b.nfseId);
+    return `<li class="cb-li"><div class="cb-li-t"><b>${esc(cli)}</b><small>${esc(b.descricao || refTexto(b.ref) || 'Boleto avulso')} · ${esc(s.txt)}${nf ? ` · NF ${esc(nf.numero)}` : ''}</small></div>
+      <span class="cb-v">${brl(b.valor)}</span>${chip(s)}
+      <span class="cb-acs">${b.linha && abertoB(b) ? bti('cb-b-linha', 'copiar', 'Copiar linha digitável', `data-id="${b.id}"`) : ''}${b.codigo && !FIM.includes(b.situacao) ? bti('cb-b-pdf', 'baixar', 'PDF do boleto', `data-id="${b.id}"`) : ''}
+        ${abertoB(b) ? `<a class="btn icon sm" href="${esc(whatsBoleto(b))}" target="_blank" rel="noopener" aria-label="Enviar pelo WhatsApp" title="Enviar pelo WhatsApp">${icone('compartilhar')}</a>` : ''}
+        ${pagoB(b) && !nf ? `<button class="btn sm" data-a="cb-b-nota" data-id="${b.id}">${icone('nota')}Emitir nota</button>` : ''}
+        ${abertoB(b) ? bti('cb-b-ver', 'pix', 'Ver linha e Pix', `data-id="${b.id}"`) + bti('cb-b-cancelar', 'lixo', 'Cancelar boleto', `data-id="${b.id}"`) : ''}</span></li>`;
+  }
+  function linhaNota(n) {
+    const s = sitNota(n), cli = clientes.nome(n.clienteId) || n.tomador.nome;
+    return `<li class="cb-li ${n.situacao === 'cancelada' ? 'cb-off' : ''}"><span class="cb-n">nº ${esc(n.numero || '-')}</span><div class="cb-li-t"><b>${esc(cli)}</b><small>${esc(dataBR(String(n.emitidaEm).slice(0, 10)))} · ${esc(n.servico || '')}${n.ref ? ` · ${esc(refTexto(n.ref))}` : ''}</small></div>
+      <span class="cb-v">${brl(n.valor)}</span>${chip(s)}
+      <span class="cb-acs">${bti('cb-n-danfse', 'imprimir', 'DANFSe para imprimir', `data-id="${n.id}"`)}${bti('cb-n-xml', 'baixar', 'Baixar o XML', `data-id="${n.id}"`)}
+        ${n.situacao !== 'cancelada' ? `<a class="btn icon sm" href="${esc(whatsNota(n))}" target="_blank" rel="noopener" aria-label="Enviar pelo WhatsApp" title="Enviar pelo WhatsApp">${icone('compartilhar')}</a>${bti('cb-n-cancelar', 'lixo', 'Cancelar a nota', `data-id="${n.id}"`)}` : ''}</span></li>`;
+  }
+
+  function telaBoletos() {
+    const bs = boletos(), hoje = hojeISO(), mes = hoje.slice(0, 7);
+    const aRec = bs.filter((b) => abertoB(b) && !vencidoB(b)), venc = bs.filter(vencidoB), pagosMes = bs.filter((b) => pagoB(b) && String(b.dataSituacao).slice(0, 7) === mes);
+    const soma = (l, k = 'valor') => l.reduce((t, b) => t + (Number(b[k]) || Number(b.valor) || 0), 0);
+    const lista = est.filtro === 'abertos' ? bs.filter(abertoB) : est.filtro === 'pagos' ? bs.filter(pagoB) : bs;
+    return `<div class="cb-kpis"><div><span>A receber</span><b>${brl(soma(aRec))}</b><small>${aRec.length} ${aRec.length === 1 ? 'boleto' : 'boletos'}</small></div>
+        <div class="${venc.length ? 'cb-ruim' : ''}"><span>Vencidos</span><b>${brl(soma(venc))}</b><small>${venc.length} ${venc.length === 1 ? 'boleto' : 'boletos'}</small></div>
+        <div><span>Recebido no mês</span><b>${brl(soma(pagosMes, 'valorRecebido'))}</b><small>${pagosMes.length} ${pagosMes.length === 1 ? 'boleto pago' : 'boletos pagos'}</small></div></div>
+      <section class="card"><div class="hd"><div class="seg">${[['abertos', 'Em aberto'], ['pagos', 'Pagos'], ['todos', 'Todos']].map(([k, r]) => `<button class="${est.filtro === k ? 'on' : ''}" data-a="cb-filtro" data-v="${k}">${r}</button>`).join('')}</div>
+        <div class="actions">${bs.some(abertoB) ? `<button class="btn sm ghost" data-a="cb-sinc">${icone('atualizar')}Conferir pagamentos</button>` : ''}</div></div>
+        ${lista.length ? `<ul class="cb-lista">${lista.map(linhaBoleto).join('')}</ul>` : `<div class="empty">${est.filtro === 'abertos' ? 'Nenhum boleto em aberto.' : 'Nenhum boleto aqui.'} Emita pelo botão Novo boleto ou pela parcela do contrato, em Clientes.</div>`}</section>`;
+  }
+  function telaNotas() {
+    const ns = notas(), mes = est.mes;
+    const doMes = ns.filter((n) => String(n.competencia || n.emitidaEm || '').slice(0, 7) === mes);
+    const prod = doMes.filter((n) => n.ambiente === 'producao' && n.situacao !== 'cancelada');
+    return `<section class="card"><div class="hd"><div><h3>Notas de ${esc(mesNome(mes))}</h3><p>${prod.length} ${prod.length === 1 ? 'nota emitida' : 'notas emitidas'} · ${brl(prod.reduce((t, n) => t + n.valor, 0))}</p></div>
+        <div class="actions"><input class="inp sm" type="month" data-q="mes" value="${esc(mes)}" aria-label="Competência"><button class="btn sm" data-a="cb-exportar">${icone('baixar')}Para o contador</button></div></div>
+        ${doMes.length ? `<ul class="cb-lista">${doMes.map(linhaNota).join('')}</ul>` : '<div class="empty">Nenhuma nota nessa competência.</div>'}</section>`;
+  }
+  const mesNome = (m) => { const [a, b] = m.split('-'); return `${MESES_LONGOS[Number(b) - 1] || b} de ${a}`; };
+
+  function telaConfig() {
+    const c = cfg(), e = c.emissor, t = est.teste;
+    const srv = (s, i) => `<div class="cb-srv" data-i="${i}"><input class="inp" data-k="nome" value="${esc(s.nome)}" placeholder="Nome do serviço"><input class="inp" data-k="cTribNac" value="${esc(s.cTribNac)}" placeholder="Cód. nacional (6 números)" inputmode="numeric" maxlength="6">
+      <input class="inp" data-k="cNBS" value="${esc(s.cNBS || '')}" placeholder="NBS (9 números, opcional)" inputmode="numeric" maxlength="9"><input class="inp cb-srv-d" data-k="descricao" value="${esc(s.descricao || '')}" placeholder="Início da descrição na nota">
+      <label class="chk"><input type="checkbox" data-k="obra" ${s.obra ? 'checked' : ''}><span>Pede o endereço da obra</span></label>${bti('cb-srv-tirar', 'lixo', 'Tirar este serviço', `data-i="${i}"`)}</div>`;
+    return `<section class="card"><div class="hd"><div><h3>Emissor da nota</h3><p>Simples Nacional, NFS-e pelo Emissor Nacional (Salvador obriga desde 01/11/2026).</p></div></div><div class="bd" data-q="emissor">
+        <div class="cb-amb"><label class="chk"><input type="radio" name="amb" value="homologacao" ${producao(c) ? '' : 'checked'}><span><b>Homologação</b> (teste, sem valor fiscal)</span></label>
+          <label class="chk"><input type="radio" name="amb" value="producao" ${producao(c) ? 'checked' : ''}><span><b>Produção</b> (nota de verdade)</span></label></div>
+        <div class="grid2"><label class="f req"><span>CNPJ</span><input class="inp" name="cnpj" inputmode="numeric" value="${esc(docFmt(e.cnpj))}"></label><label class="f"><span>Razão social</span><input class="inp" name="razao" value="${esc(e.razao)}"></label>
+          <label class="f"><span>Inscrição municipal (opcional)</span><input class="inp" name="im" value="${esc(e.im)}"></label><label class="f req"><span>Código IBGE do município</span><input class="inp" name="cMun" inputmode="numeric" maxlength="7" value="${esc(e.cMun)}"></label>
+          <label class="f"><span>E-mail</span><input class="inp" name="email" value="${esc(e.email)}"></label><label class="f"><span>Telefone</span><input class="inp" name="fone" value="${esc(e.fone)}"></label>
+          <label class="f"><span>Regime de apuração</span><select class="inp" name="regApTribSN"><option value="1" ${e.regApTribSN === '1' ? 'selected' : ''}>Federais e ISS pelo Simples</option><option value="2" ${e.regApTribSN === '2' ? 'selected' : ''}>Federais pelo Simples, ISS por fora</option><option value="3" ${e.regApTribSN === '3' ? 'selected' : ''}>Federais e ISS por fora</option></select></label>
+          <label class="f"><span>Tributos aproximados (% do Simples)</span><input class="inp" name="pTotTribSN" inputmode="decimal" value="${esc(String(e.pTotTribSN || ''))}" placeholder="Ex.: 6,00"></label>
+          <label class="f"><span>Série da DPS</span><input class="inp" name="serie" inputmode="numeric" maxlength="5" value="${esc(e.serie)}"></label><label class="f"><span>Próximo número da DPS</span><input class="inp" name="proxDps" inputmode="numeric" value="${esc(String(e.proxDps))}"></label></div>
+        <p class="small muted">Use uma série só para o sistema (ex.: 70), diferente da usada no site do Emissor Nacional, para os números não se cruzarem.</p></div></section>
+      <section class="card"><div class="hd"><div><h3>Serviços</h3><p>Os códigos saem na nota. Confirme com o contador o código de tributação nacional (6 números) e a NBS de cada um.</p></div><div class="actions"><button class="btn sm" data-a="cb-srv-mais">${icone('mais')}Serviço</button></div></div>
+        <div class="bd" data-q="srvs">${c.servicos.map(srv).join('')}</div></section>
+      <section class="card"><div class="hd"><div><h3>IBS e CBS</h3><p>Grupo da reforma tributária. Ative só se o contador pedir; ele passa os códigos.</p></div></div><div class="bd" data-q="ibs">
+        <label class="chk"><input type="checkbox" name="ibsAtivo" ${c.ibscbs.ativo ? 'checked' : ''}><span>Informar o grupo IBS/CBS na nota</span></label>
+        <div class="grid3"><label class="f"><span>Indicador da operação (cIndOp)</span><input class="inp" name="cIndOp" value="${esc(c.ibscbs.cIndOp)}" inputmode="numeric" maxlength="6"></label>
+          <label class="f"><span>CST</span><input class="inp" name="cst" value="${esc(c.ibscbs.cst)}" inputmode="numeric" maxlength="3"></label><label class="f"><span>Classificação (cClassTrib)</span><input class="inp" name="cClassTrib" value="${esc(c.ibscbs.cClassTrib)}" inputmode="numeric" maxlength="6"></label></div></div></section>
+      <section class="card"><div class="hd"><div><h3>Boleto</h3><p>Banco Inter: boleto com Pix, cobrado depois do vencimento com multa e juros.</p></div></div><div class="bd" data-q="bol">
+        <div class="grid3"><label class="f"><span>Multa (%)</span><input class="inp" name="multa" inputmode="decimal" value="${esc(String(c.boleto.multa).replace('.', ','))}"></label>
+          <label class="f"><span>Juros ao mês (%)</span><input class="inp" name="juros" inputmode="decimal" value="${esc(String(c.boleto.juros).replace('.', ','))}"></label>
+          <label class="f"><span>Vencimento padrão (dias)</span><input class="inp" name="prazo" inputmode="numeric" value="${esc(String(c.boleto.prazo))}"></label>
+          <label class="f"><span>Baixa automática após vencer (dias)</span><input class="inp" name="diasAgenda" inputmode="numeric" value="${esc(String(c.boleto.diasAgenda))}"></label>
+          <label class="f span2"><span>Mensagem no boleto</span><input class="inp" name="mensagem" maxlength="78" value="${esc(c.boleto.mensagem)}"></label></div></div></section>
+      <div class="actions cb-salvar"><button class="btn primary" data-a="cb-cfg-salvar">${icone('check')}Salvar configuração</button></div>
+      <section class="card"><div class="hd"><div><h3>Certificado e conexão</h3><p>O certificado e as chaves do banco ficam só nos segredos da função do Supabase.</p></div><div class="actions"><button class="btn sm" data-a="cb-testar">${icone('atualizar')}Testar conexão</button></div></div>
+        <div class="bd">${t ? htmlTeste(t) : ''}
+          <details class="cb-prep" ${est.prepAberto ? 'open' : ''}><summary>Preparar o certificado e-CNPJ A1 para o Supabase</summary>
+            <p class="small">Escolha o arquivo .pfx e digite a senha. O arquivo é lido só neste aparelho: nada vai para o servidor. Sai o texto para colar no segredo <b>NFSE_PFX_B64</b>; a senha vai no segredo <b>NFSE_PFX_SENHA</b>.</p>
+            <div class="grid2"><label class="f"><span>Arquivo .pfx${est.pfxArq ? `: ${esc(est.pfxArq.name)}` : ''}</span><input class="inp" type="file" accept=".pfx,.p12" data-q="pfx"></label><label class="f"><span>Senha do certificado</span><input class="inp" type="password" data-q="pfxsenha" autocomplete="off"></label></div>
+            <div class="actions"><button class="btn sm" data-a="cb-pfx">Conferir e preparar</button></div><div data-q="pfxres">${est.pfxHtml || ''}</div></details></div></section>`;
+  }
+  function htmlTeste(t) {
+    if (t.erro) return `<p class="cb-teste ruim">${icone('alerta')}${esc(t.erro)}</p>`;
+    return `<ul class="cb-teste">${t.certificado ? `<li class="bom">${icone('check')}Certificado de ${esc(t.certificado.titular)} (CNPJ ${esc(docFmt(t.certificado.cnpj))}), válido até ${esc(dataBR(t.certificado.validade))}</li>` : `<li class="ruim">${icone('alerta')}${esc(t.certificadoErro || 'Certificado não configurado.')}</li>`}
+      ${t.inter ? `<li class="bom">${icone('check')}Banco Inter conectado (${t.inter.ambiente === 'sandbox' ? 'sandbox, para teste' : 'produção'})</li>` : `<li class="ruim">${icone('alerta')}${esc(t.interErro || 'Banco Inter não configurado.')}</li>`}
+      ${(t.falta || []).length ? `<li class="ruim">${icone('info')}Faltam os segredos: ${esc(t.falta.join(', '))}</li>` : ''}</ul>`;
+  }
+
+  function render(el, partes, params = {}) {
+    if (params.aba && ['boletos', 'notas', 'config'].includes(params.aba)) est.aba = params.aba;
+    const c = cfg();
+    el.innerHTML = `<div class="pagehead"><div><h1>Notas e boletos</h1><p>Boleto com Pix pelo Banco Inter e NFS-e pelo Emissor Nacional</p></div>
+        <div class="actions">${producao(c) ? '' : '<span class="chip atencao" title="As notas saem sem valor fiscal até você mudar para Produção em Configurar">Nota em homologação</span>'}
+          <button class="btn" data-a="cb-novo-boleto">${icone('boleto')}Novo boleto</button><button class="btn primary" data-a="cb-nova-nota">${icone('nota')}Nova nota</button></div></div>
+      ${!emissorPronto(c) && est.aba !== 'config' ? `<div class="card cb-aviso"><div class="bd">${icone('info')}<span>Antes da primeira nota, preencha o emissor e teste a conexão em <a href="#/cobranca?aba=config">Configurar</a>.</span></div></div>` : ''}
+      <nav class="ob-abas">${[['boletos', 'Boletos'], ['notas', 'Notas fiscais'], ['config', 'Configurar']].map(([k, r]) => `<a href="#/cobranca?aba=${k}" class="${est.aba === k ? 'ativo' : ''}">${r}</a>`).join('')}</nav>
+      ${est.aba === 'notas' ? telaNotas() : est.aba === 'config' ? telaConfig() : telaBoletos()}`;
+    if (est.aba !== 'config') { est.pfxHtml = ''; est.pfxArq = null; est.prepAberto = false; }
+    const dt = $('.cb-prep', el);
+    if (dt) dt.addEventListener('toggle', () => { est.prepAberto = dt.open; });
+    const fi = $('[data-q=pfx]', el);
+    if (fi) fi.addEventListener('change', () => { est.pfxArq = fi.files[0] || null; });
+    const m = $('[data-q=mes]', el);
+    if (m) m.addEventListener('change', () => { if (m.value) { est.mes = m.value; render(el, partes, {}); } });
+    if (est.aba === 'boletos') sincronizarBoletos();
+  }
+
+  /* ---------------- ações ---------------- */
+  A['cb-novo-boleto'] = () => modalBoleto();
+  A['cb-nova-nota'] = () => modalNota();
+  A['cb-filtro'] = (b) => { est.filtro = b.dataset.v; Sis.desenhar(true); };
+  A['cb-sinc'] = async () => { ui.toast('Conferindo no banco…'); const n = await sincronizarBoletos({ silencioso: false, forcar: true }); if (!n) ui.toast('Nenhum pagamento novo.'); };
+  A['cb-b-pdf'] = (b) => baixarPdf(b.dataset.id);
+  A['cb-b-ver'] = (b) => modalBoletoPronto(b.dataset.id);
+  A['cb-b-cancelar'] = (b) => cancelarBoleto(b.dataset.id);
+  A['cb-b-linha'] = async (b) => { const x = boleto(b.dataset.id); if (!x) return; try { await navigator.clipboard.writeText(dig(x.linha)); ui.toast('Linha digitável copiada.'); } catch { modalBoletoPronto(x.id); } };
+  A['cb-b-nota'] = (b) => {
+    const x = boleto(b.dataset.id); if (!x) return;
+    const p = x.ref && parcelaDe(x.ref.sid, x.ref.pid);
+    modalNota({ clienteId: x.clienteId, valor: x.valorRecebido || x.valor, descricao: x.descricao || '', ref: p ? { sid: p.s.id, i: p.i } : null, boletoId: x.id });
+  };
+  A['cb-n-danfse'] = (b) => imprimirDanfse(b.dataset.id);
+  A['cb-n-xml'] = (b) => baixarXml(b.dataset.id);
+  A['cb-n-cancelar'] = (b) => cancelarNota(b.dataset.id);
+  A['cb-exportar'] = () => exportarMes(est.mes);
+  A['cb-srv-mais'] = () => { const c = cfg(); lerConfigTela(c); c.servicos.push({ id: 's' + uid().slice(0, 6), nome: '', cTribNac: '', cNBS: '', descricao: '', obra: false }); salvarCfg({ servicos: c.servicos }); Sis.desenhar(true); };
+  A['cb-srv-tirar'] = (b) => { const c = cfg(); lerConfigTela(c); c.servicos.splice(+b.dataset.i, 1); salvarCfg({ servicos: c.servicos }); Sis.desenhar(true); };
+  /** Lê a tela de configuração para o objeto (sem salvar). Devolve o texto do primeiro problema. */
+  function lerConfigTela(c) {
+    const v = (sel) => { const x = $(sel); return x ? (x.type === 'checkbox' ? x.checked : x.value.trim()) : ''; };
+    if (!$('[data-q=emissor]')) return '';
+    c.emissor = Object.assign(c.emissor, {
+      ambiente: ($('[name=amb]:checked') || {}).value || 'homologacao', cnpj: dig(v('[data-q=emissor] [name=cnpj]')), razao: v('[data-q=emissor] [name=razao]'), im: v('[data-q=emissor] [name=im]'),
+      cMun: dig(v('[data-q=emissor] [name=cMun]')), email: v('[data-q=emissor] [name=email]'), fone: v('[data-q=emissor] [name=fone]'), regApTribSN: v('[name=regApTribSN]'),
+      pTotTribSN: v('[name=pTotTribSN]').replace(',', '.'), serie: dig(v('[name=serie]')) || '70', proxDps: Math.max(1, parseInt(dig(v('[name=proxDps]')), 10) || 1),
+    });
+    c.servicos = $$('[data-q=srvs] .cb-srv').map((d, i) => {
+      const k = (n) => $(`[data-k=${n}]`, d); const ant = c.servicos[i] || {};
+      return { id: ant.id || 's' + uid().slice(0, 6), nome: k('nome').value.trim(), cTribNac: dig(k('cTribNac').value), cNBS: dig(k('cNBS').value), descricao: k('descricao').value, obra: k('obra').checked };
+    });
+    c.ibscbs = { ativo: v('[name=ibsAtivo]'), cIndOp: dig(v('[name=cIndOp]')), cst: dig(v('[name=cst]')), cClassTrib: dig(v('[name=cClassTrib]')) };
+    const num = (s, d) => { const n = Number(String(s).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : d; };
+    c.boleto = { multa: num(v('[data-q=bol] [name=multa]'), 2), juros: num(v('[data-q=bol] [name=juros]'), 1), prazo: Math.round(num(v('[name=prazo]'), 7)), diasAgenda: Math.min(60, Math.round(num(v('[name=diasAgenda]'), 30))), mensagem: v('[name=mensagem]') };
+    if (c.emissor.cnpj && !docValido(c.emissor.cnpj)) return 'CNPJ do emissor inválido.';
+    if (!/^\d{7}$/.test(c.emissor.cMun)) return 'O código IBGE do município tem 7 números (Salvador: 2927408).';
+    if (!/^\d{1,4}$|^[0-8]\d{4}$/.test(c.emissor.serie)) return 'Série da DPS inválida: até 5 números, sem começar por 9.';
+    const p = Number(c.emissor.pTotTribSN); if (c.emissor.pTotTribSN && !(p > 0 && p < 100)) return 'Tributos aproximados: um percentual entre 0 e 99,99.';
+    const sv = c.servicos.find((s) => !s.nome || !/^\d{6}$/.test(s.cTribNac) || (s.cNBS && !/^\d{9}$/.test(s.cNBS)));
+    if (sv) return `Serviço "${sv.nome || 'sem nome'}": dê um nome, o código nacional com 6 números e a NBS com 9 (ou em branco).`;
+    if (c.ibscbs.ativo && (!c.ibscbs.cst || !c.ibscbs.cClassTrib)) return 'IBS/CBS: informe CST e cClassTrib, ou desative o grupo.';
+    return '';
+  }
+  A['cb-cfg-salvar'] = async () => {
+    const c = cfg(), antes = c.emissor.ambiente;
+    const erro = lerConfigTela(c);
+    if (erro) { ui.toast(erro); return; }
+    if (antes !== 'producao' && c.emissor.ambiente === 'producao' && !(await ui.confirmar({ titulo: 'Passar para produção?', msg: 'A partir daqui as notas valem de verdade. Faça isso depois de emitir e conferir uma nota de teste.', ok: 'Passar para produção' }))) return;
+    salvarCfg(c); ui.toast('Configuração salva.'); Sis.desenhar(true);
+  };
+  A['cb-testar'] = async (b) => {
+    b.disabled = true;
+    try { est.teste = await chamar('ping'); } catch (e) { est.teste = { erro: e.message }; }
+    b.disabled = false; Sis.desenhar(true);
+  };
+  A['cb-pfx'] = async () => {
+    const arq = (($('[data-q=pfx]') || {}).files || [])[0] || est.pfxArq, senha = ($('[data-q=pfxsenha]') || {}).value || '';
+    const mostrar = (h) => { est.pfxHtml = h; const o = $('[data-q=pfxres]'); if (o) o.innerHTML = h; };
+    if (!arq || !senha) { ui.toast('Escolha o arquivo .pfx e digite a senha.'); return; }
+    mostrar('<p class="small muted">Lendo o certificado…</p>');
+    try {
+      const r = await lerPfx(arq, senha);
+      const e = cfg().emissor, outro = r.cnpj && dig(e.cnpj) && r.cnpj !== dig(e.cnpj);
+      mostrar(`<ul class="cb-teste"><li class="bom">${icone('check')}${esc(r.titular)} · CNPJ ${esc(docFmt(r.cnpj))} · válido até ${esc(dataBR(r.validade))}</li>${outro ? `<li class="ruim">${icone('alerta')}Este CNPJ é diferente do emissor configurado (${esc(docFmt(e.cnpj))}).</li>` : ''}</ul>
+        <label class="f"><span>Texto para o segredo NFSE_PFX_B64</span><textarea class="inp cb-cod" rows="4" readonly data-q="pfxb64">${esc(r.b64)}</textarea></label>
+        <div class="actions"><button class="btn sm primary" data-a="cb-pfx-copiar">${icone('copiar')}Copiar o texto</button></div>`);
+      const sn = $('[data-q=pfxsenha]'); if (sn) sn.value = '';
+    } catch (e) { mostrar(`<p class="cb-teste ruim">${icone('alerta')}${esc(e.message)}</p>`); }
+  };
+  A['cb-pfx-copiar'] = async () => { const t = $('[data-q=pfxb64]'); try { await navigator.clipboard.writeText(t.value); ui.toast('Copiado. Cole no segredo NFSE_PFX_B64 do Supabase.'); } catch { t.select(); ui.toast('Selecionado: copie com Ctrl+C.'); } };
+
+  /* ---------------- integração: carteira, Início e Área do cliente ---------------- */
+  /** Chips da parcela no card do contrato (boleto e nota ligados). */
+  function chipsParcela(p) {
+    const b = p.boletoId && boleto(p.boletoId), n = p.nfseId && nota(p.nfseId);
+    return `${b ? `<span class="chip ${sitBoleto(b).cls} cb-pchip" title="${esc(sitBoleto(b).txt)}">${icone('boleto')}${esc(sitBoleto(b).rot)}</span>` : ''}${n && n.situacao !== 'cancelada' ? `<span class="chip ok cb-pchip">${icone('nota')}NF ${esc(n.numero)}</span>` : ''}`;
+  }
+  /** Botões de boleto e nota no modal da parcela. */
+  function acoesParcela(sid, i) {
+    const s = Sis.comercial && Sis.comercial.servico(sid), p = s && s.contrato && s.contrato.parcelas[i];
+    if (!p) return '';
+    const b = p.boletoId && boleto(p.boletoId), n = p.nfseId && nota(p.nfseId);
+    return `<div class="cb-parc">${b && !FIM.includes(b.situacao) ? `<button type="button" class="btn sm" data-a="cb-p-verb" data-id="${esc(b.id)}">${icone('boleto')}Boleto: ${esc(sitBoleto(b).rot.toLowerCase())}</button>`
+      : !p.pago ? `<button type="button" class="btn sm" data-a="cb-p-boleto" data-sid="${esc(sid)}" data-i="${i}">${icone('boleto')}Emitir boleto</button>` : ''}
+      ${n && n.situacao !== 'cancelada' ? `<button type="button" class="btn sm" data-a="cb-p-vern" data-id="${esc(n.id)}">${icone('nota')}NF nº ${esc(n.numero)}</button>`
+      : `<button type="button" class="btn sm" data-a="cb-p-nota" data-sid="${esc(sid)}" data-i="${i}">${icone('nota')}Emitir nota</button>`}</div>`;
+  }
+  const fecharModais = () => $$('.modal-bg').forEach((m) => m.remove());
+  A['cb-p-boleto'] = (b) => {
+    const s = Sis.comercial.servico(b.dataset.sid), i = +b.dataset.i, p = s.contrato.parcelas[i];
+    fecharModais();
+    modalBoleto({ clienteId: s.clienteId, valor: p.valor, vencimento: p.venc, descricao: `${p.desc}${s.tipo ? ' - ' + s.tipo : ''}`.slice(0, 78), ref: { sid: s.id, i } });
+  };
+  A['cb-p-nota'] = (b) => {
+    const s = Sis.comercial.servico(b.dataset.sid), i = +b.dataset.i, p = s.contrato.parcelas[i];
+    fecharModais();
+    modalNota({ clienteId: s.clienteId, valor: p.valor, descricao: `${p.desc}${s.tipo ? ' - ' + s.tipo : ''}`, ref: { sid: s.id, i }, boletoId: p.boletoId || '' });
+  };
+  A['cb-p-verb'] = (b) => { fecharModais(); modalBoletoPronto(b.dataset.id); };
+  A['cb-p-vern'] = (b) => { fecharModais(); modalNotaPronta(b.dataset.id); };
+
+  /** O que a Área do cliente mostra da parcela: boleto em aberto (linha e Pix) e a nota (link oficial). Só produção. */
+  function publico(p) {
+    const b = p.boletoId && boleto(p.boletoId), n = p.nfseId && nota(p.nfseId);
+    const out = {};
+    if (b && abertoB(b) && b.linha && b.ambiente !== 'sandbox') out.boleto = { linha: b.linha, pix: b.pix || '', venc: b.vencimento, valor: b.valor };
+    if (n && n.situacao !== 'cancelada' && n.ambiente === 'producao') out.nota = { numero: n.numero, url: urlConsulta(n) };
+    return out.boleto || out.nota ? out : null;
+  }
+  /** Avisos do Início: boletos vencidos e boletos pagos ainda sem nota. */
+  function alertas() {
+    const bs = boletos();
+    const vencidos = bs.filter(vencidoB);
+    const semNota = bs.filter((b) => pagoB(b) && !b.nfseId && !(b.ref && (parcelaDe(b.ref.sid, b.ref.pid) || { p: {} }).p.nfseId) && String(b.dataSituacao) >= diasDeHoje(-60));
+    return { vencidos, semNota };
+  }
+
+  Sis.cobranca = { cfg, boletos, notas, boleto, nota, chipsParcela, acoesParcela, publico, alertas, sincronizarBoletos, sitBoleto, modalBoleto, modalNota, emitirNota, docValido };
+  Sis.modulo({ id: 'cobranca', nome: 'Notas e boletos', desc: 'Boleto com Pix e nota fiscal', icone: 'nota', sistema: true, render });
+
+  // baixa automática: ao abrir o sistema e a cada 30 minutos com ele aberto
+  setTimeout(() => sincronizarBoletos(), 8000);
+  setInterval(() => { if (document.visibilityState === 'visible') sincronizarBoletos(); }, 30 * 60000);
+})();

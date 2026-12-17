@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.33';
+  const VERSAO = '1.4.34';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -226,6 +226,21 @@ window.Sis = (function () {
     }
     const txt = await res.text();
     return txt ? JSON.parse(txt) : null;
+  }
+  /** Chama uma Edge Function do Supabase com o login do sistema. Erro HTTP vira exceção com o { erro } que a função mandou. */
+  async function funcao(nome, corpo, tentativa = 0) {
+    if (!S.sessao || !S.sb) throw new ErroSb('Entre no sistema.', 401);
+    await renovarToken(false);
+    let res;
+    try {
+      res = await fetch(sbUrl('/functions/v1/' + nome), { method: 'POST', headers: { apikey: S.sb.chave, Authorization: 'Bearer ' + S.sessao.access_token, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    } catch { throw new ErroSb('Sem conexão com o servidor.', 0); }
+    if (res.status === 401 && tentativa === 0) { await renovarToken(true); return funcao(nome, corpo, 1); }
+    const txt = await res.text();
+    let j = null; try { j = txt ? JSON.parse(txt) : null; } catch { /* sem JSON */ }
+    if (res.status === 404 && !(j && j.erro)) throw new ErroSb(`A função "${nome}" ainda não foi publicada no Supabase.`, 404);
+    if (!res.ok) throw Object.assign(new ErroSb((j && (j.erro || j.message || j.msg)) || 'Erro ' + res.status, res.status), { dados: j });
+    return j;
   }
   function sessaoDe(j, ant) {
     return {
@@ -963,7 +978,7 @@ window.Sis = (function () {
   return {
     VERSAO, TABELAS, mudar,
     util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal },
-    icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente,
+    icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente, funcao,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },
     modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, ligarBusca, iniciar,
