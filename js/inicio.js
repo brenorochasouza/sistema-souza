@@ -301,7 +301,7 @@
 
   const A = Sis.acoes;
   A['ini-tarefa'] = (b) => { Sis.agenda.alternarTarefa(b.dataset.id); ui.toast('Tarefa concluída.'); Sis.desenhar(true); };
-  A['ini-parcela'] = (b) => { Sis.comercial.marcarParcela(b.dataset.id, +b.dataset.i, true); ui.toast('Parcela marcada como recebida.'); Sis.desenhar(true); };
+  A['ini-parcela'] = (b) => Sis.comercial.receberParcela(b.dataset.id, +b.dataset.i);
   A['ini-ev'] = (b) => Sis.agenda.abrir(b.dataset.id);
   A['ini-novo'] = () => Sis.agenda.novoCompromisso({ data: hojeISO(), hora: hhmm(Math.min(20 * 60, Math.ceil((new Date().getHours() * 60 + new Date().getMinutes()) / 60) * 60)) });
   A['ini-tf-foco'] = () => { const i = $('#ini-tf'); if (!i) return; i.scrollIntoView({ block: 'center', behavior: rapido() ? 'auto' : 'smooth' }); i.focus({ preventScroll: true }); };
