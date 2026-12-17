@@ -75,7 +75,7 @@ const D = Deno as any;
 async function https(url: string, tls: Tls, init: { method?: string; headers?: Record<string, string>; body?: string; tempo?: number } = {}): Promise<Resp> {
   const tempo = init.tempo ?? 45000;
   if (typeof D.createHttpClient === "function" && env("TLS_NODE") !== "1") {
-    const ca = env("TLS_CA") ? { caCerts: [env("TLS_CA").replace(/\\n/g, "\n")] } : {};
+    const ca = env("TLS_CA") ? { caCerts: [pemNormal(env("TLS_CA"))] } : {};
     const client = D.createHttpClient({ cert: tls.cert, key: tls.key, certChain: tls.cert, privateKey: tls.key, ...ca });
     try {
       // deno-lint-ignore no-explicit-any
@@ -94,7 +94,7 @@ async function https(url: string, tls: Tls, init: { method?: string; headers?: R
     const req = mod.request({
       hostname: u.hostname, port: u.port || 443, path: u.pathname + u.search, method: init.method || "GET",
       headers: cab, cert: tls.cert, key: tls.key, timeout: tempo,
-      ...(env("TLS_CA") ? { ca: env("TLS_CA").replace(/\\n/g, "\n") } : {}),
+      ...(env("TLS_CA") ? { ca: pemNormal(env("TLS_CA")) } : {}),
     }, (res) => {
       const partes: Uint8Array[] = [];
       res.on("data", (c: Uint8Array) => partes.push(c));
@@ -114,6 +114,16 @@ function juntar(partes: Uint8Array[]) {
   return out;
 }
 
+/** PEM colado no painel do Supabase: aceita com quebras de linha, com "\\n" escrito ou tudo numa linha só (o campo pode juntar as linhas). */
+function pemNormal(s: string) {
+  const t = String(s || "").replace(/\\n/g, "\n").trim();
+  const blocos = [...t.matchAll(/-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g)];
+  if (!blocos.length) return t;
+  return blocos.map(([, tipo, corpo]) => {
+    const b = corpo.replace(/[^A-Za-z0-9+/=]/g, "");
+    return `-----BEGIN ${tipo}-----\n${(b.match(/.{1,64}/g) || []).join("\n")}\n-----END ${tipo}-----`;
+  }).join("\n") + "\n";
+}
 const lerJson = (t: string) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
 
 /* ------------------------------------------------------------------ certificado A1 */
@@ -404,8 +414,7 @@ let _token: { valor: string; ate: number } | null = null;
 function interTls(): Tls & { id: string; segredo: string } {
   const falta = ["INTER_CLIENT_ID", "INTER_CLIENT_SECRET", "INTER_CERT", "INTER_KEY"].filter((k) => !env(k));
   if (falta.length) throw new Falha("Falta configurar o Banco Inter nos segredos da função.", 500, { falta });
-  const pem = (s: string) => s.replace(/\\n/g, "\n");
-  return { cert: pem(env("INTER_CERT")), key: pem(env("INTER_KEY")), id: env("INTER_CLIENT_ID"), segredo: env("INTER_CLIENT_SECRET") };
+  return { cert: pemNormal(env("INTER_CERT")), key: pemNormal(env("INTER_KEY")), id: env("INTER_CLIENT_ID"), segredo: env("INTER_CLIENT_SECRET") };
 }
 
 async function interToken() {
