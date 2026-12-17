@@ -17,7 +17,7 @@
   const cfg = window.SOUZA_CONFIG || {};
   const BASE = String(cfg.rdoUrl || '').replace(/\/+$/, '');
   const CHAVE = cfg.rdoChave || '';
-  const LOGO = `${window.SOUZA_RAIZ || '../'}img/logo.png?v=1.4.32`;
+  const LOGO = `${window.SOUZA_RAIZ || '../'}img/logo.png?v=1.4.33`;
   const est = { codigo: '', dados: null, aba: 'diarios', aberto: null, sessao: null, obras: null };
   const guardar = { get() { try { return localStorage.getItem('rdo.portal.codigo') || ''; } catch { return ''; } }, set(v) { try { if (v) localStorage.setItem('rdo.portal.codigo', v); else localStorage.removeItem('rdo.portal.codigo'); } catch { /* sem armazenamento */ } } };
 
@@ -405,7 +405,8 @@
     const P = OP(), p = s.painel, h = hojeISO(), base = baseSv(c, s);
     const temP = P.tem(p), es = temP ? P.etapas(p, h) : [], ps = P.pctEtapas(p, h), fis = P.fisico(p, h), fin = P.financeiro(p, s.financeiro, h), pz = P.prazo(p, h), ult = P.medicaoAte(p, null);
     const coms = (p.comunicados || []).slice().sort(P.porNumero).reverse(), ads = (p.aditivos || []).slice().sort(P.porNumero);
-    const abas = ABAS.filter(([k]) => k !== 'diarios' || p.rdoObraId);
+    // sem diário ligado ou sem comunicado publicado, a aba nem aparece
+    const abas = ABAS.filter(([k]) => (k !== 'diarios' || p.rdoObraId) && (k !== 'comunicados' || coms.length));
     if (!abas.some(([k]) => k === aba)) aba = 'avanco';
     const n = { comunicados: coms.length };
     let corpo = '';
