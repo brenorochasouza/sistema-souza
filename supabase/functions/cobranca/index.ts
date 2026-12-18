@@ -72,20 +72,32 @@ type Resp = { status: number; texto: string };
 // deno-lint-ignore no-explicit-any
 const D = Deno as any;
 
-async function https(url: string, tls: Tls, init: { method?: string; headers?: Record<string, string>; body?: string; tempo?: number } = {}): Promise<Resp> {
+type Init = { method?: string; headers?: Record<string, string>; body?: string; tempo?: number };
+
+// A Sefin (e servidores que pedem certificado do cliente) recusa HTTP/2 com "endpoint requires HTTP/1.1":
+// a conexão é sempre HTTP/1.1.
+async function https(url: string, tls: Tls, init: Init = {}): Promise<Resp> {
   const tempo = init.tempo ?? 45000;
   if (typeof D.createHttpClient === "function" && env("TLS_NODE") !== "1") {
     const ca = env("TLS_CA") ? { caCerts: [pemNormal(env("TLS_CA"))] } : {};
-    const client = D.createHttpClient({ cert: tls.cert, key: tls.key, certChain: tls.cert, privateKey: tls.key, ...ca });
+    const client = D.createHttpClient({ cert: tls.cert, key: tls.key, certChain: tls.cert, privateKey: tls.key, http1: true, http2: false, ...ca });
     try {
       // deno-lint-ignore no-explicit-any
       const r = await fetch(url, { method: init.method || "GET", headers: init.headers, body: init.body, client, signal: AbortSignal.timeout(tempo) } as any);
       return { status: r.status, texto: await r.text() };
+    } catch (e) {
+      // runtime que ignora "http2: false": o servidor recusou o HTTP/2 antes de processar, então dá para repetir pelo https do Node
+      if (/http2|HTTP\/1\.1|HTTP_1_1_REQUIRED/i.test(String((e as Error)?.message || e))) return await httpsNode(url, tls, init, tempo);
+      throw e;
     } finally {
       try { client.close(); } catch { /* já fechado */ }
     }
   }
-  // sem createHttpClient: o https do Node, que também apresenta o certificado
+  return await httpsNode(url, tls, init, tempo);
+}
+
+/** O https do Node (só HTTP/1.1), que também apresenta o certificado. */
+async function httpsNode(url: string, tls: Tls, init: Init, tempo: number): Promise<Resp> {
   const mod = await import("node:https");
   const u = new URL(url);
   const corpo = init.body ? new TextEncoder().encode(init.body) : null;
