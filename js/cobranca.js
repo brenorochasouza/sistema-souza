@@ -678,6 +678,9 @@
       <div class="actions cb-salvar"><button class="btn primary" data-a="cb-cfg-salvar">${icone('check')}Salvar configuração</button></div>
       <section class="card"><div class="hd"><div><h3>Certificado e conexão</h3><p>O certificado e as chaves do banco ficam só nos segredos da função do Supabase.</p></div><div class="actions"><button class="btn sm" data-a="cb-testar">${icone('atualizar')}Testar conexão</button></div></div>
         <div class="bd">${t ? htmlTeste(t) : ''}
+          <details class="cb-prep"><summary>Gerar a chave da ponte da NFS-e (PONTE_CHAVE)</summary>
+            <p class="small">A mesma chave vai em dois lugares: no segredo <b>PONTE_CHAVE</b> da Netlify e no segredo <b>PONTE_CHAVE</b> do Supabase. Ela não fica guardada aqui.</p>
+            <div class="actions"><button class="btn sm" data-a="cb-ponte-gerar">Gerar chave</button></div><div data-q="ponteres"></div></details>
           <details class="cb-prep" ${est.prepAberto ? 'open' : ''}><summary>Preparar o certificado e-CNPJ A1 para o Supabase</summary>
             <p class="small">Escolha o arquivo .pfx e digite a senha. O arquivo é lido só neste aparelho: nada vai para o servidor. Sai o texto para colar no segredo <b>NFSE_PFX_B64</b>; a senha vai no segredo <b>NFSE_PFX_SENHA</b>.</p>
             <div class="grid2"><label class="f"><span>Arquivo .pfx${est.pfxArq ? `: ${esc(est.pfxArq.name)}` : ''}</span><input class="inp" type="file" accept=".pfx,.p12" data-q="pfx"></label><label class="f"><span>Senha do certificado</span><input class="inp" type="password" data-q="pfxsenha" autocomplete="off"></label></div>
@@ -687,6 +690,8 @@
     if (t.erro) return `<p class="cb-teste ruim">${icone('alerta')}${esc(t.erro)}</p>`;
     return `<ul class="cb-teste">${t.certificado ? `<li class="bom">${icone('check')}Certificado de ${esc(t.certificado.titular)} (CNPJ ${esc(docFmt(t.certificado.cnpj))}), válido até ${esc(dataBR(t.certificado.validade))}</li>` : `<li class="ruim">${icone('alerta')}${esc(t.certificadoErro || 'Certificado não configurado.')}</li>`}
       ${t.inter ? `<li class="bom">${icone('check')}Banco Inter conectado (${t.inter.ambiente === 'sandbox' ? 'sandbox, para teste' : 'produção'})</li>` : `<li class="ruim">${icone('alerta')}${esc(t.interErro || 'Banco Inter não configurado.')}</li>`}
+      ${t.sefin ? `<li class="bom">${icone('check')}Sefin Nacional respondeu (${t.sefin.ambiente === 'producao' ? 'produção' : 'homologação'}, leiaute ${esc(t.sefin.leiaute)}): conexão e certificado aceitos</li>`
+        : t.certificado ? `<li class="ruim">${icone('alerta')}${esc(t.sefinErro || 'Sefin Nacional sem resposta.')}</li>` : ''}
       ${(t.falta || []).length ? `<li class="ruim">${icone('info')}Faltam os segredos: ${esc(t.falta.join(', '))}</li>` : ''}</ul>`;
   }
 
@@ -761,9 +766,17 @@
     if (antes !== 'producao' && c.emissor.ambiente === 'producao' && !(await ui.confirmar({ titulo: 'Passar para produção?', msg: 'A partir daqui as notas valem de verdade. Faça isso depois de emitir e conferir uma nota de teste.', ok: 'Passar para produção' }))) return;
     salvarCfg(c); ui.toast('Configuração salva.'); Sis.desenhar(true);
   };
+  A['cb-ponte-gerar'] = () => {
+    const u = crypto.getRandomValues(new Uint8Array(36));
+    const k = btoa(String.fromCharCode(...u)).replace(/\+/g, '-').replace(/\//g, '_');
+    const o = $('[data-q=ponteres]'); if (!o) return;
+    o.innerHTML = `<label class="f"><span>Chave da ponte</span><input class="inp cb-cod" readonly data-q="pontechave" value="${esc(k)}"></label>
+      <div class="actions"><button class="btn sm primary" data-a="cb-ponte-copiar">${icone('copiar')}Copiar a chave</button></div>`;
+  };
+  A['cb-ponte-copiar'] = async () => { const t = $('[data-q=pontechave]'); try { await navigator.clipboard.writeText(t.value); ui.toast('Chave copiada. Cole na Netlify e no Supabase.'); } catch { t.select(); ui.toast('Selecionado: copie com Ctrl+C.'); } };
   A['cb-testar'] = async (b) => {
     b.disabled = true;
-    try { est.teste = await chamar('ping'); } catch (e) { est.teste = { erro: e.message }; }
+    try { est.teste = await chamar('ping', { ambiente: cfg().emissor.ambiente }); } catch (e) { est.teste = { erro: e.message }; }
     b.disabled = false; Sis.desenhar(true);
   };
   A['cb-pfx'] = async () => {

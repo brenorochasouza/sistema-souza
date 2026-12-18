@@ -1,0 +1,12 @@
+# Ponte da NFS-e na Netlify. Só a pasta "ponte" é publicada: o sistema continua no GitHub Pages.
+# A Sefin Nacional pede o certificado renegociando a conexão (TLS 1.2), e o Supabase não faz isso.
+# A função "cobranca" do Supabase monta e assina a nota e usa esta ponte só para conversar com a Sefin.
+[build]
+  base = "ponte"
+  publish = "publico"
+  command = "echo ponte"
+  # só publica de novo quando a ponte muda (o resto do repositório é o sistema, no GitHub Pages)
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../netlify.toml"
+
+[functions]
+  directory = "funcoes"

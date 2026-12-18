@@ -14,6 +14,9 @@
 //   INTER_KEY            conteúdo do arquivo .key da aplicação
 //   INTER_CONTA          número da conta corrente (opcional se a aplicação tem uma só conta)
 //   INTER_AMBIENTE       producao ou sandbox (padrão: producao)
+//   PONTE_URL            endereço da ponte da NFS-e na Netlify (ex.: https://souza-ponte.netlify.app/sefin)
+//   PONTE_CHAVE          a mesma chave do segredo PONTE_CHAVE da Netlify (32 letras ou mais)
+//   NFSE_LEIAUTE         (opcional) "1.01" para emitir em produção no leiaute antigo; o padrão é 1.02 (NT 009)
 //   TLS_CA               (opcional) cadeia PEM extra para confiar no servidor, se algum usar AC própria
 
 // deno-lint-ignore-file no-explicit-any
@@ -218,7 +221,7 @@ function xmlPessoa(nome: string, p: Pessoa) {
   const doc = dig(p.doc);
   const id = doc.length === 14 ? `<CNPJ>${doc}</CNPJ>` : doc.length === 11 ? `<CPF>${doc}</CPF>` : "";
   if (!id) throw new Falha("CPF ou CNPJ do tomador inválido.");
-  return `<${nome}>${id}${tag("IM", texto(p.im, 15))}${tag("xNome", texto(p.nome, 300))}${xmlEndereco("end", p.end || {})}`
+  return `<${nome}>${id}${tag("IM", String(p.im || "").replace(/[^0-9A-Za-z]/g, "").slice(0, 15))}${tag("xNome", texto(p.nome, 300))}${xmlEndereco("end", p.end || {})}`
     + `${tag("fone", dig(p.fone).length >= 6 ? dig(p.fone).slice(0, 20) : "")}${tag("email", texto(p.email, 80))}</${nome}>`;
 }
 
@@ -255,17 +258,20 @@ function montarDps(d: Dps) {
     ? `<obra>${s.obra.cObra ? tag("cObra", texto(s.obra.cObra, 30))
       : `<end><CEP>${dig(s.obra.end!.cep)}</CEP>${tag("xLgr", texto(s.obra.end!.logradouro, 255))}${tag("nro", texto(s.obra.end!.numero || "S/N", 60))}${tag("xCpl", texto(s.obra.end!.complemento, 156))}${tag("xBairro", texto(s.obra.end!.bairro, 60))}</end>`}</obra>`
     : "";
+  const v = leiaute(d.ambiente), v102 = v === "1.02";
+  // 1.02: o indicador de destinatário sai do IBSCBS e vai para a raiz, depois do tomador (0 = o tomador é o destinatário)
   const ib = d.ibscbs && d.ibscbs.cst && d.ibscbs.cClassTrib
-    ? `<IBSCBS>${tag("indFinal", d.ibscbs.indFinal || "0")}${tag("cIndOp", dig(d.ibscbs.cIndOp))}<indDest>0</indDest><valores><trib><CST>${dig(d.ibscbs.cst)}</CST><cClassTrib>${dig(d.ibscbs.cClassTrib)}</cClassTrib></trib></valores></IBSCBS>`
+    ? `<IBSCBS>${tag("indFinal", d.ibscbs.indFinal || "0")}${tag("cIndOp", dig(d.ibscbs.cIndOp))}${v102 ? "" : "<indDest>0</indDest>"}<valores><trib><CST>${dig(d.ibscbs.cst)}</CST><cClassTrib>${dig(d.ibscbs.cClassTrib)}</cClassTrib></trib></valores></IBSCBS>`
     : "";
   return `<?xml version="1.0" encoding="UTF-8"?>`
-    + `<DPS xmlns="${NS}" versao="1.01"><infDPS Id="${idDps(d)}">`
+    + `<DPS xmlns="${NS}" versao="${v}"><infDPS Id="${idDps(d)}">`
     + `<tpAmb>${d.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${dh}</dhEmi><verAplic>SouzaSistema_${VERSAO}</verAplic>`
     + `<serie>${Number(dig(d.serie))}</serie><nDPS>${d.numero}</nDPS><dCompet>${compet}</dCompet><tpEmit>1</tpEmit><finNFSe>0</finNFSe>`
     + `<cLocEmi>${dig(p.cMun)}</cLocEmi>`
-    + `<prest><CNPJ>${dig(p.cnpj)}</CNPJ>${tag("IM", texto(p.im, 15))}${tag("fone", dig(p.fone).length >= 6 ? dig(p.fone).slice(0, 20) : "")}${tag("email", texto(p.email, 80))}`
+    + `<prest><CNPJ>${dig(p.cnpj)}</CNPJ>${tag("IM", String(p.im || "").replace(/[^0-9A-Za-z]/g, "").slice(0, 15))}${tag("fone", dig(p.fone).length >= 6 ? dig(p.fone).slice(0, 20) : "")}${tag("email", texto(p.email, 80))}`
     + `<regTrib><opSimpNac>3</opSimpNac><regApTribSN>${p.regApTribSN || "1"}</regApTribSN><regEspTrib>${p.regEspTrib || "0"}</regEspTrib></regTrib></prest>`
     + xmlPessoa("toma", d.tomador)
+    + (v102 ? "<indDest>0</indDest>" : "")
     + `<serv><locPrest><cLocPrestacao>${dig(s.cLocPrestacao || p.cMun)}</cLocPrestacao></locPrest>`
     + `<cServ><cTribNac>${dig(s.cTribNac)}</cTribNac>${tag("cTribMun", dig(s.cTribMun))}${tag("cNBS", dig(s.cNBS))}<xDescServ>${esc(desc)}</xDescServ></cServ>`
     + `${obra}${s.infCompl ? `<infoCompl>${tag("xInfComp", texto(s.infCompl, 2000, true))}</infoCompl>` : ""}</serv>`
@@ -279,7 +285,7 @@ function montarCancelamento(chave: string, cnpj: string, ambiente: string, motiv
   const m = texto(motivo, 255);
   if (m.length < 15) throw new Falha("Explique o motivo do cancelamento com pelo menos 15 letras.");
   return `<?xml version="1.0" encoding="UTF-8"?>`
-    + `<pedRegEvento xmlns="${NS}" versao="1.01"><infPedReg Id="PRE${chave}101101">`
+    + `<pedRegEvento xmlns="${NS}" versao="${leiaute(ambiente)}"><infPedReg Id="PRE${chave}101101">`
     + `<tpAmb>${ambiente === "producao" ? 1 : 2}</tpAmb><verAplic>SouzaSistema_${VERSAO}</verAplic><dhEvento>${agoraBR()}</dhEvento>`
     + `<CNPJAutor>${dig(cnpj)}</CNPJAutor><chNFSe>${chave}</chNFSe>`
     + `<e101101><xDesc>Cancelamento de NFS-e</xDesc><cMotivo>${["1", "2", "9"].includes(codigo) ? codigo : "1"}</cMotivo><xMotivo>${esc(m)}</xMotivo></e101101>`
@@ -325,8 +331,17 @@ function deb64(s: string) {
 
 /* ------------------------------------------------------------------ Sefin Nacional (NFS-e) */
 
-const SEFIN = { producao: "https://sefin.nfse.gov.br/SefinNacional", homologacao: "https://sefin.producaorestrita.nfse.gov.br/SefinNacional" };
-const sefinBase = (amb: string) => env("NFSE_URL_" + (amb === "producao" ? "PRODUCAO" : "HOMOLOGACAO")) || SEFIN[amb === "producao" ? "producao" : "homologacao"];
+// Leiaute 1.02 (NT 009): o único aceito na produção restrita; em produção fica no endereço /v2.
+// O 1.01 (NT 004) segue aceito em produção no endereço antigo durante a transição (NFSE_LEIAUTE=1.01).
+const leiaute = (amb: string) => (amb === "producao" && env("NFSE_LEIAUTE") === "1.01" ? "1.01" : "1.02");
+const SEFIN = {
+  homologacao: "https://sefin.producaorestrita.nfse.gov.br/SefinNacional",
+  producao: "https://sefin.nfse.gov.br/v2",
+  producao101: "https://sefin.nfse.gov.br/SefinNacional",
+};
+const sefinBase = (amb: string) => env("NFSE_URL_" + (amb === "producao" ? "PRODUCAO" : "HOMOLOGACAO"))
+  || (amb !== "producao" ? SEFIN.homologacao : leiaute(amb) === "1.01" ? SEFIN.producao101 : SEFIN.producao);
+const CHAVE = /^[0-9A-Z]{50}$/;
 
 /** Erros da Sefin vêm em formatos diferentes; vira uma lista de textos legíveis. */
 function errosSefin(j: unknown, status: number): string[] {
@@ -348,18 +363,52 @@ function errosSefin(j: unknown, status: number): string[] {
   return out;
 }
 
-async function sefin(amb: string, metodo: string, caminho: string, corpo?: unknown) {
-  const c = certificado();
-  let r: Resp;
+/** A conexão com a Sefin vai pela ponte da Netlify (Node), porque a Sefin renegocia o TLS para pedir o certificado. */
+async function pelaPonte(url: string, c: Cert, init: Init): Promise<Resp> {
+  const ponte = env("PONTE_URL"), chave = env("PONTE_CHAVE");
+  if (chave.length < 32) throw new Falha("Falta o segredo PONTE_CHAVE na função do Supabase (32 letras ou mais).", 500, { falta: ["PONTE_CHAVE"] });
+  let r: Response;
   try {
-    r = await https(sefinBase(amb) + caminho, c, {
-      method: metodo, body: corpo ? JSON.stringify(corpo) : undefined,
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+    r = await fetch(ponte, {
+      method: "POST", headers: { Authorization: `Bearer ${chave}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ url, method: init.method || "GET", headers: init.headers || {}, body: init.body || null, cert: c.cert, key: c.key, tempo: 9000 }),
+      signal: AbortSignal.timeout(25000),
     });
   } catch (e) {
-    throw new Falha(`Sem resposta da Sefin Nacional: ${(e as Error).message}`, 502);
+    throw new Falha(`A ponte da NFS-e não respondeu (${(e as Error).message}). Confira o PONTE_URL.`, 502);
+  }
+  const t = await r.text(), j = lerJson(t);
+  if (r.ok && j && typeof j.status === "number") return { status: j.status, texto: String(j.texto ?? "") };
+  if (r.status === 502 && j && j.erro) throw new Falha(`Sem resposta da Sefin Nacional (pela ponte): ${j.erro}`, 502);
+  if (r.status === 404) throw new Falha("A ponte da NFS-e não foi encontrada: confira o PONTE_URL (termina em /sefin) e se o site da Netlify está publicado.", 502);
+  throw new Falha(`A ponte da NFS-e recusou: ${(j && j.erro) || `erro ${r.status}`}`, 502);
+}
+
+async function sefin(amb: string, metodo: string, caminho: string, corpo?: unknown) {
+  const c = certificado();
+  const url = sefinBase(amb) + caminho;
+  const init: Init = { method: metodo, body: corpo ? JSON.stringify(corpo) : undefined, headers: { "Content-Type": "application/json", Accept: "application/json" } };
+  let r: Resp;
+  if (env("PONTE_URL")) r = await pelaPonte(url, c, init);
+  else {
+    try {
+      r = await https(url, c, init);
+    } catch (e) {
+      const m = (e as Error).message;
+      const dica = /reset|close_notify|closed/i.test(m) ? " A Sefin pede o certificado de um jeito que o Supabase não faz: configure a ponte da Netlify (PONTE_URL e PONTE_CHAVE)." : "";
+      throw new Falha(`Sem resposta da Sefin Nacional: ${m}.${dica}`, 502);
+    }
   }
   return { status: r.status, json: lerJson(r.texto), texto: r.texto };
+}
+
+/** Teste de conexão: consulta uma DPS que não existe. Qualquer resposta da Sefin mostra que a conexão e o certificado passaram. */
+async function sefinTeste(amb: string) {
+  const c = certificado();
+  const id = `DPS2927408${"2"}${(c.cnpj || "0").padStart(14, "0")}99999${"9".repeat(15)}`;
+  const r = await sefin(amb, "GET", `/dps/${id}`);
+  if (/E4007|certificado de cliente/i.test(r.texto)) throw new Falha("A Sefin não recebeu o certificado (E4007).", 502);
+  return { ok: true, ambiente: amb === "producao" ? "producao" : "homologacao", leiaute: leiaute(amb), status: r.status, ponte: !!env("PONTE_URL") };
 }
 
 async function nfseEmitir(d: Dps) {
@@ -383,7 +432,7 @@ async function nfseEmitir(d: Dps) {
 }
 
 async function nfseConsultar(amb: string, chave: string) {
-  if (!/^\d{50}$/.test(chave)) throw new Falha("Chave de acesso inválida.");
+  if (!CHAVE.test(chave)) throw new Falha("Chave de acesso inválida.");
   const r = await sefin(amb, "GET", `/nfse/${chave}`);
   const j = r.json as Record<string, unknown> | null;
   if (r.status === 200 && j && j.nfseXmlGZipB64) {
@@ -397,13 +446,13 @@ async function nfsePorDps(amb: string, id: string) {
   if (!/^DPS\d{7}[12][0-9A-Z]{14}\d{20}$/.test(id)) throw new Falha("Id da DPS inválido.");
   const r = await sefin(amb, "GET", `/dps/${id}`);
   const j = r.json as Record<string, unknown> | null;
-  const chave = j && (j.chaveAcesso || (JSON.stringify(j).match(/\d{50}/) || [])[0]);
+  const chave = j && (j.chaveAcesso || (JSON.stringify(j).match(/"([0-9A-Z]{50})"/) || [])[1]);
   if (r.status === 200 && chave) return nfseConsultar(amb, String(chave));
   return { ok: false, status: r.status, erros: errosSefin(j, r.status) };
 }
 
 async function nfseCancelar(amb: string, chave: string, cnpj: string, motivo: string, codigo: string) {
-  if (!/^\d{50}$/.test(chave)) throw new Falha("Chave de acesso inválida.");
+  if (!CHAVE.test(chave)) throw new Falha("Chave de acesso inválida.");
   const xml = assinar(montarCancelamento(chave, cnpj, amb, motivo, codigo), "infPedReg");
   const r = await sefin(amb, "POST", `/nfse/${chave}/eventos`, { pedidoRegistroEventoXmlGZipB64: await gzipB64(xml) });
   const j = r.json as Record<string, unknown> | null;
@@ -548,6 +597,12 @@ const ACOES: Record<string, (c: Corpo) => Promise<unknown>> = {
     if (c.inter !== false) {
       try { await interToken(); out.inter = { ok: true, ambiente: env("INTER_AMBIENTE") || "producao" }; }
       catch (e) { out.interErro = (e as Error).message; falta.push(...(((e as Falha).extra || {}).falta as string[] || [])); }
+    }
+    if (!env("PONTE_URL")) falta.push("PONTE_URL");
+    if (env("PONTE_CHAVE").length < 32) falta.push("PONTE_CHAVE");
+    if (out.certificado && c.sefin !== false) {
+      try { out.sefin = await sefinTeste(String(c.ambiente || "homologacao")); }
+      catch (e) { out.sefinErro = (e as Error).message; }
     }
     return out;
   },
