@@ -96,6 +96,10 @@
     const ct = (s && s.contrato) || {}, total = Number(ct.valor) || 0, ps = ct.parcelas || [];
     if (ct.forma === 'medicao') return [{ quando: 'Conforme medição dos serviços executados', valor: total }];
     if (!ps.length) return [{ quando: 'Assinatura do Contrato', valor: total }];
+    if (ct.forma === 'entrada') {
+      return ps.map((p, i) => (i === 0 ? { rotulo: 'Entrada', quando: p.venc ? dataBR(p.venc) : 'Assinatura do Contrato', valor: Number(p.valor) || 0 }
+        : { quando: p.venc ? dataBR(p.venc) : String(p.desc || ''), valor: Number(p.valor) || 0 }));
+    }
     return ps.map((p) => ({ quando: ct.forma === 'parcelado' && p.venc ? dataBR(p.venc) : String(p.desc || '').replace(/\s*\(\s*[\d.,]+\s*%\s*\)\s*$/, ''), valor: Number(p.valor) || 0 }));
   }
 
@@ -164,7 +168,7 @@
       RESPONSAVEIS: resp.length > 1 ? `${resp.slice(0, -1).join(', ')} e ${resp[resp.length - 1]}` : resp[0] || '',
       LOCAL_DATA: esc(localData(ct.data, emp.cidade)),
       FORMAS_PAGAMENTO: formas.map(([t, subs], i) => `<div class="ct-li"><span class="ct-lb">${i + 1}.</span><span>${t}</span></div>${subs.map((x, j) => `<div class="ct-li ct-li2"><span class="ct-lb">${String.fromCharCode(97 + j)}.</span><span>${x}</span></div>`).join('')}`).join(''),
-      CRONOGRAMA: `<table class="ct-tab"><thead><tr><th>Parcelas</th><th>Datas</th><th class="num">Valores</th></tr></thead><tbody>${linhas.map((l, i) => `<tr><td>${linhas.length === 1 ? 'Parcela única' : `${i + 1}ª parcela`}</td><td>${esc(l.quando || '')}</td><td class="num">${brl(Number(l.valor) || 0)}</td></tr>`).join('')}</tbody>${linhas.length > 1 ? `<tfoot><tr><td colspan="2">Total</td><td class="num">${brl(soma)}</td></tr></tfoot>` : ''}</table>`,
+      CRONOGRAMA: `<table class="ct-tab"><thead><tr><th>Parcelas</th><th>Datas</th><th class="num">Valores</th></tr></thead><tbody>${linhas.map((l, i) => `<tr><td>${l.rotulo ? esc(l.rotulo) : linhas.length === 1 ? 'Parcela única' : `${linhas.slice(0, i + 1).filter((x) => !x.rotulo).length}ª parcela`}</td><td>${esc(l.quando || '')}</td><td class="num">${brl(Number(l.valor) || 0)}</td></tr>`).join('')}</tbody>${linhas.length > 1 ? `<tfoot><tr><td colspan="2">Total</td><td class="num">${brl(soma)}</td></tr></tfoot>` : ''}</table>`,
     };
   }
   /** Negrito, itálico e variáveis numa linha. */
@@ -289,7 +293,8 @@
     const ct = est.ct, k = ct.contratante || {};
     const dis = travado() ? 'disabled' : '';
     const inp = (path, rot, v, { span = false, ph = '', tipo = 'text', extra = '' } = {}) => `<label class="f ${span ? 'span2' : ''}"><span>${rot}</span><input class="inp" type="${tipo}" data-ct="${path}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" ${extra} ${dis}></label>`;
-    const crono = (ct.cronograma || []).map((l, i) => `<div class="ct-cr" data-i="${i}"><span class="ct-cr-n">${i + 1}ª</span><input class="inp" data-cr="quando" value="${esc(l.quando || '')}" placeholder="Ex.: Assinatura do Contrato" ${dis}>
+    let nP = 0;
+    const crono = (ct.cronograma || []).map((l, i) => `<div class="ct-cr" data-i="${i}"><span class="ct-cr-n">${l.rotulo ? esc(l.rotulo) : `${++nP}ª`}</span><input class="inp" data-cr="quando" value="${esc(l.quando || '')}" placeholder="Ex.: Assinatura do Contrato" ${dis}>
         <input class="inp money" data-cr="valor" inputmode="decimal" value="${Number(l.valor) ? esc(r2(l.valor).toFixed(2).replace('.', ',')) : ''}" placeholder="0,00" ${dis}>
         <button class="btn icon sm" data-a="ct-cr-tirar" data-i="${i}" aria-label="Tirar a parcela" ${dis}>${icone('lixo')}</button></div>`).join('');
     const resp = (ct.responsaveis || []).map((r, i) => `<div class="ct-cr" data-i="${i}"><input class="inp" data-rp="nome" value="${esc(r.nome || '')}" placeholder="Engenheiro Fulano de Tal" ${dis}>

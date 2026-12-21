@@ -108,6 +108,19 @@
       for (let i = 0; i < n; i++) ps.push({ desc: `Parcela ${i + 1} de ${n}`, valor: i === n - 1 ? r2(total - base * (n - 1)) : base, venc: maisMeses(f.primeira, i), pago: false, dataPago: '' });
       return { parcelas: ps };
     }
+    if (f.forma === 'entrada') {
+      // entrada (em R$ ou %) e o saldo dividido em n parcelas mensais
+      const t = String(f.entrada || '').trim();
+      const ent = /%$/.test(t) ? Math.round(total * valorDe(t.replace('%', ''))) / 100 : valorDe(t);
+      if (!(ent > 0)) return { erro: 'Informe o valor da entrada (em R$ ou em %).' };
+      if (ent >= total) return { erro: 'A entrada precisa ser menor que o valor do contrato.' };
+      const n = Math.min(60, Math.max(1, parseInt(f.n, 10) || 0));
+      if (!f.primeira) return { erro: 'Informe a data da primeira parcela do saldo.' };
+      const saldo = r2(total - ent), base = Math.floor((saldo * 100) / n) / 100;
+      const ps = [{ desc: 'Entrada', valor: r2(ent), venc: f.entradaData || '', pago: false, dataPago: '' }];
+      for (let i = 0; i < n; i++) ps.push({ desc: `Parcela ${i + 1} de ${n}`, valor: i === n - 1 ? r2(saldo - base * (n - 1)) : base, venc: maisMeses(f.primeira, i), pago: false, dataPago: '' });
+      return { parcelas: ps };
+    }
     if (f.forma === 'medicao') return { parcelas: [] };
     if (f.forma === 'entrega') {
       const ms = f.marcos.filter((m) => m.desc.trim() || valorDe(m.pct));
@@ -273,7 +286,7 @@
       return `<li class="parc ${p.pago ? 'pago' : ''} ${atras ? 'venc' : ''}"><button class="ck ${p.pago ? 'on' : ''}" data-a="cl-parcela" data-id="${s.id}" data-i="${i}" aria-label="${p.pago ? `Desfazer o recebimento de ${esc(p.desc)}` : `Registrar o recebimento de ${esc(p.desc)}`}">${icone('check')}</button>
         <button type="button" class="pd" data-a="cl-parc-editar" data-id="${s.id}" data-i="${i}" title="Editar a parcela">${esc(p.desc)}<span class="pq">${q}</span>${Sis.cobranca ? `<span class="cb-pchips">${Sis.cobranca.chipsParcela(p)}</span>` : ''}</button><span class="pv">${brl(p.valor)}</span></li>`;
     }).join('');
-    const FORMA = { parcelado: 'parcelado', entrega: 'por entrega', medicao: 'por medição' };
+    const FORMA = { parcelado: 'parcelado', entrada: 'entrada + parcelas', entrega: 'por entrega', medicao: 'por medição' };
     return `<article class="cc"><h4>${esc(c.nome)}</h4><div class="srv">${esc(s.tipo)}</div>
       <div class="meta"><span>${brl(total)}, ${FORMA[ct.forma] || 'por entrega'}</span><span>Recebido ${brl(rec)}</span></div>
       <div class="prog"><i style="width:${total ? Math.min(100, (rec / total) * 100) : 0}%"></i></div>
@@ -287,14 +300,22 @@
   /* ---------- contrato ---------- */
   function abrirContrato(s) {
     const ct = s.contrato || {};
-    est.contrato = { sid: s.id, valor: ct.valor ? String(ct.valor).replace('.', ',') : '', forma: ct.pendente ? '' : ct.forma || '', n: '2', primeira: hojeISO(), marcos: [{ desc: '', pct: '' }] };
+    est.contrato = { sid: s.id, valor: ct.valor ? String(ct.valor).replace('.', ',') : '', forma: ct.pendente ? '' : ct.forma || '', n: '2', primeira: hojeISO(), marcos: [{ desc: '', pct: '' }], entrada: '', entradaData: hojeISO() };
+    // refazendo "entrada + parcelas": volta com os valores que estavam
+    const ps = ct.parcelas || [];
+    if (ct.forma === 'entrada' && ps.length > 1) Object.assign(est.contrato, { entrada: String(ps[0].valor).replace('.', ','), entradaData: ps[0].venc || '', n: String(ps.length - 1), primeira: ps[1].venc || hojeISO() });
     Sis.desenhar(true);
     setTimeout(() => { const e = $('#cf-valor'); if (e) e.focus(); }, 30);
   }
   function formContratoHtml(s, c) {
     const f = est.contrato;
     let corpo = '';
-    if (f.forma === 'parcelado') {
+    if (f.forma === 'entrada') {
+      corpo = `<div class="grid2"><label class="f"><span>Entrada (R$ ou %)</span><input class="inp" id="cf-ent" inputmode="decimal" value="${esc(f.entrada || '')}" placeholder="Ex.: 3.000,00 ou 30%"></label>
+        <label class="f"><span>Data da entrada</span><input class="inp" type="date" id="cf-entdata" value="${esc(f.entradaData || '')}"></label>
+        <label class="f"><span>Saldo em quantas parcelas</span><input class="inp" id="cf-n" inputmode="numeric" value="${esc(f.n)}"></label>
+        <label class="f"><span>Primeira parcela do saldo</span><input class="inp" type="date" id="cf-data" value="${esc(f.primeira)}"></label></div>`;
+    } else if (f.forma === 'parcelado') {
       corpo = `<div class="grid2"><label class="f"><span>Quantas parcelas</span><input class="inp" id="cf-n" inputmode="numeric" value="${esc(f.n)}"></label>
         <label class="f"><span>Primeiro pagamento</span><input class="inp" type="date" id="cf-data" value="${esc(f.primeira)}"></label></div>`;
     } else if (f.forma === 'entrega') {
@@ -304,7 +325,7 @@
     return `<article class="cc" style="border-color:var(--brand-100)"><h4>${esc(c.nome)}</h4><div class="srv">${esc(s.tipo)}</div>
       <div class="meta"><span>Orçamento aprovado. Registre o contrato.</span></div>
       <label class="f"><span>Valor do contrato</span><input class="inp" id="cf-valor" inputmode="decimal" value="${esc(f.valor)}" placeholder="0,00"></label>
-      <div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">Forma de pagamento</span><div class="tipos"><button type="button" class="tipo ${f.forma === 'parcelado' ? 'on' : ''}" data-a="cl-cf-forma" data-f="parcelado">Parcelado</button><button type="button" class="tipo ${f.forma === 'entrega' ? 'on' : ''}" data-a="cl-cf-forma" data-f="entrega">Por entrega</button><button type="button" class="tipo ${f.forma === 'medicao' ? 'on' : ''}" data-a="cl-cf-forma" data-f="medicao">Por medição</button></div></div>
+      <div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">Forma de pagamento</span><div class="tipos"><button type="button" class="tipo ${f.forma === 'parcelado' ? 'on' : ''}" data-a="cl-cf-forma" data-f="parcelado">Parcelado</button><button type="button" class="tipo ${f.forma === 'entrada' ? 'on' : ''}" data-a="cl-cf-forma" data-f="entrada">Entrada + parcelas</button><button type="button" class="tipo ${f.forma === 'entrega' ? 'on' : ''}" data-a="cl-cf-forma" data-f="entrega">Por entrega</button><button type="button" class="tipo ${f.forma === 'medicao' ? 'on' : ''}" data-a="cl-cf-forma" data-f="medicao">Por medição</button></div></div>
       ${corpo}
       <p class="previa" id="cf-previa"></p>
       <div class="acs"><button class="btn sm primary" data-a="cl-cf-salvar">Salvar contrato</button><button class="btn sm" data-a="cl-cf-depois">Preencher depois</button><button class="btn sm ghost" data-a="cl-cf-cancelar">Cancelar</button></div></article>`;
@@ -314,6 +335,8 @@
     if ($('#cf-valor')) f.valor = $('#cf-valor').value;
     if ($('#cf-n')) f.n = $('#cf-n').value;
     if ($('#cf-data')) f.primeira = $('#cf-data').value;
+    if ($('#cf-ent')) f.entrada = $('#cf-ent').value;
+    if ($('#cf-entdata')) f.entradaData = $('#cf-entdata').value;
     $$('#cf-marcos .md').forEach((e) => { f.marcos[e.dataset.i].desc = e.value; });
     $$('#cf-marcos .mp').forEach((e) => { f.marcos[e.dataset.i].pct = e.value; });
   }
@@ -493,7 +516,12 @@
   A['cl-etapa'] = (b) => { mudarEtapa(b.dataset.id, b.dataset.e); Sis.desenhar(true); };
   A['cl-aprovar'] = (b) => abrirContrato(servico(b.dataset.id));
   A['cl-contrato'] = (b) => abrirContrato(servico(b.dataset.id));
-  A['cl-cf-forma'] = (b) => { capturar(); est.contrato.forma = b.dataset.f; Sis.desenhar(true); };
+  A['cl-cf-forma'] = (b) => {
+    capturar(); const f = est.contrato;
+    // entrada + parcelas: o saldo começa no mês seguinte
+    if (b.dataset.f === 'entrada' && f.forma !== 'entrada' && f.primeira === hojeISO()) f.primeira = maisMeses(hojeISO(), 1);
+    f.forma = b.dataset.f; Sis.desenhar(true);
+  };
   A['cl-cf-maismarco'] = () => { capturar(); est.contrato.marcos.push({ desc: '', pct: '' }); Sis.desenhar(true); };
   A['cl-cf-tiramarco'] = (b) => { capturar(); est.contrato.marcos.splice(+b.dataset.i, 1); if (!est.contrato.marcos.length) est.contrato.marcos.push({ desc: '', pct: '' }); Sis.desenhar(true); };
   A['cl-cf-cancelar'] = () => { est.contrato = null; Sis.desenhar(true); };
