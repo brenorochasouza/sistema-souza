@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.35';
+  const VERSAO = '1.4.36';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -641,6 +641,99 @@ window.Sis = (function () {
   };
   const usosCli = [];
 
+  /* ---------------- dados do cliente: CNPJ, endereço, contato e representante ----------------
+     Ficam no cadastro (cliente.fiscal) e servem para tudo: nota fiscal, boleto, contrato, laudo. */
+  const cadastro = (() => {
+    const dig = (s) => String(s == null ? '' : s).replace(/\D/g, '');
+    const docFmt = (d) => { d = dig(d); return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : d.length === 11 ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') : d; };
+    const cepFmt = (c) => { c = dig(c); return c.length === 8 ? `${c.slice(0, 5)}-${c.slice(5)}` : c; };
+    function docValido(d) {
+      d = dig(d);
+      const calc = (b, pesos) => { const x = pesos.reduce((t, p, i) => t + Number(b[i]) * p, 0) % 11; return x < 2 ? 0 : 11 - x; };
+      if (/^(\d)\1+$/.test(d)) return false;
+      if (d.length === 11) {
+        const c1 = (d.slice(0, 9).split('').reduce((t, n, i) => t + Number(n) * (10 - i), 0) * 10) % 11 % 10;
+        const c2 = (d.slice(0, 10).split('').reduce((t, n, i) => t + Number(n) * (11 - i), 0) * 10) % 11 % 10;
+        return c1 === Number(d[9]) && c2 === Number(d[10]);
+      }
+      if (d.length === 14) return calc(d, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === Number(d[12]) && calc(d, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === Number(d[13]);
+      return false;
+    }
+    /** Endereço pelo CEP (ViaCEP), com o código IBGE do município (a nota fiscal precisa dele). */
+    async function buscarCep(cep) {
+      const c = dig(cep); if (c.length !== 8) return null;
+      try { const r = await fetch(`https://viacep.com.br/ws/${c}/json/`); const j = await r.json(); return j && !j.erro ? { logradouro: j.logradouro || '', bairro: j.bairro || '', cidade: j.localidade || '', uf: j.uf || '', cMun: j.ibge || '' } : null; }
+      catch { return null; }
+    }
+    const END = ['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'cMun'];
+    function normal(f = {}) {
+      const e = f.end || {}, r = f.rep || {};
+      return { nome: f.nome || '', doc: dig(f.doc), email: f.email || '', fone: f.fone || '',
+        end: Object.fromEntries(END.map((k) => [k, String(e[k] || '')])), rep: { nome: r.nome || '', cpf: dig(r.cpf), cargo: r.cargo || '' } };
+    }
+    const vazio = (f) => { const n = normal(f); return !n.doc && !n.end.logradouro && !n.end.cep && !n.rep.nome && !n.email && !n.fone; };
+    /** "Rua X, 135, Sala 2, Itaigara, Salvador - BA, 41815-135" */
+    function enderecoLinha(e = {}) {
+      if (!e.logradouro) return '';
+      return [`${e.logradouro}${e.numero ? ', ' + e.numero : ''}${e.complemento ? ', ' + e.complemento : ''}`, e.bairro, `${e.cidade || ''}${e.uf ? ' - ' + e.uf : ''}`, cepFmt(e.cep)].filter((x) => String(x || '').trim()).join(', ');
+    }
+    /** Os campos (data-cd) para modais e telas. */
+    function camposHtml(f, { rep = true, contato = true, dis = '' } = {}) {
+      const n = normal(f), e = n.end;
+      const c = (k, rot, v, { cls = '', ph = '', extra = '' } = {}) => `<label class="f ${cls}"><span>${rot}</span><input class="inp" data-cd="${k}" value="${esc(v)}" placeholder="${esc(ph)}" ${extra} ${dis}></label>`;
+      return `<div class="grid2 cd-campos">
+        ${c('nome', 'Razão social ou nome completo', n.nome, { cls: 'span2', ph: 'Como sai na nota e no contrato' })}
+        ${c('doc', 'CNPJ ou CPF', docFmt(n.doc), { extra: 'inputmode="numeric"' })}
+        ${contato ? c('email', 'E-mail', n.email, { extra: 'type="email"' }) + c('fone', 'Telefone', n.fone, { extra: 'inputmode="tel"' }) : ''}
+        ${c('cep', 'CEP', cepFmt(e.cep), { ph: 'Preenche o endereço', extra: 'inputmode="numeric"' })}
+        ${c('logradouro', 'Logradouro', e.logradouro, { cls: contato ? 'span2' : '' })}
+        ${c('numero', 'Número', e.numero)}${c('complemento', 'Complemento', e.complemento)}
+        ${c('bairro', 'Bairro', e.bairro)}
+        <label class="f"><span>Cidade / UF</span><span class="cd-cid"><input class="inp" data-cd="cidade" value="${esc(e.cidade)}" ${dis}><input class="inp" data-cd="uf" maxlength="2" value="${esc(e.uf)}" ${dis}></span></label>
+        <input type="hidden" data-cd="cMun" value="${esc(e.cMun)}">
+        ${rep ? `<div class="span2 cd-sub">Representante legal (síndico, administrador)</div>
+          ${c('rep.nome', 'Nome', n.rep.nome, { ph: 'Fulano de Tal' })}${c('rep.cargo', 'Cargo', n.rep.cargo, { ph: 'síndico' })}${c('rep.cpf', 'CPF', docFmt(n.rep.cpf), { extra: 'inputmode="numeric"' })}` : ''}
+      </div>`;
+    }
+    function ligar(el, aoMudar) {
+      const cep = $('[data-cd=cep]', el); if (!cep) return;
+      cep.addEventListener('change', async () => {
+        const r = await buscarCep(cep.value); if (!r) return;
+        ['logradouro', 'bairro', 'cidade', 'uf', 'cMun'].forEach((k) => { const x = $(`[data-cd=${k}]`, el); if (x && (k === 'cMun' || k === 'cidade' || k === 'uf' || !x.value.trim())) x.value = r[k]; });
+        const n = $('[data-cd=numero]', el); if (n && !n.value) n.focus();
+        if (aoMudar) aoMudar();
+      });
+    }
+    function ler(el) {
+      const v = (k) => { const x = $(`[data-cd="${k}"]`, el); return x ? x.value.trim() : ''; };
+      return normal({ nome: v('nome'), doc: v('doc'), email: v('email'), fone: v('fone'),
+        end: Object.assign(Object.fromEntries(END.map((k) => [k, v(k)])), { cep: dig(v('cep')), uf: v('uf').toUpperCase(), cMun: dig(v('cMun')) }),
+        rep: { nome: v('rep.nome'), cpf: v('rep.cpf'), cargo: v('rep.cargo') } });
+    }
+    /** Marca o que está errado. Campos em branco passam: o cadastro pode ficar incompleto. */
+    function checar(el, f) {
+      $$('[data-cd].erro', el).forEach((x) => x.classList.remove('erro'));
+      const mal = (k) => { const x = $(`[data-cd="${k}"]`, el); if (x) x.classList.add('erro'); };
+      if (f.doc && !docValido(f.doc)) { mal('doc'); return 'CNPJ ou CPF inválido.'; }
+      if (f.rep.cpf && !docValido(f.rep.cpf)) { mal('rep.cpf'); return 'CPF do representante inválido.'; }
+      if (f.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email)) { mal('email'); return 'E-mail inválido.'; }
+      if (f.end.cep && f.end.cep.length !== 8) { mal('cep'); return 'O CEP tem 8 números.'; }
+      return '';
+    }
+    return { dig, docFmt, cepFmt, docValido, buscarCep, normal, vazio, enderecoLinha, camposHtml, ligar, ler, checar };
+  })();
+  /** Dados do cliente para documentos (a razão social cai no nome do cadastro quando está em branco). */
+  clientes.dados = (id) => { const c = clientes.get(id); if (!c) return cadastro.normal(); const f = cadastro.normal(c.fiscal || {}); if (!f.nome) f.nome = c.nome; return f; };
+  /** Grava os dados do cliente sem perder o que não veio (ex.: o boleto não mexe no representante). */
+  clientes.salvarDados = (id, f) => {
+    const c = clientes.get(id); if (!c) return;
+    const atual = cadastro.normal(c.fiscal || {}), novo = cadastro.normal(f);
+    const fiscal = Object.assign({}, c.fiscal || {}, novo, { end: Object.assign({}, atual.end, novo.end), rep: novo.rep.nome || novo.rep.cpf ? novo.rep : atual.rep });
+    const campos = { fiscal };
+    if (!String(c.endereco || '').trim() && fiscal.end.logradouro) campos.endereco = cadastro.enderecoLinha(fiscal.end);
+    clientes.alterar(id, campos);
+  };
+
   /**
    * Seletor de cliente. O compromisso, a obra ou o serviço guardam só o id do cliente;
    * o endereço vem sempre do cadastro. Trocar o cliente troca o endereço junto.
@@ -718,18 +811,26 @@ window.Sis = (function () {
 
   function editarCliente(id, depois) {
     const c = id ? clientes.get(id) : { nome: '', endereco: '', numero: '' };
+    const f = id ? cadastro.normal(c.fiscal || {}) : cadastro.normal();
     ui.abrirModal({
-      titulo: id ? 'Editar cliente' : 'Novo cliente',
+      titulo: id ? 'Editar cliente' : 'Novo cliente', largo: true,
       sub: id ? 'A alteração vale para todos os sistemas que usam este cliente.' : '',
       corpo: `<div class="grid2"><label class="f req span2"><span>Nome</span><input class="inp" name="nome" value="${esc(c.nome)}" autofocus></label>
         <label class="f span2"><span>Endereço</span><input class="inp" name="endereco" value="${esc(c.endereco)}" placeholder="Rua, número, bairro, cidade"></label>
         <label class="f"><span>Nº da pasta (opcional)</span><input class="inp" name="numero" inputmode="numeric" value="${esc(c.numero || '')}" placeholder="Ex.: 231"></label>
-        <p class="small muted" style="align-self:end;margin:0 0 10px">Só para quem já tem pasta no Drive. É o mesmo número da Área do cliente.</p></div>`,
+        <p class="small muted" style="align-self:end;margin:0 0 10px">Só para quem já tem pasta no Drive. É o mesmo número da Área do cliente.</p></div>
+        <details class="cd-box" ${cadastro.vazio(f) ? '' : 'open'}><summary>Dados para nota fiscal, contrato e laudo</summary>
+          <p class="small muted">CNPJ, razão social, endereço e representante. Ficam no cadastro e são usados pela nota fiscal, pelo boleto e pelo contrato.</p>
+          ${cadastro.camposHtml(f)}</details>`,
+      aoAbrir: (el) => cadastro.ligar(el),
       botoes: [{ rot: 'Cancelar' }, {
         rot: 'Salvar', classe: 'primary', acao: (m) => {
           const nome = $('[name=nome]', m.el).value.trim();
           const endereco = $('[name=endereco]', m.el).value.trim();
           const numero = $('[name=numero]', m.el).value.replace(/\D/g, '');
+          const dados = cadastro.ler(m.el);
+          const erro = cadastro.checar(m.el, dados);
+          if (erro) { const d = $('.cd-box', m.el); if (d) d.open = true; ui.toast(erro); return; }
           if (!nome) { $('[name=nome]', m.el).classList.add('erro'); return; }
           const outro = clientes.porNome(nome);
           if (outro && outro.id !== id) { $('[name=nome]', m.el).classList.add('erro'); ui.toast('Já existe um cliente com esse nome.'); return; }
@@ -737,6 +838,11 @@ window.Sis = (function () {
           if (comNum && comNum.id !== id) { $('[name=numero]', m.el).classList.add('erro'); ui.toast(`O número ${numero} já é de ${comNum.nome}.`); return; }
           let nid = id;
           if (id) clientes.alterar(id, { nome, endereco, numero }); else { nid = clientes.criar(nome, endereco); if (numero) clientes.alterar(nid, { numero }); }
+          if (!cadastro.vazio(dados) || (id && !cadastro.vazio(c.fiscal || {}))) {
+            if (!dados.nome) dados.nome = nome;
+            clientes.alterar(nid, { fiscal: Object.assign({}, clientes.get(nid).fiscal || {}, dados) });
+            if (!endereco && dados.end.logradouro) clientes.alterar(nid, { endereco: cadastro.enderecoLinha(dados.end) });
+          }
           m.fechar();
           ui.toast(id ? 'Cliente atualizado.' : 'Cliente cadastrado.');
           if (depois) depois(nid);
@@ -978,7 +1084,7 @@ window.Sis = (function () {
   return {
     VERSAO, TABELAS, mudar,
     util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal },
-    icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente, funcao,
+    icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente, funcao, cadastro,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },
     modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, ligarBusca, iniciar,

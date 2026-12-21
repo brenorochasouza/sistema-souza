@@ -93,9 +93,10 @@
     return { doc: f.doc || '', nome: f.nome || c.nome || '', email: f.email || '', fone: f.fone || '',
       end: Object.assign({ cep: '', logradouro: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '', cMun: '' }, f.end || {}) };
   }
+  /** Grava no cadastro do cliente (o mesmo que o contrato e os outros documentos usam), sem apagar o representante. */
   function guardarFiscal(clienteId, f) {
     if (!clienteId || !clientes.get(clienteId)) return;
-    clientes.alterar(clienteId, { fiscal: { doc: f.doc, nome: f.nome, email: f.email, fone: f.fone, end: f.end } });
+    clientes.salvarDados(clienteId, { doc: f.doc, nome: f.nome, email: f.email, fone: f.fone, end: f.end });
   }
   const docFmt = (d) => { d = dig(d); return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : d.length === 11 ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') : d; };
   function docValido(d) {
@@ -138,7 +139,7 @@
         <label class="f req"><span>Bairro</span><input class="inp" name="bairro" value="${esc(e.bairro)}"></label>
         <label class="f req"><span>Cidade / UF</span><span class="cb-cid"><input class="inp" name="cidade" value="${esc(e.cidade)}"><input class="inp" name="uf" maxlength="2" value="${esc(e.uf)}"></span></label>
         <input type="hidden" name="cMun" value="${esc(e.cMun)}">
-      </div><label class="chk"><input type="checkbox" name="guardar" checked><span>Guardar estes dados no cadastro do cliente</span></label></fieldset>`;
+      </div><label class="chk"><input type="checkbox" name="guardar" checked><span>Guardar no cadastro do cliente (vale para a nota, o boleto e o contrato)</span></label></fieldset>`;
   }
   function ligarCep(el) {
     const i = $('[name=cep]', el); if (!i) return;

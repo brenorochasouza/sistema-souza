@@ -2409,3 +2409,94 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
 .dn-c.dn-forte span{font-weight:700;font-size:8pt}
 .dn-vz,.dn-inf{margin:0;font-family:"Microsoft Sans Serif",Arial,sans-serif;font-size:7pt}
 .pt-pix-qr:empty{display:none}
+
+/* ---------- contratos ---------- */
+.ct-lista{list-style:none;margin:0;padding:0}
+.ct-lista>li{border-top:1px solid var(--line-3)}
+.ct-lista>li:first-child{border-top:0}
+.ct-li-s{display:flex;align-items:center;gap:12px;padding:10px 16px;color:inherit;text-decoration:none;flex-wrap:wrap}
+a.ct-li-s:hover{background:var(--surface-2,#faf8f5)}
+.ct-li-s>.ic:last-child{width:16px;height:16px;color:var(--muted)}
+.ct-li-t{flex:1 1 220px;min-width:0;display:flex;flex-direction:column}
+.ct-li-t b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ct-li-t small{color:var(--muted);font-size:12.5px}
+.ct-cod{font-variant-numeric:tabular-nums;font-weight:600;min-width:84px;font-size:13px}
+.ct-v{font-variant-numeric:tabular-nums;font-weight:600;min-width:96px;text-align:right}
+.ct-aviso .bd{display:flex;gap:10px;align-items:center}
+.ct-aviso .ic{width:20px;height:20px;color:var(--brand-700);flex:none}
+.ct-ed{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:16px;align-items:start}
+.ct-form{display:flex;flex-direction:column;gap:14px;min-width:0}
+.ct-form>.card{margin:0}
+.ct-prev{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;background:var(--surface-2,#EFEBE5);border:1px solid var(--line);border-radius:var(--r);padding:14px}
+.ct-prev .ct-folha{zoom:.7}
+.ct-sub{font-size:12.5px;font-weight:600;color:var(--muted);margin:12px 0 6px;display:flex;gap:8px;align-items:baseline}
+.ct-sub small{font-weight:400}
+.ct-sub small.ct-dif{color:var(--over);font-weight:600}
+.ct-cr{display:grid;grid-template-columns:auto minmax(0,1fr) 120px auto;gap:6px;align-items:center;margin-bottom:6px}
+.ct-cr:not(:has(.ct-cr-n)){grid-template-columns:minmax(0,1fr) minmax(0,.8fr) auto}
+.ct-cr-n{font-size:12.5px;color:var(--muted);min-width:22px;font-variant-numeric:tabular-nums}
+.ct-chks{display:flex;gap:16px;align-items:center;min-height:40px}
+.ct-chks .chk{margin:0}
+.ct-txt{width:100%;min-height:320px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55;resize:vertical}
+.ct-ajuda{margin-top:8px;font-size:13px}
+.ct-ajuda summary{cursor:pointer;font-weight:600;color:var(--muted)}
+.ct-ajuda ul{margin:6px 0 0;padding-left:18px}
+.ct-ajuda li{margin-bottom:4px}
+.ct-ajuda code{font-size:12px;background:var(--surface-2,#f3f0eb);padding:0 4px;border-radius:4px}
+/* a folha (tela e impressão), no papel timbrado dos comunicados */
+.ct-folha{position:relative;overflow:hidden;background:#fff;width:100%;max-width:794px;margin:0 auto;padding:44px 60px 32px;border-radius:4px;box-shadow:0 1px 3px rgba(40,30,20,.08),0 10px 30px rgba(40,30,20,.07);color:#2A2418;font-family:Arial,Helvetica,sans-serif;font-size:10.5pt;line-height:1.55}
+.ct-folha>*:not(.oc-marca){position:relative}
+.ct-pag{width:100%;border-collapse:collapse}
+.ct-pag>thead td,.ct-pag>tbody>tr>td{padding:0;border:0;vertical-align:top}
+.ct-cab{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;padding-bottom:12px;margin-bottom:18px;border-bottom:2px solid #C43E50}
+.ct-logo{height:46px;width:auto;display:block}
+.ct-cab-t{display:flex;flex-direction:column;align-items:flex-end;text-align:right}
+.ct-cab-t b{font-size:10pt;font-weight:700;text-transform:uppercase;letter-spacing:.02em}
+.ct-cab-t span{font-size:9.5pt;color:#6B645A}
+.ct-tit{font-size:15pt;font-weight:700;text-transform:uppercase;text-align:center;margin:6px 0 14px;letter-spacing:.01em}
+.ct-ref{margin:0 0 14px;font-size:10pt}
+.ct-ref span{width:82px}
+.ct-sec{font-size:10.5pt;font-weight:700;text-transform:uppercase;text-decoration:underline;text-underline-offset:3px;margin:18px 0 8px;break-after:avoid}
+.ct-p{margin:0 0 9px;text-align:justify}
+.ct-n{font-style:italic}
+.ct-li{display:flex;gap:8px;margin:0 0 5px 18px;text-align:justify}
+.ct-li2{margin-left:42px}
+.ct-lb{flex:none;min-width:18px}
+.ct-bloco{margin:4px 0 10px}
+.ct-tab{width:100%;border-collapse:collapse;margin:6px 0 4px;font-size:10pt;break-inside:avoid}
+.ct-tab th{text-align:left;font-weight:700;text-transform:uppercase;font-size:9pt;border-bottom:1.5px solid #2A2418;padding:5px 8px}
+.ct-tab td{padding:5px 8px;border-bottom:1px solid #E6E1DA}
+.ct-tab tfoot td{font-weight:700;border-bottom:0;border-top:1.5px solid #2A2418}
+.ct-tab .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ct-assin{break-inside:avoid;margin-top:26px}
+.ct-ass2{display:grid;grid-template-columns:1fr 1fr;gap:28px 40px}
+.ct-as{display:flex;flex-direction:column;gap:1px;font-size:9.5pt;padding-top:42px}
+.ct-as i{display:block;border-top:1px solid #2A2418;margin-bottom:6px}
+.ct-as b{font-weight:700}
+.ct-test{margin-top:26px}
+.ct-test>b{font-size:9.5pt}
+.ct-test .ct-as{padding-top:34px}
+.ct-var-x{background:#FDE9EC;color:#9B1C31;border-radius:3px;padding:0 2px}
+@media (max-width:1100px){
+  .ct-ed{grid-template-columns:1fr}
+  .ct-prev{position:static;max-height:none}
+  .ct-prev .ct-folha{zoom:.55}
+}
+@media (max-width:760px){
+  .ct-folha{padding:24px 20px}
+  .ct-cr{grid-template-columns:auto minmax(0,1fr) 96px auto}
+  .ct-v{min-width:0}
+}
+@media print{
+  .ct-imp .ct-folha{box-shadow:none;border-radius:0;max-width:none;padding:0;margin:0;font-size:10.5pt}
+  .ct-imp .oc-marca{position:fixed;width:62%;max-width:none}
+  .ct-imp .oc-rod{display:none}
+  .ct-imp .ct-pag>tbody>tr{break-inside:auto}
+}
+/* dados do cliente (cadastro): nota fiscal, contrato, laudo */
+.cd-box{margin-top:14px;border-top:1px solid var(--line-3);padding-top:10px}
+.cd-box>summary{cursor:pointer;font-weight:600;font-size:14px;padding:4px 0}
+.cd-box>p{margin:4px 0 8px}
+.cd-cid{display:flex;gap:6px}
+.cd-cid [data-cd=uf]{width:56px;flex:none;text-transform:uppercase}
+.cd-sub{font-size:12.5px;font-weight:600;color:var(--muted);margin-top:6px}

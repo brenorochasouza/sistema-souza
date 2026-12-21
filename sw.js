@@ -1,13 +1,13 @@
 /* Guarda uma cópia do sistema no aparelho para abrir sem internet.
    Com internet, sempre busca a versão mais nova e atualiza a cópia. */
-const CACHE = 'souza-1.4.35';
+const CACHE = 'souza-1.4.36';
 const ARQUIVOS = [
   './', 'index.html', 'manifest.webmanifest',
-  'css/estilo.css?v=1.4.35',
-  'js/config.js?v=1.4.35', 'js/nucleo.js?v=1.4.35', 'js/inicio.js?v=1.4.35', 'js/agenda.js?v=1.4.35',
-  'js/clientes.js?v=1.4.35', 'js/orcamentos.js?v=1.4.35', 'js/renovacoes.js?v=1.4.35', 'js/obras.js?v=1.4.35', 'js/rdo-relatorio.js?v=1.4.35', 'js/obra-painel.js?v=1.4.35', 'js/rdo-dados.js?v=1.4.35', 'js/rdo.js?v=1.4.35', 'js/area-cliente.js?v=1.4.35', 'js/area-obra.js?v=1.4.35', 'js/fiscal-base.js?v=1.4.35', 'js/fiscalizacao.js?v=1.4.35', 'js/fiscal-portal.js?v=1.4.35', 'js/assinatura.js?v=1.4.35', 'js/cobranca.js?v=1.4.35', 'js/acessos.js?v=1.4.35', 'js/configuracoes.js?v=1.4.35',
-  'rdo/', 'rdo/app.js?v=1.4.35', 'rdo/manifest.webmanifest', 'clientesobras/portal.js?v=1.4.35',
-  'img/logo.png?v=1.4.35', 'img/favicon.png', 'img/icone-192.png', 'img/icone-512.png', 'img/apple-touch-icon.png',
+  'css/estilo.css?v=1.4.36',
+  'js/config.js?v=1.4.36', 'js/nucleo.js?v=1.4.36', 'js/inicio.js?v=1.4.36', 'js/agenda.js?v=1.4.36',
+  'js/clientes.js?v=1.4.36', 'js/orcamentos.js?v=1.4.36', 'js/renovacoes.js?v=1.4.36', 'js/obras.js?v=1.4.36', 'js/rdo-relatorio.js?v=1.4.36', 'js/obra-painel.js?v=1.4.36', 'js/rdo-dados.js?v=1.4.36', 'js/rdo.js?v=1.4.36', 'js/area-cliente.js?v=1.4.36', 'js/area-obra.js?v=1.4.36', 'js/fiscal-base.js?v=1.4.36', 'js/fiscalizacao.js?v=1.4.36', 'js/fiscal-portal.js?v=1.4.36', 'js/assinatura.js?v=1.4.36', 'js/cobranca.js?v=1.4.36', 'js/contratos-modelos.js?v=1.4.36', 'js/contratos.js?v=1.4.36', 'js/acessos.js?v=1.4.36', 'js/configuracoes.js?v=1.4.36',
+  'rdo/', 'rdo/app.js?v=1.4.36', 'rdo/manifest.webmanifest', 'clientesobras/portal.js?v=1.4.36',
+  'img/logo.png?v=1.4.36', 'img/favicon.png', 'img/icone-192.png', 'img/icone-512.png', 'img/apple-touch-icon.png',
   'fonts/instrument-sans-latin-400-normal.woff2', 'fonts/instrument-sans-latin-500-normal.woff2', 'fonts/instrument-sans-latin-600-normal.woff2',
   'fonts/instrument-sans-latin-ext-400-normal.woff2', 'fonts/instrument-sans-latin-ext-500-normal.woff2', 'fonts/instrument-sans-latin-ext-600-normal.woff2',
 ];

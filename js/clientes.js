@@ -280,7 +280,7 @@
       ${linhas ? `<ul class="parcs">${linhas}</ul>` : `<p class="cl-vazio">Nenhuma medição lançada ainda.</p>`}
       ${med && saldo > 0.005 ? `<p class="parc-saldo">Saldo a medir: <b>${brl(saldo)}</b></p>` : ''}
       <button type="button" class="btn sm ghost parc-mais" data-a="cl-parc-nova" data-id="${s.id}">${icone('mais')}${med ? 'Lançar medição' : 'Adicionar parcela'}</button>${obsHtml(s)}
-      <div class="acs"><button class="btn sm" data-a="cl-contrato" data-id="${s.id}">Refazer contrato</button><button class="btn sm ghost" data-a="cl-renovar" data-id="${s.id}" title="Criar este serviço de novo para o próximo ciclo">${icone('repetir')}Renovar</button>
+      <div class="acs">${Sis.contratos ? `<button class="btn sm" data-a="ct-do-servico" data-id="${s.id}">${icone('contrato')}${Sis.contratos.doServico(s.id) ? 'Contrato' : 'Gerar contrato'}</button>` : ''}<button class="btn sm ghost" data-a="cl-contrato" data-id="${s.id}" title="Valor e parcelas">Refazer pagamento</button><button class="btn sm ghost" data-a="cl-renovar" data-id="${s.id}" title="Criar este serviço de novo para o próximo ciclo">${icone('repetir')}Renovar</button>
         <span class="dir"><button class="btn icon" data-a="cl-obs" data-id="${s.id}" aria-label="Observação">${icone('editar')}</button><button class="btn icon" data-a="cl-excluir" data-id="${s.id}" aria-label="Excluir">${icone('lixo')}</button></span></div></article>`;
   }
 
@@ -529,9 +529,10 @@
     if (!s.aprovadoEm) s.aprovadoEm = new Date().toISOString();
     return novo;
   }
-  /** Contrato novo: renovação contratada sai dos avisos e o serviço pode ir para a Área do cliente. */
-  function depoisDeAprovar(sid) {
+  /** Contrato novo: renovação contratada sai dos avisos, o sistema oferece gerar o contrato e o serviço pode ir para a Área do cliente. */
+  async function depoisDeAprovar(sid) {
     if (Sis.renovacoes && Sis.renovacoes.sincronizarContratos) Sis.renovacoes.sincronizarContratos();
+    if (Sis.contratos && Sis.contratos.oferecer) await Sis.contratos.oferecer(sid);
     if (Sis.areaCliente && Sis.areaCliente.oferecerDoContrato) Sis.areaCliente.oferecerDoContrato(sid);
   }
   A['cl-parcela'] = (b) => {
