@@ -129,11 +129,14 @@
     return { valor: Number(cs.contrato.valor) || ps.reduce((t, p) => t + p.valor, 0), parcelas: ps };
   }
   const contratosCarteira = () => (Sis.comercial ? Sis.comercial.servicos().filter((s) => s.contrato && (s.etapa === 'aprovado' || (s.contrato.parcelas || []).length)) : []);
+  /** Marca dos dados dos dois projetos: igual à da última conferência, não há o que conferir. */
+  const marcaDados = () => `${Sis.store.versao()}/${B.store.versao()}`;
   /** Copia para a área do cliente o que mudou nos contratos ligados (roda no seu aparelho). */
   function sincronizarFinanceiro() {
     if (!Sis.comercial || !B.conectado || !B.conectado() || B.perfil() !== 'master') return 0;
     // só com os dois lados já baixados nesta sessão: num aparelho novo, a carteira ainda vazia apagaria os pagamentos do cliente
     if (!B.ultima() || !Sis.sync.info().ultima) return 0;
+    if (sincronizarFinanceiro.feito === marcaDados()) return 0;
     let n = 0;
     for (const r of B.store.lista(T, 'servico')) {
       const cs = r.dados.contratoId ? Sis.comercial.servico(r.dados.contratoId) : null;
@@ -148,6 +151,7 @@
         n++;
       }
     }
+    sincronizarFinanceiro.feito = marcaDados();
     return n;
   }
   /* ---------- renovações (módulo do projeto principal) ----------
@@ -199,6 +203,8 @@
     // só com os dois lados já sincronizados nesta sessão, para não duplicar nada
     if (!RN || !RN.salvar || !B.conectado || !B.conectado() || B.perfil() !== 'master' || !B.ultima() || !Sis.sync.info().ultima) return null;
     const out = { criados: [], atualizados: 0, removidos: 0 };
+    if (sincronizarRenovacoes.feito === marcaDados()) return out;
+    const ls = RN.laudos(), porArea = new Map(ls.filter((l) => l.areaId).map((l) => [l.areaId, l]));
     const CAMPOS = ['clienteId', 'tipo', 'entrega', 'anos', 'renovacao', 'areaCliente'];
     for (const r of B.store.lista(T, 'servico')) {
       const d = r.dados;
@@ -206,8 +212,7 @@
       const clienteId = carteiraDe(r.grupo); if (!clienteId) continue;
       const anos = Number(d.renovaAnos);
       const quer = { clienteId, tipo: tipoRenov(d.tipo), entrega: d.data, anos, renovacao: RN.somaAnos(d.data, anos), areaId: r.id, areaCliente: r.grupo };
-      const ls = RN.laudos();
-      const meu = ls.find((l) => l.areaId === r.id);
+      const meu = porArea.get(r.id);
       if (meu) {
         if (RN.aberto(meu) && CAMPOS.some((k) => meu[k] !== quer[k])) { RN.salvar(Object.assign(meu, quer)); out.atualizados++; }
         continue;
@@ -216,13 +221,13 @@
       const mesmo = (l) => RN.aberto(l) && l.clienteId === clienteId && RN.chaveTipo(l.tipo) === chave;
       // o mesmo laudo já registrado à mão (avulso ou "Registrar renovação"): passa a seguir o serviço
       const avulso = ls.find((l) => !l.areaId && mesmo(l) && Math.abs(diasEntre(l.entrega, quer.entrega)) <= PERTO);
-      if (avulso) { RN.salvar(Object.assign(avulso, quer)); out.atualizados++; continue; }
+      if (avulso) { RN.salvar(Object.assign(avulso, quer)); porArea.set(r.id, avulso); out.atualizados++; continue; }
       // já existe um ciclo mais novo: este serviço é de um ciclo passado e não entra
       if (ls.some((l) => mesmo(l) && l.entrega > quer.entrega)) continue;
       const anterior = ls.filter((l) => mesmo(l) && l.entrega < quer.entrega).sort((a, b) => String(b.entrega).localeCompare(String(a.entrega)))[0];
       const id = Sis.util.idCurto();
       const novo = Object.assign({ id, situacao: 'ativo', origem: 'area', criadoEm: new Date().toISOString() }, quer, d.codigo ? { obs: d.codigo } : {}, anterior ? { anteriorId: anterior.id } : {});
-      RN.salvar(novo);
+      RN.salvar(novo); ls.push(novo); porArea.set(r.id, novo);
       if (anterior) RN.salvar(Object.assign(anterior, { situacao: 'renovado', renovadoEm: quer.entrega, proximoId: id }));
       out.criados.push(novo);
     }
@@ -241,15 +246,16 @@
     // renovação já contratada (Clientes ou serviço novo em andamento) sai dos avisos
     if (RN.sincronizarContratos) RN.sincronizarContratos();
     // o cliente vê "Renovação em andamento" no serviço antigo
-    const ls = RN.laudos();
+    const dep = new Map(RN.laudos().filter((x) => x.areaId).map((x) => [x.areaId, x]));
     for (const r of B.store.lista(T, 'servico')) {
-      const l = ls.find((x) => x.areaId === r.id);
+      const l = dep.get(r.id);
       const quer = !!(l && RN.contratado(l));
       if (!!r.dados.renovando !== quer) {
         const d = Object.assign({}, r.dados); if (quer) d.renovando = true; else delete d.renovando;
         B.store.salvar(T, r.id, 'servico', d, r.grupo);
       }
     }
+    sincronizarRenovacoes.feito = marcaDados();
     return out;
   }
 

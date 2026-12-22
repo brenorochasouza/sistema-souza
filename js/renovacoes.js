@@ -69,7 +69,12 @@
 
   /* ---------------- continuidade: renovação contratada ---------------- */
   /** Tipo de laudo em uma chave só, para os nomes de Clientes, Renovações e Área do cliente baterem. */
+  const _chaves = new Map();
   function chaveTipo(t) {
+    const k = String(t || ''); if (!_chaves.has(k)) _chaves.set(k, calcChave(k));
+    return _chaves.get(k);
+  }
+  function calcChave(t) {
     const n = norm(t || '');
     if (/predial/.test(n)) return 'inspecao_predial';
     if (/fachada/.test(n)) return 'fachada';
@@ -84,30 +89,33 @@
   const ORIGEM = { comercial: 'pelo contrato em Clientes', area: 'pelo serviço na Área do cliente', manual: 'marcada por você' };
   /** Contratos do mesmo laudo depois desta entrega (cada cliente é um prédio): aprovados em Clientes
       ou serviços em andamento na Área do cliente. O contrato que gerou este laudo não conta. */
-  function contratosDe(l, area) {
-    const k = chaveTipo(l.tipo), limite = l.entrega;
-    const proprio = l.areaId && area ? (area.find((a) => a.id === l.areaId) || {}).contratoId : null;
+  function contratosDe(l, ix) {
+    const k = `${l.clienteId}|${chaveTipo(l.tipo)}`, limite = l.entrega;
+    const proprio = l.areaId ? (ix.areaPor.get(l.areaId) || {}).contratoId || null : null;
     const out = [];
-    if (Sis.comercial) Sis.comercial.servicos().forEach((c) => {
-      if (c.etapa !== 'aprovado' || c.clienteId !== l.clienteId || chaveTipo(c.tipo) !== k || c.id === proprio) return;
-      const d = String(c.aprovadoEm || c.mudouEm || c.criadoEm || '').slice(0, 10);
-      if (d > limite) out.push({ origem: 'comercial', id: c.id, data: d });
-    });
-    (area || []).forEach((a) => {
-      if (a.situacao !== 'andamento' || a.carteiraId !== l.clienteId || a.chave !== k || a.id === l.areaId) return;
-      if (a.desde > limite) out.push({ origem: 'area', id: a.id, data: a.desde });
-    });
+    (ix.sv.get(k) || []).forEach((c) => { if (c.id !== proprio && c.data > limite) out.push({ origem: 'comercial', id: c.id, data: c.data }); });
+    (ix.ar.get(k) || []).forEach((a) => { if (a.id !== l.areaId && a.desde > limite) out.push({ origem: 'area', id: a.id, data: a.desde }); });
     return out.sort((a, b) => a.data.localeCompare(b.data));
+  }
+  /** Contratos aprovados e serviços da área em andamento, agrupados por cliente e tipo de laudo. */
+  function indiceContratos(area) {
+    const sv = new Map(), ar = new Map(), areaPor = new Map(), por = (m, k, x) => { if (m.has(k)) m.get(k).push(x); else m.set(k, [x]); };
+    if (Sis.comercial) Sis.comercial.servicos().forEach((c) => { if (c.etapa === 'aprovado') por(sv, `${c.clienteId}|${chaveTipo(c.tipo)}`, { id: c.id, data: String(c.aprovadoEm || c.mudouEm || c.criadoEm || '').slice(0, 10) }); });
+    (area || []).forEach((a) => { areaPor.set(a.id, a); if (a.situacao === 'andamento') por(ar, `${a.carteiraId}|${a.chave}`, a); });
+    return { sv, ar, areaPor };
   }
   /** Põe ou tira os laudos de "Renovação contratada". Devolve quantos mudaram. */
   function sincronizarContratos() {
     if (!Sis.sync.info().ultima) return 0; // só com o sistema já sincronizado nesta sessão
+    const marca = () => `${store.versao()}/${window.RDOB && window.RDOB.store.versao ? window.RDOB.store.versao() : 0}/${window.RDOB && window.RDOB.ultima && window.RDOB.ultima() ? 1 : 0}/${hojeISO()}`;
+    if (sincronizarContratos.feito === marca()) return 0; // nada mudou desde a última conferência
     const area = Sis.areaCliente && Sis.areaCliente.servicosArea ? Sis.areaCliente.servicosArea() : null; // null: Área do cliente ainda não carregou
     let n = 0;
+    const ix = indiceContratos(area);
     for (const l of laudos()) {
       if (!aberto(l) || !l.entrega) continue;
       if (contratado(l) && (l.contrato || {}).origem === 'manual') continue;
-      const cs = contratosDe(l, area);
+      const cs = contratosDe(l, ix);
       if (ativo(l) && cs.length) {
         Object.assign(l, { situacao: 'contratado', contratadoEm: cs[0].data, contrato: { origem: cs[0].origem, id: cs[0].id } });
         salvar(l); n++;
@@ -120,6 +128,7 @@
         salvar(l); n++;
       }
     }
+    sincronizarContratos.feito = marca();
     return n;
   }
   let _tCt = null;
@@ -164,7 +173,12 @@
   /* ---------------- proposta da renovação: serviço em Clientes e WhatsApp ---------------- */
   const ETAPA = { agendar: 'visita a marcar', agendada: 'visita marcada', enviar: 'orçamento a enviar', aberto: 'aguardando resposta', aprovado: 'contratado', recusado: 'recusado' };
   /** Serviço da carteira aberto para renovar este laudo (o mais recente). */
-  const propostaDe = (l) => (Sis.comercial ? Sis.comercial.servicos().filter((s) => s.renovaLaudo === l.id).sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))[0] || null : null);
+  const _props = store.memo(['comercial'], () => {
+    const m = new Map();
+    store.lista(T, 'servico').forEach((r) => { const k = r.dados.renovaLaudo; if (!k) return; const a = m.get(k); if (!a || String(r.dados.criadoEm || '') > String(a.criadoEm || '')) m.set(k, Object.assign({ id: r.id }, r.dados)); });
+    return m;
+  });
+  const propostaDe = (l) => _props().get(l.id) || null;
   function msgZap(l) {
     const f = clientes.dados(l.clienteId), quem = String((f.rep && f.rep.nome) || '').trim().split(/\s+/)[0] || '';
     const d = diasAte(l.renovacao), art = /^(inspe)/i.test(l.tipo) ? 'A' : 'O';

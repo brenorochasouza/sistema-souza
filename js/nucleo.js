@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.39';
+  const VERSAO = '1.4.40';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -40,6 +40,9 @@ window.Sis = (function () {
   const minutos = (t) => { const [h, m] = String(t || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
   const hhmm = (m) => `${p2(Math.floor(m / 60))}:${p2(m % 60)}`;
   const duracaoTexto = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${m % 60 ? p2(m % 60) : ''}`);
+  /** Compara nomes em português (bem mais rápido que localeCompare em listas grandes). */
+  const _colador = new Intl.Collator('pt-BR');
+  const cmpNome = (a, b) => _colador.compare(String(a || ''), String(b || ''));
   /** Endereço do WhatsApp com a mensagem pronta. O número só entra quando é celular (DDD + 9 dígitos); senão, você escolhe o contato. */
   function zap(fone, texto = '') {
     let d = String(fone || '').replace(/\D/g, '');
@@ -131,6 +134,7 @@ window.Sis = (function () {
   const pend = new Map(); // "tabela|id" -> atualizado_em
   const ouvintes = new Set();
   let versao = 0;
+  const vers = {}; TABELAS.forEach((t) => { vers[t] = 0; }); // muda a cada registro gravado ou recebido na tabela
   let _filaIdb = Promise.resolve();
   const cursores = {}; // até onde ESTA janela já baixou de cada tabela
 
@@ -149,7 +153,7 @@ window.Sis = (function () {
       for (const row of rows) {
         const loc = mapas[t].get(row.id);
         if (loc && Date.parse(loc.atualizado_em) >= Date.parse(row.atualizado_em)) continue; // esta janela já tem esta versão ou uma mais nova
-        mapas[t].set(row.id, row); mudou = true;
+        mapas[t].set(row.id, row); mudou = true; vers[t]++;
         const k = t + '|' + row.id;
         if (pend.has(k)) pend.set(k, row.atualizado_em);
       }
@@ -177,7 +181,7 @@ window.Sis = (function () {
       const regs = [], pends = [];
       for (const l of linhas) {
         const row = { id: String(l.id), tipo: l.tipo, grupo: l.grupo ?? null, dados: l.dados || {}, atualizado_em: l.atualizado_em || agora, excluido: !!l.excluido };
-        mapas[t].set(row.id, row);
+        mapas[t].set(row.id, row); vers[t]++;
         const k = t + '|' + row.id;
         pend.set(k, row.atualizado_em);
         regs.push(Object.assign({ k, t }, row));
@@ -210,11 +214,16 @@ window.Sis = (function () {
     ouvir(fn) { ouvintes.add(fn); return () => ouvintes.delete(fn); },
     pendentes: () => pend.size,
     versao: () => versao,
+    /** Guarda o resultado de uma conta até alguma das tabelas mudar. */
+    memo(tabelas, fn) {
+      let k = null, v;
+      return () => { const n = tabelas.map((t) => vers[t]).join('.'); if (n !== k) { v = fn(); k = n; } return v; };
+    },
     async carregar() {
       // o cursor vem antes dos registros: se outra janela gravar no meio, esta baixa de novo em vez de pular
       await Promise.all(TABELAS.map(async (t) => { cursores[t] = (await kv.get('cursor:' + t)) || null; }));
       const [regs, pends] = await Promise.all([idbOp('reg', 'readonly', (s) => s.getAll()), idbOp('pend', 'readonly', (s) => s.getAll())]);
-      TABELAS.forEach((t) => mapas[t].clear());
+      TABELAS.forEach((t) => { mapas[t].clear(); vers[t]++; });
       (regs || []).forEach((r) => { if (mapas[r.t]) mapas[r.t].set(r.id, { id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: r.excluido }); });
       pend.clear();
       (pends || []).forEach((p) => pend.set(p.k, p.em));
@@ -227,7 +236,7 @@ window.Sis = (function () {
       ps.forEach((p) => { const i = p.k.indexOf('|'), t = p.k.slice(0, i), r = mapas[t] && mapas[t].get(p.k.slice(i + 1)); if (r && !pend.has(p.k) && r.atualizado_em === p.em) pend.set(p.k, p.em); });
     },
     async limpar() {
-      TABELAS.forEach((t) => { mapas[t].clear(); cursores[t] = null; });
+      TABELAS.forEach((t) => { mapas[t].clear(); vers[t]++; cursores[t] = null; });
       pend.clear();
       await idbOp('reg', 'readwrite', (s) => { s.clear(); });
       await idbOp('pend', 'readwrite', (s) => { s.clear(); });
@@ -475,7 +484,7 @@ window.Sis = (function () {
             continue;
           }
           const row = { id: rem.id, tipo: rem.tipo, grupo: rem.grupo, dados: rem.dados || {}, atualizado_em: new Date(tRem).toISOString(), excluido: !!rem.excluido };
-          mapas[t].set(row.id, row);
+          mapas[t].set(row.id, row); vers[t]++;
           salvar.push(Object.assign({ k, t }, row));
           if (pend.has(k)) { pend.delete(k); limpos.push(k); }
           mudou.add(t);
@@ -673,15 +682,22 @@ window.Sis = (function () {
   });
 
   /* ---------------- cadastro único de clientes ---------------- */
+  /** Cadastro em ordem alfabética, com os nomes já preparados para a busca (refeito só quando o cadastro muda). */
+  const _cad = store.memo(['clientes'], () => {
+    const l = store.dados('clientes', 'cliente').sort((a, b) => cmpNome(a.nome, b.nome));
+    const nome = new Map(), numero = new Map();
+    const busca = l.map((c) => { const n = norm(c.nome); if (!nome.has(n)) nome.set(n, c); if (c.numero && !numero.has(String(c.numero))) numero.set(String(c.numero), c); return { c, n, e: norm(c.endereco) }; });
+    return { l, nome, numero, busca };
+  });
   const clientes = {
-    lista: () => store.dados('clientes', 'cliente').sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
+    lista: () => _cad().l.slice(),
     get(id) { const r = id && store.get('clientes', id); return r ? Object.assign({ id: r.id }, r.dados) : null; },
     nome(id) { const c = clientes.get(id); return c ? c.nome : ''; },
     endereco(id) { const c = clientes.get(id); return c ? c.endereco || '' : ''; },
-    porNome(nome) { const k = norm(nome); return clientes.lista().find((c) => norm(c.nome) === k) || null; },
+    porNome(nome) { const c = _cad().nome.get(norm(nome)); return c ? Object.assign({}, c) : null; },
     /** Número da pasta no Drive (opcional: só quem vira pasta tem). */
     numero(id) { const c = clientes.get(id); return c && c.numero ? String(c.numero) : ''; },
-    porNumero(n) { const k = String(n || '').trim(); return k ? clientes.lista().find((c) => String(c.numero || '') === k) || null : null; },
+    porNumero(n) { const c = _cad().numero.get(String(n || '').trim()); return c ? Object.assign({}, c) : null; },
     /** "231. Condomínio X" quando tem número. */
     rotulo(id) { const c = clientes.get(id); return c ? `${c.numero ? c.numero + '. ' : ''}${c.nome}` : ''; },
     criar(nome, endereco = '') {
@@ -694,9 +710,9 @@ window.Sis = (function () {
       store.salvar('clientes', id, 'cliente', Object.assign({}, r.dados, campos));
     },
     buscar(t, limite = 6) {
-      const out = clientes.lista().filter((c) => !t || norm(c.nome).includes(t) || norm(c.endereco).includes(t) || (c.numero && String(c.numero) === t));
-      out.sort((a, b) => (norm(a.nome).startsWith(t) ? 0 : 1) - (norm(b.nome).startsWith(t) ? 0 : 1) || a.nome.localeCompare(b.nome, 'pt-BR'));
-      return out.slice(0, limite);
+      // número da pasta igual, nome que começa com o texto, nome que contém e, por último, o endereço (cada grupo em ordem alfabética)
+      const out = _cad().busca.map((x) => ({ c: x.c, p: !t ? 1 : String(x.c.numero || '') === t ? 0 : x.n.startsWith(t) ? 1 : x.n.includes(t) ? 2 : x.e.includes(t) ? 3 : 9 })).filter((x) => x.p < 9);
+      return out.sort((a, b) => a.p - b.p).slice(0, limite).map((x) => x.c);
     },
     /** Quem usa o cliente. Cada módulo registra uma função de contagem. */
     usos(id) { const out = []; usosCli.forEach((fn) => { const u = fn(id); if (u && u.n) out.push(u); }); return out; },
@@ -1100,6 +1116,56 @@ window.Sis = (function () {
     await abrirSistema();
   }
 
+  /* ---------------- versão nova ---------------- */
+  /** Grava o que ainda está sendo digitado e recarrega. */
+  async function recarregar() {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    ['pagehide', 'beforeunload'].forEach((ev) => window.dispatchEvent(new Event(ev)));
+    await new Promise((ok) => setTimeout(ok, 350));
+    try { await _filaIdb; } catch (e) { /* segue */ }
+    location.reload();
+  }
+  /** Registra a cópia do sistema no aparelho e avisa quando sai uma versão nova, sem precisar fechar e abrir. */
+  function versaoNova(arquivo) {
+    const sw = navigator.serviceWorker, tinha = !!sw.controller;
+    let avisou = false;
+    sw.addEventListener('controllerchange', async () => {
+      if (!tinha || avisou) return; // primeira instalação neste aparelho
+      // a página já veio na versão nova (abriu com internet): não há o que atualizar
+      const maior = (x, y) => { const p = x.split('.').map(Number), q = y.split('.').map(Number); for (let i = 0; i < 3; i++) if ((p[i] || 0) !== (q[i] || 0)) return (p[i] || 0) > (q[i] || 0); return false; };
+      const ks = await caches.keys().catch(() => []);
+      if (avisou || !ks.some((k) => /^souza-\d/.test(k) && maior(k.slice(6), VERSAO))) return;
+      avisou = true;
+      const b = document.createElement('div');
+      b.className = 'nova-versao'; b.setAttribute('role', 'status');
+      b.innerHTML = '<span>Saiu uma versão nova do sistema.</span><button type="button">Atualizar agora</button>';
+      b.querySelector('button').addEventListener('click', (e) => {
+        if (pilha.length) { ui.toast('Salve ou feche a janela aberta antes de atualizar.'); return; }
+        e.currentTarget.disabled = true; recarregar();
+      });
+      document.body.appendChild(b);
+    });
+    sw.register(arquivo).then((r) => {
+      let ultima = Date.now();
+      const conferir = () => { if (document.visibilityState === 'visible' && navigator.onLine && Date.now() - ultima > 20 * 60000) { ultima = Date.now(); r.update().catch(() => {}); } };
+      document.addEventListener('visibilitychange', conferir);
+      setInterval(conferir, 5 * 60000);
+    }).catch(() => {});
+  }
+  /** Página de uma versão com arquivos de outra (publicação pela metade): baixa os arquivos de novo e reabre, uma vez só. */
+  async function conferirVersao(pagina) {
+    if (pagina === VERSAO) { try { sessionStorage.removeItem('souza-versao'); } catch (e) { /* sem sessão */ } return true; }
+    try {
+      if (!navigator.onLine || sessionStorage.getItem('souza-versao') === pagina) return true; // já tentou: segue com o que tem
+      sessionStorage.setItem('souza-versao', pagina);
+      const urls = $$('script[src*="?v="], link[href*="?v="]', document).map((x) => x.src || x.href);
+      for (const k of await caches.keys()) { const c = await caches.open(k); await Promise.all(urls.map((u) => c.delete(u))); }
+      await Promise.all(urls.map((u) => fetch(u, { cache: 'reload' })));
+    } catch (e) { return true; }
+    location.reload();
+    return false;
+  }
+
   /* ---------------- mudança de endereço ---------------- */
   /** Roda no endereço antigo: envia o que só existe neste aparelho (alterações e fotos do diário)
       e depois leva para o endereço novo, no mesmo caminho. */
@@ -1149,11 +1215,11 @@ window.Sis = (function () {
 
   return {
     VERSAO, TABELAS, mudar,
-    util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap },
+    util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome },
     icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente, funcao, cadastro,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },
-    modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, ligarBusca, iniciar,
+    modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, ligarBusca, iniciar, versaoNova, conferirVersao, recarregar,
     rota: () => rotaAtual,
     /** Registra o aviso de outro banco no indicador de sincronização (estado() devolve null quando está tudo certo). */
     syncExtra(estado, acao) { syncExtra.estado = estado; syncExtra.acao = acao; atualizarIndicador(); },

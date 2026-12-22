@@ -234,9 +234,9 @@
     const quites = g.c.filter(quitado);
     const foco = quites.some((s) => (est.contrato && est.contrato.sid === s.id) || est.aExcluir === s.id || est.parcSid === s.id || est.foco === s.id);
     // Recusados ficam recolhidos no fim de "Em aberto", como os contratos quitados
-    const focoRec = g.f.some((s) => est.aExcluir === s.id || est.obs[s.id]);
+    const focoRec = g.f.some((s) => est.aExcluir === s.id || est.obs[s.id] || est.foco === s.id);
     if (est.aba === 'f') est.aba = 'a';
-    const recusados = g.f.length ? `<details class="quit" ${focoRec ? 'open' : ''}><summary>${g.f.length} ${g.f.length === 1 ? 'orçamento recusado' : 'orçamentos recusados'}</summary><div class="cl-cards">${g.f.map(card).join('')}</div></details>` : '';
+    const recusados = g.f.length ? `<details class="quit" ${focoRec ? 'open' : ''}><summary>${g.f.length} ${g.f.length === 1 ? 'orçamento recusado' : 'orçamentos recusados'}</summary>${focoRec ? `<div class="cl-cards">${g.f.map(card).join('')}</div>` : '<div class="cl-cards" data-preg="f"></div>'}</details>` : '';
     const VAZIO = {
       v: 'Nenhuma visita na fila. Cadastre um serviço na barra acima.',
       e: 'Nenhum orçamento esperando ser escrito. Quando uma visita for feita, ela aparece aqui.',
@@ -271,8 +271,10 @@
         ${col('a', 'a', 'Orçamentos em aberto', g.a.length, cartoes('a') + recusados)}
         ${col('c', 'c larga', 'Contratos', ativos.length, (g.c.length ? `<div class="cl-resumo"><div><b>${brl(aReceber)}</b><span>A receber</span></div><div class="vc"><b>${brl(vencido)}</b><span>Vencido</span></div><div class="rc"><b>${brl(recebidoMes)}</b><span>Recebido no mês</span></div></div>` : '')
           + (ativos.length ? `<div class="cl-cards">${ativos.map(contratoHtml).join('')}</div>` : `<p class="cl-vazio">${VAZIO.c}</p>`)
-          + (quites.length ? `<details class="quit" ${foco ? 'open' : ''}><summary>${quites.length} ${quites.length === 1 ? 'contrato quitado' : 'contratos quitados'}</summary><div class="cl-cards">${quites.map(contratoHtml).join('')}</div></details>` : ''))}
+          + (quites.length ? `<details class="quit" ${foco ? 'open' : ''}><summary>${quites.length} ${quites.length === 1 ? 'contrato quitado' : 'contratos quitados'}</summary>${foco ? `<div class="cl-cards">${quites.map(contratoHtml).join('')}</div>` : '<div class="cl-cards" data-preg="q"></div>'}</details>` : ''))}
       </div>`;
+    // listas recolhidas: os cartões entram quando você abre
+    $$('[data-preg]', el).forEach((x) => { const de = x.closest('details'), k = x.dataset.preg; de.addEventListener('toggle', () => { if (de.open && !x.childElementCount) x.innerHTML = (k === 'f' ? g.f.map(card) : quites.map(contratoHtml)).join(''); }); });
     ligarComando(el);
     if (est.rascunho) ligarNovo(el);
     if (est.contrato) { ligarContrato(el); atualizarPrevia(el); }

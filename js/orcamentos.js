@@ -2728,8 +2728,9 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
       else renderLista(el);
     },
     buscar(t) {
-      return listaOrc().filter((o) => norm([o.titulo, o.codigo, clientes.nome(o.clienteId)].join(' ')).includes(t)).slice(0, 4)
-        .map((o) => ({ tipo: 'Orçamento', titulo: o.titulo || 'Sem título', sub: `Nº ${o.codigo || 's/n'} · ${clientes.nome(o.clienteId) || 'sem cliente'} · ${brl(totalFinal(o))}`, rota: `#/orcamentos/${o.id}` }));
+      return store.lista(T, 'orcamento').filter((r) => norm([r.dados.titulo, r.dados.codigo, clientes.nome(r.dados.clienteId)].join(' ')).includes(t))
+        .sort((a, b) => String(b.dados.atualizadoEm || '').localeCompare(String(a.dados.atualizadoEm || ''))).slice(0, 4).map((r) => resumo(r.id))
+        .map((o) => ({ tipo: 'Orçamento', titulo: o.titulo, sub: `Nº ${o.codigo || 's/n'} · ${clientes.nome(o.clienteId) || 'sem cliente'} · ${brl(o.total)}`, rota: `#/orcamentos/${o.id}` }));
     },
   });
 })();

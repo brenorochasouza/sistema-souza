@@ -567,7 +567,7 @@ function listaObras() {
   const ordem = { em_andamento: 0, a_iniciar: 1, concluida: 2 };
   const out = [];
   for (const [id, rows] of g) { if (id === ID_CONFIG_OBRA) continue; const d = montarDoc(id, rows); if (d) out.push(d); }
-  return out.sort((a, b) => (ordem[a.obra.status] ?? 9) - (ordem[b.obra.status] ?? 9) || a.obra.nome.localeCompare(b.obra.nome, 'pt-BR'));
+  return out.sort((a, b) => (ordem[a.obra.status] ?? 9) - (ordem[b.obra.status] ?? 9) || Sis.util.cmpNome(a.obra.nome, b.obra.nome));
 }
 
 
@@ -2409,7 +2409,13 @@ ACOES.imprimir = (el) => {
    ========================================================= */
 document.body.appendChild(_tip);
 Sis.obrasConfig = { cardCategorias: () => cardCategorias(), cardEmpresa: () => cardEmpresa() };
+/** Resumo das obras em andamento para o Início (refeito só quando uma obra ou o cadastro muda, ou vira o dia). */
+let _resDia = '', _res = null;
 Sis.obrasResumo = () => {
+  if (!_res || _resDia !== hojeISO()) { _resDia = hojeISO(); _res = Sis.store.memo(['obras', 'clientes'], resumoObras); }
+  return _res();
+};
+const resumoObras = () => {
   const hoje = hojeISO();
   const ate = Sis.util.isoData(Sis.util.somaDias(new Date(), 7));
   return listaObras().filter((d) => d.obra.status === 'em_andamento').map((d) => {
@@ -2431,14 +2437,14 @@ Sis.modulo({
     render();
   },
   buscar(t) {
-    const out = [];
-    const obras = listaObras();
-    obras.filter((d) => normTxt(d.obra.nome).includes(t) || normTxt(d.obra.cliente).includes(t)).slice(0, 3)
-      .forEach((d) => out.push({ tipo: 'Obra', titulo: d.obra.nome, sub: d.obra.cliente, rota: `#/obras/${d.id}/painel` }));
-    obras.forEach((d) => d.notas.forEach((n) => {
-      if (out.length >= 8) return;
-      if (normTxt([n.codigo, n.fornecedor, n.descricao].join(' ')).includes(t)) out.push({ tipo: 'Nota', titulo: `${n.codigo} ${n.fornecedor || ''}`.trim(), sub: `${d.obra.nome}, ${brl(totalNota(n))}`, rota: `#/obras/${d.id}/notas` });
-    }));
+    const out = [], nomes = new Map();
+    for (const r of Sis.store.lista(TAB, 'obra')) { const o = r.dados.obra || {}; nomes.set(r.id, o.nome || 'Obra'); const cli = Sis.clientes.nome(o.clienteId); if (out.length < 3 && (normTxt(o.nome).includes(t) || normTxt(cli).includes(t))) out.push({ tipo: 'Obra', titulo: o.nome || 'Obra', sub: cli, rota: `#/obras/${r.id}/painel` }); }
+    for (const r of S.rows.values()) {
+      if (out.length >= 8) break;
+      if (r.tipo !== 'nota' || r.excluido || !nomes.has(r.grupo)) continue;
+      const n = r.dados;
+      if (normTxt([n.codigo, n.fornecedor, n.descricao].join(' ')).includes(t)) out.push({ tipo: 'Nota', titulo: `${n.codigo} ${n.fornecedor || ''}`.trim(), sub: `${nomes.get(r.grupo)}, ${brl(totalNota(n))}`, rota: `#/obras/${r.grupo}/notas` });
+    }
     return out;
   },
 });

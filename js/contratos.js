@@ -72,7 +72,7 @@
   /* ---------------- contratos ---------------- */
   const contratos = () => store.dados(T, 'contrato').sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')));
   const contrato = (id) => { const r = id && store.get(T, id); return r && r.tipo === 'contrato' ? Object.assign({ id: r.id }, r.dados) : null; };
-  const doServico = (sid) => contratos().find((c) => c.sid === sid) || null;
+  const doServico = (sid) => (Sis.ligacoes ? Sis.ligacoes.doServico(sid).contratos : contratos().filter((c) => c.sid === sid)).slice().sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))[0] || null;
   async function salvar(ct, texto) {
     const { id, ...d } = ct;
     if (texto != null) d.tz = await gz(texto);
@@ -506,6 +506,7 @@
     await salvar(ct, texto);
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') salvarAgora(); });
+  window.addEventListener('pagehide', () => salvarAgora());
   function mudarLista(lista, fn) { if (!est.ct || travado()) return; fn(est.ct[lista] = est.ct[lista] || []); est.salvo = false; salvarAgora().then(() => Sis.desenhar(true)); }
 
   /* ---------------- ações ---------------- */
