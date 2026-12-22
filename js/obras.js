@@ -791,11 +791,11 @@ async function excluirObra() {
   const ok = await confirmar({ titulo: 'Excluir esta obra?', msg: `A obra "${d.obra.nome}" e todos os seus lançamentos (${d.notas.length} notas e ${d.receitas.length} receitas) serão excluídos de todos os aparelhos.\nFaça antes uma exportação se quiser guardar uma cópia.`, ok: 'Excluir obra', perigo: true });
   if (!ok) return;
   const agora = new Date().toISOString();
-  const linhas = [...S.rows.values()].filter((r) => r.grupo === d.id && !r.excluido).map((r) => Object.assign({}, r, { excluido: true, atualizado_em: agora }));
+  const antes = [...S.rows.values()].filter((r) => r.grupo === d.id && !r.excluido).map((r) => Object.assign({}, r));
   S.data = null; S.snap = null;
-  gravarLocal(linhas);
+  gravarLocal(antes.map((r) => Object.assign({}, r, { excluido: true, atualizado_em: agora })));
   Sis.ir('#/obras');
-  toast('Obra excluída.');
+  Sis.ui.toast('Obra excluída.', '', { rot: 'Desfazer', fn: () => { const em = new Date().toISOString(); gravarLocal(antes.map((r) => Object.assign({}, r, { excluido: false, atualizado_em: em }))); Sis.desenhar(true); toast('Pronto, a obra voltou.'); } });
 }
 
 /* ---------- exportar / importar ---------- */
@@ -2424,7 +2424,7 @@ const resumoObras = () => {
     return { id: d.id, nome: d.obra.nome, cliente: d.obra.cliente, pct: t.orcAtualizado > 0 ? t.lancado / t.orcAtualizado : 0, lancado: t.lancado, orcado: t.orcAtualizado, aPagar7 };
   });
 };
-Sis.obras = { sincronizarReceitas, novaDoServico: (sid) => { const s = Sis.comercial.servico(sid); if (s) modalNovaObra({ clienteId: s.clienteId, servicoId: sid }); } };
+Sis.obras = { sincronizarReceitas, nova: (pre) => modalNovaObra(pre || {}), novaDoServico: (sid) => { const s = Sis.comercial.servico(sid); if (s) modalNovaObra({ clienteId: s.clienteId, servicoId: sid }); } };
 Sis.modulo({
   id: 'obras', nome: 'Obras', desc: 'Custos e receitas', icone: 'obras', sistema: true,
   render(el, partes) {
@@ -2438,12 +2438,12 @@ Sis.modulo({
   },
   buscar(t) {
     const out = [], nomes = new Map();
-    for (const r of Sis.store.lista(TAB, 'obra')) { const o = r.dados.obra || {}; nomes.set(r.id, o.nome || 'Obra'); const cli = Sis.clientes.nome(o.clienteId); if (out.length < 3 && (normTxt(o.nome).includes(t) || normTxt(cli).includes(t))) out.push({ tipo: 'Obra', titulo: o.nome || 'Obra', sub: cli, rota: `#/obras/${r.id}/painel` }); }
+    for (const r of Sis.store.lista(TAB, 'obra')) { const o = r.dados.obra || {}; nomes.set(r.id, o.nome || 'Obra'); const cli = Sis.clientes.nome(o.clienteId); if (out.length < 4 && Sis.util.casa(`${o.nome} ${cli}`, t)) out.push({ tipo: 'Obra', titulo: o.nome || 'Obra', sub: cli, rota: `#/obras/${r.id}/painel` }); }
     for (const r of S.rows.values()) {
       if (out.length >= 8) break;
       if (r.tipo !== 'nota' || r.excluido || !nomes.has(r.grupo)) continue;
       const n = r.dados;
-      if (normTxt([n.codigo, n.fornecedor, n.descricao].join(' ')).includes(t)) out.push({ tipo: 'Nota', titulo: `${n.codigo} ${n.fornecedor || ''}`.trim(), sub: `${nomes.get(r.grupo)}, ${brl(totalNota(n))}`, rota: `#/obras/${r.grupo}/notas` });
+      if (Sis.util.casa(`${n.codigo} ${n.fornecedor} ${n.descricao}`, t)) out.push({ tipo: 'Nota', titulo: `${n.codigo} ${n.fornecedor || ''}`.trim(), sub: `${nomes.get(r.grupo)}, ${brl(totalNota(n))}`, rota: `#/obras/${r.grupo}/notas` });
     }
     return out;
   },

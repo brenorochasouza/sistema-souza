@@ -108,6 +108,17 @@ window.RDOB = (function () {
     },
     salvar(t, id, tipo, dados, grupo = null) { store.gravar(t, [{ id, tipo, grupo, dados }]); },
     excluir(t, id) { const r = mapas[t].get(id); if (r) store.gravar(t, [Object.assign({}, r, { excluido: true, atualizado_em: null })]); },
+    /** Exclui e mostra um aviso com o botão Desfazer, que traz de volta exatamente o que saiu. */
+    excluirComDesfazer(t, ids, msg, depois) {
+      const antes = [].concat(ids).map((id) => mapas[t].get(id)).filter((r) => r && !r.excluido).map((r) => Object.assign({}, r));
+      if (!antes.length) return;
+      store.gravar(t, antes.map((r) => Object.assign({}, r, { excluido: true, atualizado_em: null })));
+      Sis.ui.toast(msg, '', { rot: 'Desfazer', fn: () => {
+        store.gravar(t, antes.map((r) => Object.assign({}, r, { excluido: false, atualizado_em: null })));
+        if (depois) depois();
+        Sis.desenhar(true); Sis.ui.toast('Pronto, voltou como estava.');
+      } });
+    },
     async carregar() {
       await Promise.all(TAB.map(async (t) => { cursores[t] = (await kv.get('cursor:' + t)) || null; }));
       const [regs, pends] = await Promise.all([op('reg', 'readonly', (s) => s.getAll()), op('pend', 'readonly', (s) => s.getAll())]);

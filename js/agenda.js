@@ -5,7 +5,7 @@
    automaticamente.
    ========================================================= */
 (function () {
-  const { $, $$, esc, norm, hojeISO, deISO, isoData, somaDias, segundaDe, MESES, DIAS, DIAS_LONGOS, minutos, hhmm, duracaoTexto, idCurto, dataBR } = Sis.util;
+  const { $, $$, esc, norm, hojeISO, deISO, isoData, somaDias, segundaDe, MESES, DIAS, DIAS_LONGOS, minutos, hhmm, duracaoTexto, idCurto, dataBR, casa } = Sis.util;
   const { store, ui, icone, clientes } = Sis;
   const T = 'agenda';
 
@@ -37,19 +37,16 @@
     const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (255 - v) * p));
     return `rgb(${c.join(',')})`;
   }
-  function cat(id) {
-    const c = categorias().find((x) => x.id === id) || { id, nome: 'Sem categoria', cor: '#6E685E' };
-    return Object.assign({ fraca: clarear(c.cor, 0.88), borda: clarear(c.cor, 0.55) }, c);
-  }
+  const comCor = (c) => Object.assign({ fraca: clarear(c.cor, 0.88), borda: clarear(c.cor, 0.55) }, c);
+  const mapaCat = store.memo([T], () => new Map(categorias().map((c) => [c.id, comCor(c)])));
+  const cat = (id) => mapaCat().get(id) || comCor({ id, nome: 'Sem categoria', cor: '#6E685E' });
   function eventos() { return store.dados(T, 'evento'); }
   /** Visitas marcadas em Clientes, mostradas como compromissos. */
   function visitas() { return Sis.comercial ? Sis.comercial.visitasAgendadas() : []; }
-  function todos() {
-    return eventos().concat(visitas().map((v) => ({
+  const todos = store.memo([T, 'comercial'], () => eventos().concat(visitas().map((v) => ({
       id: 'vis:' + v.servicoId, data: v.data, inicio: v.hora, duracao: 60, titulo: 'Visita: ' + v.tipo,
       clienteId: v.clienteId, local: '', categoria: 'primeira-visita', obs: '', visita: true, servicoId: v.servicoId,
-    })));
-  }
+    }))));
   const doDia = (iso) => todos().filter((e) => e.data === iso).sort((a, b) => minutos(a.inicio) - minutos(b.inicio));
   const localDe = (e) => e.local || (e.clienteId ? clientes.endereco(e.clienteId) : '');
   function proximo(depoisDe) {
@@ -76,7 +73,7 @@
   }
   const rotSemana = (seg) => { const f = somaDias(seg, 4); return `${seg.getDate()} de ${MESES[seg.getMonth()]} a ${f.getDate()} de ${MESES[f.getMonth()]}`; };
 
-  const novaTarefa = (texto) => store.salvar(T, 't' + idCurto(), 'tarefa', { texto, feito: false, criadoEm: new Date().toISOString(), feitoEm: '' });
+  const novaTarefa = (texto) => { const id = 't' + idCurto(); store.salvar(T, id, 'tarefa', { texto, feito: false, criadoEm: new Date().toISOString(), feitoEm: '' }); return id; };
   Sis.agenda = { doDia, proximo, tarefas, alternarTarefa, novaTarefa, cat, localDe, numeroSemana };
 
   /* ---------- semana ---------- */
@@ -182,7 +179,7 @@
     let corNova = PALETA.find((p) => !categorias().some((c) => c.cor.toUpperCase() === p)) || PALETA[0];
     let seletor;
     const botoes = [];
-    if (editando) botoes.push({ rot: 'Excluir', classe: 'danger', esq: true, acao: (m) => { store.excluir(T, e.id); m.fechar(); ui.toast('Compromisso excluído.'); Sis.desenhar(true); } });
+    if (editando) botoes.push({ rot: 'Excluir', classe: 'danger', esq: true, acao: (m) => { m.fechar(); store.excluirComDesfazer(T, e.id, 'Compromisso excluído.'); Sis.desenhar(true); } });
     botoes.push({ rot: 'Cancelar' }, { rot: 'Salvar', classe: 'primary', acao: salvar });
 
     function salvar(m) {
@@ -303,7 +300,7 @@
 
   function painelSemanas() {
     const mapa = {};
-    eventos().forEach((e) => { const k = isoData(segundaDe(deISO(e.data))); mapa[k] = (mapa[k] || 0) + 1; });
+    todos().forEach((e) => { const k = isoData(segundaDe(deISO(e.data))); mapa[k] = (mapa[k] || 0) + 1; });
     const atual = isoData(segundaDe(new Date())), prox = isoData(somaDias(segundaDe(new Date()), 7));
     [atual, prox].forEach((k) => { if (!(k in mapa)) mapa[k] = 0; });
     const chaves = Object.keys(mapa).sort().reverse();
@@ -363,18 +360,19 @@
   A['ag-semanas'] = painelSemanas;
   A['ag-tf-marcar'] = (b) => { alternarTarefa(b.dataset.id); Sis.desenhar(true); };
   A['ag-tf-editar'] = (b) => { editando = b.dataset.id; renderTarefas($('#conteudo')); };
-  A['ag-tf-apagar'] = (b) => { store.excluir(T, b.dataset.id); Sis.desenhar(true); };
-  A['ag-tf-limpar'] = () => { const f = tarefas().feitas; store.gravar(T, f.map((t) => ({ id: t.id, tipo: 'tarefa', dados: store.get(T, t.id).dados, excluido: true }))); ui.toast(`${f.length} ${f.length === 1 ? 'concluída removida' : 'concluídas removidas'}.`); Sis.desenhar(true); };
+  A['ag-tf-apagar'] = (b) => { store.excluirComDesfazer(T, b.dataset.id, 'Tarefa apagada.'); Sis.desenhar(true); };
+  A['ag-tf-limpar'] = () => { const f = tarefas().feitas; store.excluirComDesfazer(T, f.map((t) => t.id), `${f.length} ${f.length === 1 ? 'concluída removida' : 'concluídas removidas'}.`); Sis.desenhar(true); };
   Sis.agenda.novoCompromisso = (preset) => formulario(null, preset || {});
   Sis.agenda.abrir = (id) => A['ag-abrir']({ dataset: { id } });
 
   Sis.modulo({
     id: 'agenda', nome: 'Agenda', desc: 'Compromissos e tarefas', icone: 'agenda', sistema: true, render,
     buscar(t) {
-      const hoje = hojeISO();
-      return eventos().filter((e) => norm(e.titulo).includes(t) || norm(clientes.nome(e.clienteId)).includes(t))
-        .sort((a, b) => Math.abs(deISO(a.data) - deISO(hoje)) - Math.abs(deISO(b.data) - deISO(hoje))).slice(0, 4)
-        .map((e) => ({ tipo: 'Agenda', titulo: e.titulo, sub: `${dataBR(e.data)} às ${e.inicio}${e.clienteId ? ', ' + clientes.nome(e.clienteId) : ''}`, rota: '#/agenda?d=' + e.data }));
+      // os próximos primeiro, depois os passados mais recentes
+      const hoje = hojeISO(), ordem = (a, b) => (a.data >= hoje ? 0 : 1) - (b.data >= hoje ? 0 : 1) || (a.data >= hoje ? a.data.localeCompare(b.data) : b.data.localeCompare(a.data));
+      return todos().filter((e) => casa(`${e.titulo} ${clientes.nome(e.clienteId)} ${e.local || ''}`, t)).sort(ordem).slice(0, 4)
+        .map((e) => ({ tipo: 'Agenda', titulo: e.titulo, sub: `${dataBR(e.data)} às ${e.inicio}${e.clienteId ? ', ' + clientes.nome(e.clienteId) : ''}`, rota: '#/agenda?d=' + e.data }))
+        .concat(tarefas().pendentes.filter((x) => casa(x.texto, t)).slice(0, 3).map((x) => ({ tipo: 'Tarefa', titulo: x.texto, sub: 'A fazer', rota: '#/agenda/tarefas' })));
     },
   });
   setInterval(() => { if (Sis.rota().mod === 'agenda' && !ui.modalAberto() && !Sis.rota().partes.length) Sis.desenhar(true); }, 60000);

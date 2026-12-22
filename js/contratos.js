@@ -588,7 +588,8 @@
   A['ct-excluir'] = async () => {
     if (!est.ct) return;
     if (!(await ui.confirmar({ titulo: 'Excluir o contrato?', msg: `${est.ct.codigo || 'Contrato'} de ${String((est.ct.contratante || {}).nome || '').trim()}. O serviço em Clientes continua.`, ok: 'Excluir', perigo: true }))) return;
-    store.excluir(T, est.ct.id); est.id = null; est.ct = null; location.hash = '#/contratos';
+    const id = est.ct.id; est.id = null; est.ct = null;
+    store.excluirComDesfazer(T, id, 'Contrato excluído.', () => { location.hash = `#/contratos/${id}`; }); location.hash = '#/contratos';
   };
   A['ct-emp-salvar'] = () => {
     const emp = cfg().empresa;
@@ -631,7 +632,7 @@
   Sis.modulo({
     id: 'contratos', nome: 'Contratos', desc: 'Contratos no papel timbrado', icone: 'contrato', sistema: true, render,
     buscar(t) {
-      return contratos().filter((c) => norm(`${c.codigo} ${(c.contratante || {}).nome} ${c.objeto}`).includes(t)).slice(0, 4)
+      return contratos().filter((c) => Sis.util.casa(`${c.codigo} ${(c.contratante || {}).nome} ${c.objeto}`, t)).slice(0, 4)
         .map((c) => ({ tipo: 'Contrato', titulo: `${c.codigo || 'Contrato'} · ${String((c.contratante || {}).nome || '').trim()}`, sub: c.objeto || '', rota: `#/contratos/${c.id}` }));
     },
   });

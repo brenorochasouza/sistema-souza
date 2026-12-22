@@ -2012,7 +2012,7 @@
     render,
     buscar(t) {
       if (!B.conectado()) return [];
-      return obras().filter((o) => norm([o.nome, o.contrato, o.contratante].join(' ')).includes(t)).slice(0, 4)
+      return obras().filter((o) => Sis.util.casa(`${o.nome} ${o.contrato} ${o.contratante}`, t)).slice(0, 4)
         .map((o) => ({ tipo: 'Diário de obra', titulo: o.nome, sub: [o.contrato, o.contratante].filter(Boolean).join(' · '), rota: `#/rdo/${o.id}` }));
     },
   });

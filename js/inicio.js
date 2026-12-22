@@ -15,7 +15,7 @@
 
   const NIVEL = { alta: 0, media: 1, info: 2 };
   const ROT_NIVEL = { alta: 'Urgente', media: 'Atenção', info: 'Para saber' };
-  const ORDEM_BASE = ['fin', 'cob', 'ren', 'rdo', 'fis', 'art', 'com', 'obr', 'sis'];
+  const ORDEM_BASE = ['fin', 'cob', 'ctr', 'ren', 'rdo', 'fis', 'art', 'com', 'obr', 'sis'];
   const pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
   const soma = (l, k) => l.reduce((a, x) => a + (+x[k] || 0), 0);
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -34,8 +34,11 @@
   function areaFin() {
     const v = Sis.comercial.parcelasVencidas(), p = Sis.comercial.parcelasAVencer(7);
     const tv = soma(v, 'valor'), tp = soma(p, 'valor');
+    const comBoleto = (x) => Sis.ligacoes && Sis.cobranca && Sis.ligacoes.doServico(x.servicoId).boletos.some((b) => b.ref && b.ref.pid === x.pid && Sis.cobranca.aberto(b));
     const linha = (x, vencida) => `<div class="lin"><button class="ck" data-a="ini-parcela" data-id="${esc(x.servicoId)}" data-i="${x.i}" aria-label="Marcar como recebida" title="Marcar como recebida">${icone('check')}</button>
-      <div class="ini-tx"><div class="tit">${esc(clientes.nome(x.clienteId))}</div><div class="sub">${esc(x.desc)}, ${vencida ? `venceu em ${dataCurta(x.venc)}` : `vence ${quando(x.venc)}`}</div></div><div class="dir n">${brl(x.valor)}</div></div>`;
+      <a class="ini-tx ini-abre" href="#/clientes?s=${esc(x.servicoId)}"><div class="tit">${esc(clientes.nome(x.clienteId))}</div><div class="sub">${esc(x.desc)}, ${vencida ? `venceu em ${dataCurta(x.venc)}` : `vence ${quando(x.venc)}`}${comBoleto(x) ? ', com boleto' : ''}</div></a><div class="dir n">${brl(x.valor)}</div>
+      ${vencida ? `<button class="btn sm ini-cobrar" data-a="ini-cobrar" data-id="${esc(x.servicoId)}" data-i="${x.i}" title="WhatsApp com a cobrança pronta" aria-label="Cobrar pelo WhatsApp">${icone('balao')}<span class="so-pc">Cobrar</span></button>` : ''}</div>`;
+    const entregues = parcelasDeEntrega();
     const a = { id: 'fin', nome: 'Financeiro', ic: 'dinheiro', rota: '#/clientes?aba=c', rotaTxt: 'Contratos', nivel: null, corpo: '' };
     if (v.length) {
       a.nivel = 'alta';
@@ -52,7 +55,40 @@
       a.corpo += `<div class="ini-total"><b>${brl(tv)}</b><span>vencido em ${pl(v.length, 'parcela', 'parcelas')}</span></div>
         ${v.slice(0, 6).map((x) => linha(x, true)).join('')}${mais(v.length - 6, '#/clientes?aba=c', `Mais ${pl(v.length - 6, 'parcela vencida', 'parcelas vencidas')}`)}`;
     }
+    if (entregues.length) {
+      if (!v.length) { a.nivel = 'media'; a.titulo = pl(entregues.length, 'serviço entregue com pagamento em aberto', 'serviços entregues com pagamento em aberto'); a.detalhe = nomes(entregues.map((x) => clientes.nome(x.clienteId))); a.valor = brl0(soma(entregues, 'valor')); }
+      a.corpo += `<div class="subt"><span>Entregue, falta cobrar</span></div>${entregues.slice(0, 5).map((x) => `<div class="lin"><a class="ini-tx ini-abre" href="#/clientes?s=${esc(x.servicoId)}"><div class="tit">${esc(clientes.nome(x.clienteId))}</div><div class="sub">${esc(x.desc)}, ${esc(x.tipo)}</div></a><div class="dir n">${brl(x.valor)}</div><button class="btn sm" data-a="ini-venc" data-id="${esc(x.servicoId)}" data-i="${x.i}">Pôr vencimento</button></div>`).join('')}`;
+    }
     if (p.length) a.corpo += `<div class="subt"><span>Vencem nos próximos 7 dias</span><span class="n">${brl(tp)}</span></div>${p.slice(0, 5).map((x) => linha(x, false)).join('')}${mais(p.length - 5, '#/clientes?aba=c', `Mais ${p.length - 5}`)}`;
+    return a;
+  }
+
+  /** Parcela sem data (na entrega) de serviço que já está "Entregue" na Área do cliente. */
+  function parcelasDeEntrega() {
+    if (!Sis.ligacoes) return [];
+    return Sis.comercial.servicos().filter((s) => s.etapa === 'aprovado' && s.contrato && s.contrato.forma !== 'medicao' && Sis.ligacoes.doServico(s.id).areaServicos.some((x) => x.situacao === 'entregue'))
+      .flatMap((s) => (s.contrato.parcelas || []).map((p, i) => ({ servicoId: s.id, clienteId: s.clienteId, tipo: s.tipo, i, desc: p.desc, valor: p.valor, falta: !p.pago && !p.venc }))).filter((x) => x.falta);
+  }
+
+  /** Contratos esperando assinatura e serviços aprovados há pouco que ainda não têm contrato. */
+  const INICIO_CONTRATOS = '2026-12-17'; // quando o módulo começou: os aprovados antes não entram
+  function areaCtr() {
+    if (!Sis.contratos || !Sis.ligacoes) return null;
+    const lim = Sis.util.isoData(new Date(Date.now() - 45 * 86400000));
+    const rasc = Sis.store.dados('comercial', 'contrato').filter((c) => c.situacao !== 'assinado').sort((x, y) => String(x.criadoEm || '').localeCompare(String(y.criadoEm || '')));
+    const sem = Sis.comercial.servicos().filter((s) => { const em = String(s.aprovadoEm || '').slice(0, 10); return s.etapa === 'aprovado' && !s.semContrato && em >= INICIO_CONTRATOS && em >= lim && !Sis.comercial.quitado(s) && !Sis.ligacoes.doServico(s.id).contratos.length; });
+    if (!rasc.length && !sem.length && !Sis.store.lista('comercial', 'contrato').length) return null;
+    const a = { id: 'ctr', nome: 'Contratos', ic: 'contrato', rota: '#/contratos', rotaTxt: 'Abrir', nivel: null, corpo: '' };
+    if (!rasc.length && !sem.length) return a;
+    const dias = (c) => (c.criadoEm ? diasDesde(c.criadoEm) : 0);
+    a.nivel = rasc.some((c) => dias(c) >= 7) ? 'media' : 'info';
+    const partes = [];
+    if (rasc.length) partes.push(pl(rasc.length, 'contrato esperando assinatura', 'contratos esperando assinatura'));
+    if (sem.length) partes.push(pl(sem.length, 'serviço aprovado sem contrato', 'serviços aprovados sem contrato'));
+    a.titulo = partes.join(' e ');
+    a.detalhe = nomes(rasc.map((c) => clientes.nome(c.clienteId) || (c.contratante || {}).nome).concat(sem.map((s) => clientes.nome(s.clienteId))));
+    a.corpo = `${rasc.length ? `<div class="subt"><span>Esperando assinatura</span></div>${rasc.slice(0, 5).map((c) => `<a class="lin ini-link" href="#/contratos/${esc(c.id)}"><div class="ini-tx"><div class="tit">${esc(clientes.nome(c.clienteId) || (c.contratante || {}).nome || 'Contrato')}</div><div class="sub">${esc([c.codigo, c.objeto].filter(Boolean).join(' · '))}</div></div><div class="dir sub n">${dias(c) ? `há ${pl(dias(c), 'dia', 'dias')}` : 'hoje'}</div>${icone('dir', 'ini-seta')}</a>`).join('')}${mais(rasc.length - 5, '#/contratos', `Mais ${rasc.length - 5}`)}` : ''}
+      ${sem.length ? `<div class="subt"><span>Aprovados sem contrato</span></div>${sem.slice(0, 5).map((s) => `<div class="lin"><a class="ini-tx ini-abre" href="#/clientes?s=${esc(s.id)}"><div class="tit">${esc(clientes.nome(s.clienteId))}</div><div class="sub">${esc(s.tipo)}, aprovado em ${dataBR(String(s.aprovadoEm).slice(0, 10))}</div></a><button class="btn sm" data-a="ct-gerar" data-sid="${esc(s.id)}">Gerar</button><button class="btn sm ghost" data-a="ini-semct" data-id="${esc(s.id)}" title="Tirar este aviso">Não precisa</button></div>`).join('')}` : ''}`;
     return a;
   }
 
@@ -124,7 +160,10 @@
   /** Notas e boletos: boleto vencido sem pagamento e boleto pago ainda sem nota. */
   function areaCob() {
     if (!Sis.cobranca) return null;
-    const { vencidos, semNota } = Sis.cobranca.alertas();
+    const al = Sis.cobranca.alertas(), semNota = al.semNota;
+    // boleto vencido de uma parcela que já aparece no Financeiro não conta duas vezes
+    const noFin = new Set(Sis.comercial.parcelasVencidas().map((x) => x.servicoId + '|' + x.pid));
+    const vencidos = al.vencidos.filter((b) => !(b.ref && noFin.has(b.ref.sid + '|' + b.ref.pid)));
     if (!vencidos.length && !semNota.length && !Sis.cobranca.boletos().length) return null;
     const a = { id: 'cob', nome: 'Notas e boletos', ic: 'nota', rota: '#/cobranca', rotaTxt: 'Abrir', nivel: null, corpo: '' };
     if (!vencidos.length && !semNota.length) return a;
@@ -167,16 +206,18 @@
     if (!sv.length) return null;
     const r = Sis.comercial.resumo();
     const enviar = sv.filter((s) => s.etapa === 'enviar').sort((a, b) => String(a.mudouEm).localeCompare(String(b.mudouEm)));
-    const marcar = sv.filter((s) => s.etapa === 'agendar');
+    const marcar = sv.filter((s) => s.etapa === 'agendar'), passou = Sis.comercial.visitasPassadas();
     const a = { id: 'com', nome: 'Comercial', ic: 'maleta', rota: '#/clientes', rotaTxt: 'Clientes', nivel: null, corpo: '' };
-    a.nivel = enviar.length ? 'media' : r.parados.length || marcar.length ? 'info' : null;
+    a.nivel = enviar.length || passou.length ? 'media' : r.parados.length || marcar.length ? 'info' : null;
     const partes = [];
+    if (passou.length) partes.push(pl(passou.length, 'visita já passou', 'visitas já passaram'));
     if (enviar.length) partes.push(pl(enviar.length, 'orçamento a enviar', 'orçamentos a enviar'));
     if (marcar.length) partes.push(pl(marcar.length, 'visita a marcar', 'visitas a marcar'));
-    a.titulo = partes.join(' e ') || (r.parados.length ? `${pl(r.parados.length, 'orçamento parado', 'orçamentos parados')} há mais de 7 dias` : '');
-    a.detalhe = partes.length && r.parados.length ? `${r.parados.length} em aberto há mais de 7 dias sem resposta` : partes.length ? `${r.aberto} em aberto` : 'Vale um contato para saber a decisão';
+    a.titulo = partes.join(', ').replace(/, ([^,]*)$/, ' e $1') || (r.parados.length ? `${pl(r.parados.length, 'orçamento parado', 'orçamentos parados')} há mais de 7 dias` : '');
+    a.detalhe = partes.length && r.parados.length ? `${r.parados.length} em aberto há mais de 7 dias sem resposta` : partes.length ? (r.aberto ? `${r.aberto} em aberto` : nomes((passou.length ? passou : enviar.length ? enviar : marcar).map((s) => clientes.nome(s.clienteId)))) : 'Vale um contato para saber a decisão';
     const linhaSv = (s, dir) => `<a class="lin ini-link" href="#/clientes?c=${esc(s.clienteId)}"><div class="ini-tx"><div class="tit">${esc(clientes.rotulo ? clientes.rotulo(s.clienteId) : clientes.nome(s.clienteId))}</div><div class="sub">${esc(s.tipo)}</div></div><div class="dir sub n">${dir}</div></a>`;
     a.corpo = `<div class="nums3"><a href="#/clientes?aba=v"><b>${r.aMarcar}</b><span>visitas a marcar</span></a><a href="#/clientes?aba=e"><b>${r.enviar}</b><span>orçamentos a enviar</span></a><a href="#/clientes?aba=a"><b>${r.aberto}</b><span>em aberto</span></a></div>
+      ${passou.length ? `<div class="subt"><span>A visita aconteceu?</span></div>${passou.slice(0, 4).map((s) => `<div class="lin"><a class="ini-tx ini-abre" href="#/clientes?s=${esc(s.id)}"><div class="tit">${esc(clientes.nome(s.clienteId))}</div><div class="sub">${esc(s.tipo)}, ${dataCurta(s.dataVisita)}</div></a><button class="btn sm" data-a="ini-vis-ok" data-id="${esc(s.id)}">Feita</button><button class="btn sm ghost" data-a="ini-ev" data-id="vis:${esc(s.id)}">Remarcar</button></div>`).join('')}${mais(passou.length - 4, '#/clientes?aba=v', `Mais ${passou.length - 4}`)}` : ''}
       ${enviar.length ? `<div class="subt"><span>A enviar</span></div>${enviar.slice(0, 4).map((s) => linhaSv(s, s.mudouEm ? `há ${pl(diasDesde(s.mudouEm), 'dia', 'dias')}` : '')).join('')}${mais(enviar.length - 4, '#/clientes?aba=e', `Mais ${enviar.length - 4} a enviar`)}` : ''}
       ${r.parados.length ? `<div class="subt"><span>Em aberto há mais de 7 dias</span></div>${r.parados.slice(0, 4).map((s) => linhaSv(s, `${diasDesde(s.mudouEm)} dias`)).join('')}${mais(r.parados.length - 4, '#/clientes?aba=a', `Mais ${r.parados.length - 4} em aberto há mais de 7 dias`)}` : ''}`;
     return a;
@@ -209,12 +250,18 @@
     } else if (!navigator.onLine && i.pendentes) {
       a.nivel = 'info'; a.titulo = 'Sem internet'; a.detalhe = `${pl(i.pendentes, 'alteração guardada', 'alterações guardadas')} no aparelho. Sobem quando a conexão voltar`;
       a.corpo = `<div class="ini-fotos">${icone('nuvem')}<div class="ini-tx"><b>${pl(i.pendentes, 'alteração guardada', 'alterações guardadas')} neste aparelho</b><small>Sobem sozinhas quando a internet voltar.</small></div></div>`;
+    } else {
+      const k = window.SisBackup ? SisBackup.situacao() : null;
+      if (k && k.tem && k.status !== 'ok' && (k.dias === null || k.dias >= 3)) {
+        a.nivel = 'media'; a.titulo = k.dias === null ? 'O backup deste computador ainda não rodou' : `Backup parado há ${k.dias} dias`; a.detalhe = 'O navegador pede a sua permissão para gravar na pasta';
+        a.corpo = `<div class="ini-fotos">${icone('pasta')}<div class="ini-tx"><b>${esc(a.titulo)}</b><small>Um clique libera a pasta e grava a cópia de hoje.</small></div><button class="btn sm" data-a="cfg-bkp">Fazer backup agora</button></div>`;
+      }
     }
     return a;
   }
 
   function areas() {
-    return [areaFin, areaRen, areaRdo, areaFis, areaCob, areaArt, areaCom, areaObr, areaSis].map((f) => { try { return f(); } catch (e) { console.error(e); return null; } }).filter(Boolean)
+    return [areaFin, areaRen, areaRdo, areaFis, areaCob, areaCtr, areaArt, areaCom, areaObr, areaSis].map((f) => { try { return f(); } catch (e) { console.error(e); return null; } }).filter(Boolean)
       .sort((a, b) => ((a.nivel ? NIVEL[a.nivel] : 9) - (b.nivel ? NIVEL[b.nivel] : 9)) || ORDEM_BASE.indexOf(a.id) - ORDEM_BASE.indexOf(b.id));
   }
 
@@ -235,6 +282,12 @@
       <div class="bd">${a.corpo}</div></section>`;
   }
 
+  /** Mapa e WhatsApp do compromisso, sem precisar abrir. */
+  function ondeDe(e) {
+    const end = Sis.agenda.localDe(e), fone = e.clienteId ? clientes.dados(e.clienteId).fone : '';
+    if (!end && !fone) return '';
+    return `<span class="ini-onde">${fone ? `<a class="btn icon" href="${esc(clientes.zap(e.clienteId))}" target="_blank" rel="noopener" data-a="ini-nada" title="WhatsApp do cliente" aria-label="WhatsApp do cliente">${icone('balao')}</a>` : ''}${end ? `<button class="btn icon" data-a="ini-mapa" data-end="${esc(end)}" title="${esc(end)}" aria-label="Abrir no mapa">${icone('mapa')}</button>` : ''}</span>`;
+  }
   function quadroHoje() {
     const hoje = hojeISO();
     const lista = Sis.agenda.doDia(hoje);
@@ -246,7 +299,8 @@
       const agoraSim = minutos(e.inicio) <= agora && fim >= agora;
       return `<div class="lin ini-ev ${fim < agora ? 'passou' : ''} ${agoraSim ? 'agora' : ''}" role="button" tabindex="0" data-a="ini-ev" data-id="${esc(e.id)}">
         <div class="hora"><b>${e.inicio}</b><small>${duracaoTexto(e.duracao)}</small></div><span class="ini-cor" style="background:${c.cor}"></span>
-        <div class="ini-tx"><div class="tit">${esc(e.titulo)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}<span class="cat-et">${esc(c.nome)}${agoraSim ? '<span class="chip info">Agora</span>' : ''}</span></div></div>`;
+        <div class="ini-tx"><div class="tit">${esc(e.titulo)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}<span class="cat-et">${esc(c.nome)}${agoraSim ? '<span class="chip info">Agora</span>' : ''}</span></div>
+        ${ondeDe(e)}</div>`;
     }).join('');
     const prox = Sis.agenda.proximo(hoje);
     const txtProx = prox ? `Próximo: ${quando(prox.data)} às ${prox.inicio}, ${esc(prox.titulo)}` : '';
@@ -291,18 +345,19 @@
     });
     const frase = cap([nHoje ? pl(nHoje, 'compromisso hoje', 'compromissos hoje') : 'agenda livre hoje', alerta ? pl(alerta, 'área pede atenção', 'áreas pedem atenção') : 'tudo em dia'].join(', '));
     el.innerHTML = `<div class="ini-topo"><div class="ini-ola"><h1>${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}, ${esc(nome)}</h1><p>${dataLonga(new Date())}. ${frase}.</p></div>
-        <div class="busca">${icone('busca')}<input class="inp" id="ini-busca" placeholder="Buscar cliente, obra ou nota" autocomplete="off"><div class="busca-caixa" id="ini-caixa" hidden></div></div></div>
+        <div class="busca"><button type="button" data-a="sis-busca">${icone('busca')}<span>Buscar cliente, obra ou nota</span><kbd>Ctrl K</kbd></button></div></div>
       <div class="ini-acoes" role="group" aria-label="Criar">
         <button class="btn" data-a="ini-novo" type="button">${icone('agenda')}Compromisso</button>
         <button class="btn" data-a="ini-tf-foco" type="button">${icone('check')}Tarefa</button>
-        <button class="btn" data-a="cl-cad-novo" type="button">${icone('clientes')}Cliente</button>
+        <button class="btn" data-a="ini-servico" type="button">${icone('maleta')}Serviço</button>
         <button class="btn" data-a="orc-novo" type="button">${icone('orcamento')}Orçamento</button>
+        <button class="btn" data-a="cl-cad-novo" type="button">${icone('clientes')}Cliente</button>
+        <button class="btn" data-a="sis-busca" type="button" title="Boleto, nota fiscal, contrato, obra e o resto">${icone('mais')}Mais</button>
       </div>
       <div class="ini">
         <div class="ini-col">${quadroAtencao(lista)}${col.esq.join('')}</div>
         <div class="ini-col">${quadroHoje()}${quadroTarefas()}${col.dir.join('')}</div>
       </div>`;
-    Sis.ligarBusca($('#ini-busca', el), $('#ini-caixa', el));
     $('[data-ini-tf]', el).addEventListener('submit', () => {
       const inp = $('#ini-tf', el), texto = inp.value.trim();
       if (!texto) { inp.focus(); return; }
@@ -313,7 +368,7 @@
     assinatura = assinar();
   }
 
-  const digitando = () => { const a = document.activeElement; return a && (a.id === 'ini-busca' || a.id === 'ini-tf') && a.value; };
+  const digitando = () => { const a = document.activeElement; return a && a.id === 'ini-tf' && a.value; };
   const podeRedesenhar = () => Sis.rota().mod === 'inicio' && !ui.modalAberto() && !digitando();
   let tRed = null;
   function redesenharSeMudou() {
@@ -324,6 +379,14 @@
 
   const A = Sis.acoes;
   A['ini-tarefa'] = (b) => { Sis.agenda.alternarTarefa(b.dataset.id); ui.toast('Tarefa concluída.'); Sis.desenhar(true); };
+  A['ini-cobrar'] = (b) => {
+    const u = Sis.comercial.linkCobrar(b.dataset.id, +b.dataset.i); if (u) window.open(u, '_blank', 'noopener');
+  };
+  A['ini-venc'] = (b) => Sis.comercial.abrirParcela(b.dataset.id, +b.dataset.i);
+  A['ini-servico'] = () => Sis.comercial.novo();
+  A['ini-vis-ok'] = (b) => { Sis.comercial.mudarEtapa(b.dataset.id, 'enviar'); ui.toast('Visita feita. O orçamento foi para "a enviar".'); Sis.desenhar(true); };
+  A['ini-semct'] = (b) => { Sis.comercial.alterar(b.dataset.id, { semContrato: true }); ui.toast('Certo, não aviso mais deste.', '', { rot: 'Desfazer', fn: () => { Sis.comercial.alterar(b.dataset.id, { semContrato: false }); Sis.desenhar(true); } }); Sis.desenhar(true); };
+  A['ini-mapa'] = (b) => ui.abrirMapa(b.dataset.end);
   A['ini-parcela'] = (b) => Sis.comercial.receberParcela(b.dataset.id, +b.dataset.i);
   A['ini-ev'] = (b) => Sis.agenda.abrir(b.dataset.id);
   A['ini-novo'] = () => Sis.agenda.novoCompromisso({ data: hojeISO(), hora: hhmm(Math.min(20 * 60, Math.ceil((new Date().getHours() * 60 + new Date().getMinutes()) / 60) * 60)) });
@@ -340,5 +403,5 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.a === 'ini-ev') A['ini-ev'](e.target); });
 
   Sis.modulo({ id: 'inicio', nome: 'Início', icone: 'inicio', sistema: false, render });
-  setInterval(() => { if (podeRedesenhar() && !(document.activeElement && document.activeElement.id === 'ini-busca')) Sis.desenhar(true); }, 60000);
+  setInterval(() => { if (podeRedesenhar()) Sis.desenhar(true); }, 60000);
 })();

@@ -4,7 +4,7 @@
    e recebimentos) e o cadastro único de clientes.
    ========================================================= */
 (function () {
-  const { $, $$, esc, norm, r2, brl, hojeISO, deISO, isoData, dataCurta, dataBR, diasDesde, idCurto, kvLocal } = Sis.util;
+  const { $, $$, esc, norm, r2, brl, hojeISO, deISO, isoData, dataCurta, dataBR, diasDesde, idCurto, kvLocal, casa } = Sis.util;
   const { store, ui, icone, clientes } = Sis;
   const T = 'comercial';
   const A = Sis.acoes;
@@ -91,10 +91,20 @@
     return servicos().filter((s) => s.etapa === 'agendada' && s.dataVisita)
       .map((s) => ({ servicoId: s.id, data: s.dataVisita, hora: /^\d{2}:\d{2}$/.test(s.horaVisita || '') ? s.horaVisita : '09:00', tipo: s.tipo, clienteId: s.clienteId }));
   }
+  /** Visitas marcadas cujo dia já passou e que ninguém disse se foi feita. */
+  const visitasPassadas = () => servicos().filter((s) => s.etapa === 'agendada' && s.dataVisita && s.dataVisita < hojeISO()).sort((a, b) => a.dataVisita.localeCompare(b.dataVisita));
+  /** WhatsApp de cobrança de uma parcela: com o boleto, se ainda estiver aberto no banco. */
+  function linkCobrar(sid, i) {
+    const s = servico(sid), p = s && parcelasDe(s)[i]; if (!p) return '';
+    const bol = Sis.cobranca && Sis.ligacoes ? Sis.ligacoes.doServico(sid).boletos.find((b) => ((b.ref && b.ref.pid === p.id) || b.id === p.boletoId) && Sis.cobranca.aberto(b)) : null;
+    if (bol) return Sis.cobranca.linkZap(bol);
+    const venceu = p.venc && p.venc < hojeISO();
+    return clientes.zap(s.clienteId, `${clientes.saudacao(s.clienteId)} Tudo bem? Passando para lembrar do pagamento de ${brl(p.valor)} (${p.desc}), referente a ${s.tipo}${p.venc ? `, com vencimento em ${dataBR(p.venc)}` : ''}.${venceu ? ' Se já foi feito, pode desconsiderar.' : ''}\n\nSouza Engenharia`);
+  }
   function parcelasVencidas() {
     const hoje = hojeISO(), out = [];
     servicos().filter((s) => s.etapa === 'aprovado').forEach((s) => parcelasDe(s).forEach((p, i) => {
-      if (!p.pago && p.venc && p.venc < hoje) out.push({ servicoId: s.id, i, clienteId: s.clienteId, tipo: s.tipo, desc: p.desc, valor: p.valor, venc: p.venc });
+      if (!p.pago && p.venc && p.venc < hoje) out.push({ servicoId: s.id, i, pid: p.id || '', clienteId: s.clienteId, tipo: s.tipo, desc: p.desc, valor: p.valor, venc: p.venc });
     }));
     return out.sort((a, b) => a.venc.localeCompare(b.venc));
   }
@@ -102,7 +112,7 @@
   function parcelasAVencer(dias = 7) {
     const hoje = hojeISO(), ate = Sis.util.isoData(Sis.util.somaDias(new Date(), dias)), out = [];
     servicos().filter((s) => s.etapa === 'aprovado').forEach((s) => parcelasDe(s).forEach((p, i) => {
-      if (!p.pago && p.venc && p.venc >= hoje && p.venc <= ate) out.push({ servicoId: s.id, i, clienteId: s.clienteId, tipo: s.tipo, desc: p.desc, valor: p.valor, venc: p.venc });
+      if (!p.pago && p.venc && p.venc >= hoje && p.venc <= ate) out.push({ servicoId: s.id, i, pid: p.id || '', clienteId: s.clienteId, tipo: s.tipo, desc: p.desc, valor: p.valor, venc: p.venc });
     }));
     return out.sort((a, b) => a.venc.localeCompare(b.venc));
   }
@@ -131,7 +141,7 @@
     return { aMarcar: g.v.filter((s) => s.etapa === 'agendar').length, visitas: g.v.length, enviar: g.e.length, aberto: g.a.length, parados };
   }
 
-  Sis.comercial = { servicos, servico, visitasAgendadas, mudarEtapa, remarcar, parcelasVencidas, parcelasAVencer, marcarParcela, receberParcela: (sid, i) => modalParcela(sid, i, { receber: true }), abrirParcela: (sid, i) => modalParcela(sid, i), resumo,
+  Sis.comercial = { servicos, servico, visitasAgendadas, mudarEtapa, remarcar, parcelasVencidas, parcelasAVencer, marcarParcela, receberParcela: (sid, i) => modalParcela(sid, i, { receber: true }), abrirParcela: (sid, i) => modalParcela(sid, i), resumo, linkCobrar, visitasPassadas,
     criar: (clienteId, tipo, extra) => criarServico(clienteId, tipo, extra), alterar: (id, campos, etapa) => { const s = servico(id); if (s) salvarServico(Object.assign(s, campos), !!etapa); }, doOrcamento, registrarContrato, recebidoDe, valorContrato, quitado, novo: novoServico };
 
   /* ---------- utilidades de contrato ---------- */
@@ -556,8 +566,8 @@
     return id;
   }
   /** Abre o formulário de serviço novo de qualquer tela, com o cliente já escolhido. */
-  function novoServico(clienteId = '', tipo = '') {
-    est.rascunho = { clienteId, nome: '', endereco: '', tipo, etapa: kvLocal.get('nv-etapa', 'agendar') };
+  function novoServico(clienteId = '', tipo = '', nome = '') {
+    est.rascunho = { clienteId, nome, endereco: '', tipo, etapa: kvLocal.get('nv-etapa', 'agendar') };
     est.busca = ''; est.filtro = null;
     if (Sis.rota().mod === 'clientes' && location.hash === '#/clientes') Sis.desenhar(true); else location.hash = '#/clientes';
     setTimeout(() => { const e = $('#nv-tipo'); if (e) { e.closest('.novo-srv').scrollIntoView({ block: 'center' }); e.focus(); } }, 80);
@@ -886,8 +896,10 @@
   Sis.modulo({
     id: 'clientes', nome: 'Clientes', desc: 'Cadastro e orçamentos', icone: 'clientes', sistema: true, render,
     buscar(t) {
-      const out = clientes.buscar(t, 4).map((c) => ({ tipo: 'Cliente', titulo: clientes.rotulo(c.id), sub: c.endereco, rota: '#/clientes/ficha/' + c.id }));
-      servicos().filter((s) => norm(s.tipo).includes(t)).slice(0, 3).forEach((s) => out.push({ tipo: 'Serviço', titulo: s.tipo, sub: clientes.nome(s.clienteId), rota: '#/clientes?s=' + s.id }));
+      const ETAPA = { agendar: 'visita a marcar', agendada: 'visita marcada', enviar: 'orçamento a enviar', aberto: 'em aberto', aprovado: 'contratado', recusado: 'recusado' };
+      const out = clientes.buscar(t, 5).map((c) => { const rep = ((c.fiscal || {}).rep || {}).nome; return { tipo: 'Cliente', titulo: clientes.rotulo(c.id), sub: [c.endereco, rep].filter(Boolean).join(' · '), rota: '#/clientes/ficha/' + c.id }; });
+      servicos().filter((s) => casa(`${s.tipo} ${clientes.nome(s.clienteId)}`, t)).sort((a, b) => String(b.mudouEm || '').localeCompare(String(a.mudouEm || ''))).slice(0, 5)
+        .forEach((s) => out.push({ tipo: 'Serviço', titulo: s.tipo, sub: `${clientes.nome(s.clienteId)} · ${ETAPA[s.etapa] || ''}`, rota: '#/clientes?s=' + s.id }));
       return out;
     },
   });

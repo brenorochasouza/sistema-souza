@@ -12,7 +12,7 @@
    dos avisos, até o novo ser entregue (aí fica "Renovado").
    ========================================================= */
 (function () {
-  const { $, $$, esc, norm, hojeISO, deISO, isoData, somaDias, dataBR } = Sis.util;
+  const { $, $$, esc, norm, hojeISO, deISO, isoData, somaDias, dataBR, casa } = Sis.util;
   const { store, ui, icone, clientes } = Sis;
   const T = 'comercial';
   const TIPO = 'laudo';
@@ -379,7 +379,7 @@
     let f;
     const botoes = [{ rot: 'Excluir', classe: 'danger', esq: true, icone: 'lixo', acao: async (m) => {
       if (!(await ui.confirmar({ titulo: 'Excluir este registro?', msg: `${nomeCli(l)} · ${l.tipo}, renovação em ${dataBR(l.renovacao)}.`, ok: 'Excluir', perigo: true }))) return;
-      store.excluir(T, l.id); m.fechar(); Sis.desenhar(true); ui.toast('Registro excluído.');
+      m.fechar(); store.excluirComDesfazer(T, l.id, 'Registro excluído.'); Sis.desenhar(true);
     } }];
     if (at) botoes.push({ rot: 'Não vai renovar', acao: async (m) => {
       if (!(await ui.confirmar({ titulo: 'Marcar como não renovado?', msg: 'O laudo sai da lista de contatos e vai para o Histórico.', ok: 'Marcar' }))) return;
@@ -435,23 +435,6 @@
     ui.toast(l.contatoEm ? 'Contato registrado hoje.' : 'Contato desmarcado.');
   };
 
-  /* ---------------- card do Início ---------------- */
-  function cardInicio() {
-    sincronizarContratos();
-    const lista = laudos().filter(ativo).map((l) => ({ l, s: situacao(l) })).filter((x) => x.s.k === 'contatar' || x.s.k === 'vencido')
-      .sort((a, b) => String(a.l.renovacao).localeCompare(String(b.l.renovacao)));
-    if (!laudos().length) return '';
-    const sem = lista.filter((x) => !x.l.contatoEm).length;
-    return `<section class="card ord-3"><div class="ini-h"><h2>Renovações</h2><a href="#/renovacoes">${lista.length ? `${lista.length} para contatar` : 'Laudos'}</a></div><div class="bd">
-      ${lista.length ? lista.slice(0, 5).map(({ l, s }) => `<a class="lin" href="#/renovacoes" style="text-decoration:none;color:inherit">
-        <div style="min-width:0;flex:1"><div class="tit">${esc(nomeCli(l))}</div><div class="sub">${esc(l.tipo)}${l.contatoEm ? ` · contatado em ${dataBR(l.contatoEm)}` : ''}</div></div>
-        <div class="dir"><span class="chip ${s.cls}">${esc(s.k === 'vencido' ? s.txt : dataBR(l.renovacao))}</span></div></a>`).join('')
-        + (lista.length > 5 ? `<div class="ini-prox"><a href="#/renovacoes">Mais ${lista.length - 5}</a></div>` : '')
-        + (sem && sem < lista.length ? `<div class="ini-prox">${sem} ainda sem contato</div>` : '')
-        : `<div class="ini-vazio">Nenhum laudo vence nos próximos ${ANTECEDENCIA} dias.</div>`}
-    </div></section>`;
-  }
-
   /** Para o Início: laudos a contatar e vencidos, do mais urgente para o menos. */
   function pendentes() {
     sincronizarContratos();
@@ -461,11 +444,11 @@
   }
 
   /* ---------------- registro ---------------- */
-  Sis.renovacoes = { cardInicio, pendentes, laudos, laudo, contagem, salvar, ativo, aberto, contratado, chaveTipo, sincronizarContratos, somaAnos, excluir: (id) => store.excluir(T, id) };
+  Sis.renovacoes = { pendentes, laudos, laudo, contagem, salvar, ativo, aberto, contratado, chaveTipo, sincronizarContratos, somaAnos, excluir: (id) => store.excluir(T, id) };
   Sis.modulo({
     id: 'renovacoes', nome: 'Renovações', desc: 'Laudos recorrentes', icone: 'repetir', sistema: true, render,
     buscar(t) {
-      return laudos().filter((l) => norm(nomeCli(l) + ' ' + l.tipo).includes(t)).slice(0, 3)
+      return laudos().filter((l) => casa(nomeCli(l) + ' ' + l.tipo, t)).slice(0, 4)
         .map((l) => ({ tipo: 'Renovação', titulo: `${l.tipo}: ${nomeCli(l)}`, sub: `${situacao(l).txt} · renovação em ${dataBR(l.renovacao)}`, rota: '#/renovacoes' }));
     },
   });

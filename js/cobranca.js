@@ -262,7 +262,9 @@
   }
   const linhaFmt = (l) => { const d = dig(l); return d.length === 47 ? `${d.slice(0, 5)}.${d.slice(5, 10)} ${d.slice(10, 15)}.${d.slice(15, 21)} ${d.slice(21, 26)}.${d.slice(26, 32)} ${d.slice(32, 33)} ${d.slice(33)}` : l; };
   function whatsBoleto(b) {
-    const t = `Olá! Segue o boleto de ${brl(b.valor)}${b.descricao ? `, referente a ${b.descricao}` : ''}, com vencimento em ${dataBR(b.vencimento)}.`
+    const venceu = b.vencimento < Sis.util.hojeISO(), quem = clientes.saudacao(b.clienteId);
+    const t = (venceu ? `${quem} Tudo bem? Passando para lembrar do boleto de ${brl(b.valor)}${b.descricao ? `, referente a ${b.descricao}` : ''}, que venceu em ${dataBR(b.vencimento)}. Se o pagamento já foi feito, pode desconsiderar.`
+      : `${quem} Segue o boleto de ${brl(b.valor)}${b.descricao ? `, referente a ${b.descricao}` : ''}, com vencimento em ${dataBR(b.vencimento)}.`)
       + `${b.linha ? `\n\nLinha digitável:\n${linhaFmt(b.linha)}` : ''}${b.pix ? `\n\nPix copia e cola:\n${b.pix}` : ''}\n\nSouza Engenharia`;
     return clientes.zap(b.clienteId, t);
   }
@@ -852,12 +854,12 @@
     return { vencidos, semNota };
   }
 
-  Sis.cobranca = { cfg, boletos, notas, boleto, nota, aberto: abertoB, cancelar: cancelarBoleto, oferecerCancelar, chipsParcela, acoesParcela, publico, alertas, sincronizarBoletos, sitBoleto, modalBoleto, modalNota, emitirNota, docValido };
+  Sis.cobranca = { cfg, boletos, notas, boleto, nota, aberto: abertoB, cancelar: cancelarBoleto, linkZap: whatsBoleto, oferecerCancelar, chipsParcela, acoesParcela, publico, alertas, sincronizarBoletos, sitBoleto, modalBoleto, modalNota, emitirNota, docValido };
   Sis.modulo({
     id: 'cobranca', nome: 'Notas e boletos', desc: 'Boleto com Pix e nota fiscal', icone: 'nota', sistema: true, render,
     buscar(t) {
-      const n = Sis.util.norm, nome = (x) => clientes.nome(x.clienteId) || (x.pagador || x.tomador || {}).nome || '', num = dig(t);
-      const casa = (txt, val) => n(txt).includes(t) || (num.length >= 2 && String(Math.round(Number(val) * 100)).startsWith(num));
+      const nome = (x) => clientes.nome(x.clienteId) || (x.pagador || x.tomador || {}).nome || '', num = dig(t);
+      const casa = (txt, val) => Sis.util.casa(txt, t) || (num.length >= 2 && String(Math.round(Number(val) * 100)).startsWith(num));
       return notas().filter((x) => (num && String(x.numero) === num) || casa(`nota nf ${x.numero} ${nome(x)} ${x.descricao || ''}`, x.valor)).slice(0, 3).map((x) => ({ tipo: 'Nota fiscal', titulo: `NF ${x.numero || '-'} · ${nome(x)}`, sub: `${brl(x.valor)} · ${dataBR(String(x.emitidaEm).slice(0, 10))}${x.situacao === 'cancelada' ? ' · cancelada' : ''}`, rota: `#/cobranca?aba=notas&mes=${String(x.competencia || x.emitidaEm || '').slice(0, 7)}` }))
         .concat(boletos().filter((x) => casa(`boleto ${nome(x)} ${x.descricao || ''}`, x.valor)).slice(0, 3).map((x) => ({ tipo: 'Boleto', titulo: `${brl(x.valor)} · ${nome(x)}`, sub: `${sitBoleto(x).txt}${x.descricao ? ' · ' + x.descricao : ''}`, rota: `#/cobranca?aba=boletos&f=${abertoB(x) ? 'abertos' : pagoB(x) ? 'pagos' : 'todos'}` })));
     },

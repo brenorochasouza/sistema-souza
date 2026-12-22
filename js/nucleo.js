@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.40';
+  const VERSAO = '1.4.41';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -14,6 +14,9 @@ window.Sis = (function () {
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
+  /** Todas as palavras de `t` (já normalizado) aparecem no texto, em qualquer ordem. */
+  let _casaT = '', _casaP = [];
+  const casa = (texto, t) => { if (t !== _casaT) { _casaT = t; _casaP = t.split(' ').filter(Boolean); } const n = norm(texto); return _casaP.every((p) => n.includes(p)); };
   const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
   const _brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const brl = (n) => _brl.format(r2(n)).replace(/ /g, ' ');
@@ -240,6 +243,7 @@ window.Sis = (function () {
       pend.clear();
       await idbOp('reg', 'readwrite', (s) => { s.clear(); });
       await idbOp('pend', 'readwrite', (s) => { s.clear(); });
+      try { localStorage.removeItem('souza.recentes'); } catch (e) { /* sem armazenamento */ }
       for (const t of TABELAS) await kv.del('cursor:' + t);
     },
     /** Todos os registros, para backup. */
@@ -547,6 +551,14 @@ window.Sis = (function () {
   }
 
   /* ---------------- componentes de tela ---------------- */
+  /** No celular, o botão Voltar fecha a janela aberta em vez de sair da tela. Devolve a função que desliga. */
+  function aoVoltar(fechar) {
+    if (typeof window.CloseWatcher !== 'function') return () => {};
+    let w;
+    try { w = new CloseWatcher(); } catch (e) { return () => {}; }
+    w.onclose = () => { if (w) { w = null; fechar(); } };
+    return () => { if (w) { const x = w; w = null; x.destroy(); } };
+  }
   const pilha = [];
   const ui = {
     abrirModal({ titulo, sub = '', corpo = '', botoes = [], largo = false, folha = false, aoAbrir, aoCancelar }) {
@@ -563,11 +575,12 @@ window.Sis = (function () {
       const m = { el: bg, fechado: false };
       m.fechar = () => {
         if (m.fechado) return;
-        m.fechado = true; bg.remove();
+        m.fechado = true; bg.remove(); vigia();
         const i = pilha.indexOf(m); if (i >= 0) pilha.splice(i, 1);
         if (!pilha.length) { document.body.classList.remove('com-modal'); redesenharSePendente(); }
       };
       m.cancelar = () => { m.fechar(); if (aoCancelar) aoCancelar(); };
+      const vigia = aoVoltar(() => { if (!m.fechado) m.cancelar(); });
       pilha.push(m);
       $('[data-m="x"]', bg).addEventListener('click', m.cancelar);
       bg.addEventListener('mousedown', (e) => { bg._fora = e.target === bg; });
@@ -650,6 +663,7 @@ window.Sis = (function () {
       caixa.addEventListener('click', (ev) => { const b = ev.target.closest('.sug'); if (b) escolher(+b.dataset.i); });
       return { fechar, abrir };
     },
+    aoVoltar,
     baixarArquivo(nome, conteudo, tipo = 'application/json') {
       const blob = conteudo instanceof Blob ? conteudo : new Blob([conteudo], { type: tipo });
       const a = document.createElement('a');
@@ -686,7 +700,7 @@ window.Sis = (function () {
   const _cad = store.memo(['clientes'], () => {
     const l = store.dados('clientes', 'cliente').sort((a, b) => cmpNome(a.nome, b.nome));
     const nome = new Map(), numero = new Map();
-    const busca = l.map((c) => { const n = norm(c.nome); if (!nome.has(n)) nome.set(n, c); if (c.numero && !numero.has(String(c.numero))) numero.set(String(c.numero), c); return { c, n, e: norm(c.endereco) }; });
+    const busca = l.map((c) => { const n = norm(c.nome); if (!nome.has(n)) nome.set(n, c); if (c.numero && !numero.has(String(c.numero))) numero.set(String(c.numero), c); const f = c.fiscal || {}; return { c, n, e: norm(c.endereco), f: norm([f.nome, (f.rep || {}).nome, f.email, String(f.doc || '').replace(/\D/g, ''), String(f.fone || '').replace(/\D/g, '')].join(' ')) }; });
     return { l, nome, numero, busca };
   });
   const clientes = {
@@ -710,8 +724,9 @@ window.Sis = (function () {
       store.salvar('clientes', id, 'cliente', Object.assign({}, r.dados, campos));
     },
     buscar(t, limite = 6) {
-      // número da pasta igual, nome que começa com o texto, nome que contém e, por último, o endereço (cada grupo em ordem alfabética)
-      const out = _cad().busca.map((x) => ({ c: x.c, p: !t ? 1 : String(x.c.numero || '') === t ? 0 : x.n.startsWith(t) ? 1 : x.n.includes(t) ? 2 : x.e.includes(t) ? 3 : 9 })).filter((x) => x.p < 9);
+      // número da pasta igual, nome que começa com o texto, nome que contém, endereço e, por último, síndico, CNPJ, telefone ou e-mail (cada grupo em ordem alfabética)
+      const ps = String(t || '').split(' ').filter(Boolean), num = /^[\d.\-/() ]{5,}$/.test(t || '') ? t.replace(/\D/g, '') : '';
+      const out = _cad().busca.map((x) => ({ c: x.c, p: !t ? 1 : String(x.c.numero || '') === t ? 0 : x.n.startsWith(t) ? 1 : x.n.includes(t) ? 2 : ps.every((p) => x.n.includes(p)) ? 3 : ps.every((p) => x.n.includes(p) || x.e.includes(p)) ? 4 : (num && x.f.includes(num)) || ps.every((p) => x.n.includes(p) || x.e.includes(p) || x.f.includes(p)) ? 5 : 9 })).filter((x) => x.p < 9);
       return out.sort((a, b) => a.p - b.p).slice(0, limite).map((x) => x.c);
     },
     /** Quem usa o cliente. Cada módulo registra uma função de contagem. */
@@ -803,6 +818,8 @@ window.Sis = (function () {
   /** Dados do cliente para documentos (a razão social cai no nome do cadastro quando está em branco). */
   clientes.dados = (id) => { const c = clientes.get(id); if (!c) return cadastro.normal(); const f = cadastro.normal(c.fiscal || {}); if (!f.nome) f.nome = c.nome; return f; };
   /** WhatsApp do cliente (o telefone do cadastro) com a mensagem pronta. */
+  /** "Olá, Maria!" com o primeiro nome do síndico ou responsável, ou só "Olá!". */
+  clientes.saudacao = (id) => { const c = clientes.get(id), n = String(((c && c.fiscal && c.fiscal.rep) || {}).nome || '').trim().split(/\s+/)[0]; return n && n.length > 2 && !/^(sr|sra|dr|dra)\.?$/i.test(n) ? `Olá, ${n.charAt(0).toUpperCase() + n.slice(1).toLowerCase()}!` : 'Olá!'; };
   clientes.zap = (id, texto) => { const c = clientes.get(id); return zap(c && c.fiscal && c.fiscal.fone, texto); };
   /** Grava os dados do cliente sem perder o que não veio (ex.: o boleto não mexe no representante). */
   clientes.salvarDados = (id, f) => {
@@ -959,6 +976,7 @@ window.Sis = (function () {
     app.innerHTML = `<div class="shell">
       <aside class="lateral">
         <a class="lat-logo" href="#/inicio"><img src="img/logo.png?v=${VERSAO}" alt="Souza Engenharia"></a>
+        <button class="lat-busca" data-a="sis-busca" type="button">${icone('busca')}<span>Buscar</span><kbd>Ctrl K</kbd></button>
         <nav class="lat-nav" aria-label="Sistemas">
           <a href="#/inicio" data-nav="inicio">${icone('inicio')}<span>Início</span></a>
           ${sistemas.map((m) => `<a href="#/${m.id}" data-nav="${m.id}">${icone(m.icone)}<span>${esc(m.nome)}</span></a>`).join('')}
@@ -1014,44 +1032,6 @@ window.Sis = (function () {
     if (pilha.length || digitando()) { _redesenhar = true; return; }
     desenhar(true);
   });
-
-  /* ---------------- busca geral ---------------- */
-  function resultadosBusca(texto) {
-    const t = norm(texto);
-    if (t.length < 2) return [];
-    const out = [];
-    buscadores.forEach((fn) => { try { out.push(...fn(t)); } catch (e) { console.error(e); } });
-    return out.slice(0, 12);
-  }
-  function htmlResultados(lista, t) {
-    if (!lista.length) return '<div class="busca-vazia">Nada encontrado.</div>';
-    return lista.map((r) => `<a class="busca-it" href="${esc(r.rota)}"><span class="busca-tipo">${esc(r.tipo)}</span><span class="busca-txt"><b>${ui.realce(r.titulo, t)}</b>${r.sub ? `<small>${ui.realce(r.sub, t)}</small>` : ''}</span></a>`).join('');
-  }
-  function ligarBusca(inp, caixa) {
-    const atualizar = () => {
-      const lista = resultadosBusca(inp.value);
-      caixa.hidden = !inp.value.trim() || inp.value.trim().length < 2;
-      caixa.innerHTML = htmlResultados(lista, norm(inp.value));
-    };
-    inp.addEventListener('input', atualizar);
-    inp.addEventListener('focus', atualizar);
-    inp.addEventListener('blur', () => setTimeout(() => { caixa.hidden = true; }, 200));
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const a = $('.busca-it', caixa); if (a) { location.hash = a.getAttribute('href'); inp.blur(); } } if (e.key === 'Escape') inp.blur(); });
-    caixa.addEventListener('mousedown', (e) => e.preventDefault());
-    caixa.addEventListener('click', () => { inp.blur(); });
-  }
-  acoes['sis-busca'] = () => {
-    ui.abrirModal({
-      titulo: 'Buscar', folha: true,
-      corpo: '<input class="inp" data-b="inp" placeholder="Cliente, obra, compromisso ou nota" autocomplete="off" autofocus><div class="busca-res" data-b="res"></div>',
-      aoAbrir: (el, m) => {
-        const inp = $('[data-b=inp]', el), res = $('[data-b=res]', el);
-        inp.addEventListener('input', () => { res.innerHTML = inp.value.trim().length < 2 ? '' : htmlResultados(resultadosBusca(inp.value), norm(inp.value)); });
-        res.addEventListener('click', (e) => { if (e.target.closest('.busca-it')) m.fechar(); });
-        setTimeout(() => inp.focus(), 60);
-      },
-    });
-  };
 
   /* ---------------- login ---------------- */
   function telaLogin(msgErro = '', loginAnterior = '') {
@@ -1215,11 +1195,11 @@ window.Sis = (function () {
 
   return {
     VERSAO, TABELAS, mudar,
-    util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome },
+    util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome, casa },
     icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente, funcao, cadastro,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },
-    modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, ligarBusca, iniciar, versaoNova, conferirVersao, recarregar,
+    modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, buscadores, iniciar, versaoNova, conferirVersao, recarregar,
     rota: () => rotaAtual,
     /** Registra o aviso de outro banco no indicador de sincronização (estado() devolve null quando está tudo certo). */
     syncExtra(estado, acao) { syncExtra.estado = estado; syncExtra.acao = acao; atualizarIndicador(); },

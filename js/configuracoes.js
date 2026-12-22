@@ -96,6 +96,8 @@
   }
   window.SisBackup = {
     async automatico() { await carregarBackup(); await backupPasta(false); },
+    /** Backup automático deste computador: dias sem gravar e se o navegador está pedindo a permissão da pasta de novo. */
+    situacao: () => ({ tem: !!B.pasta, disponivel: FS_OK && !matchMedia('(max-width: 899px)').matches, dias: B.ultimo ? Math.floor((Date.now() - B.ultimo) / 86400000) : null, status: B.status }),
   };
   setInterval(() => backupPasta(false), 30 * 60 * 1000);
 

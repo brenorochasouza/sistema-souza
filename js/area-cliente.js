@@ -699,9 +699,11 @@
     const sv = servicosDe(c.id);
     const ok = await ui.confirmar({ titulo: `Excluir ${c.nome}?`, msg: `${sv.length ? `Os ${sv.length} serviços somem da área do cliente. ` : ''}Os arquivos no Drive não são tocados. Quem tinha acesso a este cliente deixa de ver.`, ok: 'Excluir', perigo: true });
     if (!ok) return;
-    sv.forEach((s) => B.store.excluir(T, s.id));
+    const ligadas = obrasRdo().filter((o) => o.areaCliente === c.id).map((o) => o.id);
     obrasRdo().filter((o) => o.areaCliente === c.id).forEach((o) => { const r = B.store.get('obras', o.id); const d = Object.assign({}, r.dados); delete d.areaCliente; B.store.salvar('obras', r.id, 'obra', d, r.grupo); });
-    B.store.excluir(T, c.id);
+    B.store.excluirComDesfazer(T, [c.id].concat(sv.map((s) => s.id)), 'Cliente excluído da Área do cliente.', () => {
+      ligadas.forEach((id) => { const r = B.store.get('obras', id); if (r) B.store.salvar('obras', id, 'obra', Object.assign({}, r.dados, { areaCliente: c.id }), r.grupo); });
+    });
     location.hash = '#/area';
   };
 
@@ -756,7 +758,7 @@
       botoes: [
         ...(novo ? [] : [{ rot: 'Excluir serviço', classe: 'danger', esq: true, acao: async (m) => {
           if (!(await ui.confirmar({ titulo: 'Excluir este serviço?', msg: 'Ele e os links somem da área do cliente. Os arquivos no Drive não são tocados.', ok: 'Excluir', perigo: true }))) return;
-          B.store.excluir(T, s.id); m.fechar(); sincronizarRenovacoes(); Sis.desenhar(true);
+          m.fechar(); B.store.excluirComDesfazer(T, s.id, 'Serviço excluído da Área do cliente.', () => sincronizarRenovacoes()); sincronizarRenovacoes(); Sis.desenhar(true);
         } }]),
         { rot: 'Cancelar' },
         { rot: novo ? 'Criar serviço' : 'Salvar', classe: 'primary', acao: (m) => {
@@ -771,9 +773,17 @@
           const rs = sincronizarRenovacoes();
           Sis.desenhar(true);
           if (rs && rs.criados.length) ui.toast(`Entrou nas Renovações: renovação em ${dataBR(rs.criados[0].renovacao)}.`);
+          if (d.situacao === 'entregue' && s.situacao !== 'entregue') cobrarEntrega(d);
         } },
       ],
     });
+  }
+  /** Serviço entregue: lembra da parcela "na entrega" do contrato ligado, que ainda está sem data. */
+  async function cobrarEntrega(d) {
+    const s = d.contratoId && Sis.comercial ? Sis.comercial.servico(d.contratoId) : null;
+    const ps = (s && s.contrato && s.contrato.forma !== 'medicao' && s.contrato.parcelas) || [], i = ps.findIndex((p) => !p.pago && !p.venc);
+    if (i < 0) return;
+    if (await ui.confirmar({ titulo: 'Cobrar a entrega?', msg: `O contrato deste serviço tem ${brl(ps[i].valor)} em aberto sem data de vencimento: ${ps[i].desc}. Quer pôr o vencimento agora?`, ok: 'Pôr vencimento' })) Sis.comercial.abrirParcela(s.id, i);
   }
   A['ac-sv-novo'] = (b) => modalServico(b.dataset.c, null);
   A['ac-sv-art'] = (b) => {
@@ -842,7 +852,7 @@
     render,
     buscar(t) {
       if (!B.conectado() || B.perfil() !== 'master') return [];
-      return clientes().filter((c) => norm(rotulo(c)).includes(t)).slice(0, 4).map((c) => ({ tipo: 'Área do cliente', titulo: rotulo(c), sub: `${servicosDe(c.id).length} serviços`, rota: `#/area/${c.id}` }));
+      return clientes().filter((c) => Sis.util.casa(rotulo(c), t)).slice(0, 4).map((c) => ({ tipo: 'Área do cliente', titulo: rotulo(c), sub: `${servicosDe(c.id).length} serviços`, rota: `#/area/${c.id}` }));
     },
   });
 })();

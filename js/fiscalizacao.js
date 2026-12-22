@@ -182,8 +182,8 @@
       botoes: [
         ...(novo ? [] : [{ rot: 'Excluir obra', classe: 'danger', esq: true, acao: async (m) => {
           if (!(await ui.confirmar({ titulo: `Excluir "${o.nome}"?`, msg: `${ocs.length ? `As ${ocs.length} ocorrências e o histórico saem do sistema e do portal. ` : ''}As fotos continuam no seu Drive.`, ok: 'Excluir', perigo: true }))) return;
-          B.store.lista(T).filter((r) => r.grupo === o.id || r.id === o.id).forEach((r) => B.store.excluir(T, r.id));
-          m.fechar(); location.hash = '#/fiscalizacao'; ui.toast('Obra excluída.');
+          m.fechar(); location.hash = '#/fiscalizacao';
+          B.store.excluirComDesfazer(T, B.store.lista(T).filter((r) => r.grupo === o.id || r.id === o.id).map((r) => r.id), 'Obra excluída.');
         } }]),
         { rot: 'Cancelar' },
         { rot: novo ? 'Criar obra' : 'Salvar', classe: 'primary', acao: (m) => {
@@ -614,7 +614,7 @@
     render,
     buscar(t) {
       if (!B.conectado() || B.perfil() !== 'master') return [];
-      return obras().filter((o) => norm(`${o.nome} ${nomeCli(o)} ${o.construtora} ${o.codigo}`).includes(t)).slice(0, 4).map((o) => ({ tipo: 'Fiscalização', titulo: o.nome, sub: [nomeCli(o), o.construtora].filter(Boolean).join(' · '), rota: `#/fiscalizacao/${o.id}` }));
+      return obras().filter((o) => Sis.util.casa(`${o.nome} ${nomeCli(o)} ${o.construtora} ${o.codigo}`, t)).slice(0, 4).map((o) => ({ tipo: 'Fiscalização', titulo: o.nome, sub: [nomeCli(o), o.construtora].filter(Boolean).join(' · '), rota: `#/fiscalizacao/${o.id}` }));
     },
   });
 })();

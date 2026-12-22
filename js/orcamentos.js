@@ -1156,7 +1156,8 @@
 
   /* ---------------- menus ---------------- */
   let popAtual = null, popAncora = null, popY = 0;
-  function fecharPop() { if (popAtual) { popAtual.remove(); popAtual = null; popAncora = null; } }
+  let popVigia = null;
+  function fecharPop() { if (popAtual) { popAtual.remove(); popAtual = null; popAncora = null; } if (popVigia) { popVigia(); popVigia = null; } }
   function popover(ancora, itens) {
     if (popAtual && popAncora === ancora) { fecharPop(); return; }
     fecharPop();
@@ -1164,7 +1165,7 @@
     p.className = 'o-pop'; p.setAttribute('role', 'menu');
     p.innerHTML = itens.map((it, i) => (it === '-' ? '<hr>' : `<button type="button" role="menuitem" data-i="${i}" class="${it.perigo ? 'perigo' : ''} ${it.on ? 'on' : ''}" ${it.off ? 'disabled' : ''}>${it.ic ? icone(it.ic) : '<span class="ic"></span>'}<span>${esc(it.rot)}</span>${it.atalho ? `<kbd>${esc(it.atalho)}</kbd>` : ''}</button>`)).join('');
     document.body.appendChild(p);
-    popAtual = p; popAncora = ancora; popY = window.scrollY;
+    popAtual = p; popAncora = ancora; popY = window.scrollY; popVigia = ui.aoVoltar(() => { popVigia = null; fecharPop(); });
     const r = ancora.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
     let x = Math.min(r.right - w, innerWidth - w - 8); if (x < 8) x = 8;
     let y = r.bottom + 4; if (y + h > innerHeight - 8) y = Math.max(8, r.top - h - 4);
@@ -2728,7 +2729,7 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
       else renderLista(el);
     },
     buscar(t) {
-      return store.lista(T, 'orcamento').filter((r) => norm([r.dados.titulo, r.dados.codigo, clientes.nome(r.dados.clienteId)].join(' ')).includes(t))
+      return store.lista(T, 'orcamento').filter((r) => Sis.util.casa(`${r.dados.titulo} ${r.dados.codigo} ${clientes.nome(r.dados.clienteId)}`, t))
         .sort((a, b) => String(b.dados.atualizadoEm || '').localeCompare(String(a.dados.atualizadoEm || ''))).slice(0, 4).map((r) => resumo(r.id))
         .map((o) => ({ tipo: 'Orçamento', titulo: o.titulo, sub: `Nº ${o.codigo || 's/n'} · ${clientes.nome(o.clienteId) || 'sem cliente'} · ${brl(o.total)}`, rota: `#/orcamentos/${o.id}` }));
     },
