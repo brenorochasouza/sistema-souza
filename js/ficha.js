@@ -101,7 +101,7 @@
         ${obras ? cartao('Obras', obras) : ''}
         ${area ? cartao('Área do cliente', area, { rota: `#/area/${l.area[0] ? l.area[0].id : ''}` }) : ''}
         ${ren ? cartao('Renovações', ren, { rota: '#/renovacoes' }) : ''}
-        ${docs ? cartao('Notas e boletos', docs, { rota: '#/cobranca' }) : ''}
+        ${docs ? cartao('Notas e boletos', docs, { rota: '#/cobranca?aba=boletos' }) : ''}
         ${ag.length ? cartao('Agenda', ag.slice(0, 5).map((e) => linha({ rota: `#/agenda?d=${e.data}`, tit: e.tit, sub: `${dataBR(e.data)}${e.hora ? ` às ${e.hora}` : ''}` })).join(''), { rota: '#/agenda' }) : ''}
       </div></div>`;
     const ob = $('[data-q=fc-obs]', el);

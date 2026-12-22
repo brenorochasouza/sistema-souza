@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.42';
+  const VERSAO = '1.4.43';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -24,6 +24,28 @@ window.Sis = (function () {
   function uid() {
     if (window.crypto && crypto.randomUUID) { try { return crypto.randomUUID(); } catch { /* sem suporte */ } }
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
+  }
+  /** JSON sem o que o banco recusa: caractere nulo (vem ao colar de PDF ou Excel) e emoji cortado ao meio. */
+  const limparTexto = (s) => s.replace(/\u0000/g, '').replace(/[\uD800-\uDFFF]/gu, '');
+  const jsonSeguro = (x) => { const j = JSON.stringify(x); return /\\u(?:0000|d[89a-f])/i.test(j) ? JSON.stringify(x, (k, v) => (typeof v === 'string' ? limparTexto(v) : v)) : j; };
+  /** Divide a fila em lotes pequenos: até 200 registros ou cerca de 700 KB. */
+  function emLotes(fila, maxN = 200, maxB = 700000) {
+    const out = []; let l = [], n = 0;
+    fila.forEach((x) => { const t = JSON.stringify(x.dados || {}).length + 200; if (l.length && (l.length >= maxN || n + t > maxB)) { out.push(l); l = []; n = 0; } l.push(x); n += t; });
+    if (l.length) out.push(l);
+    return out;
+  }
+  /** Envia um lote. Se o banco recusar, manda um por um, para um registro com problema não segurar os outros. */
+  async function enviarLote(lote, mandar) {
+    const soUm = (e) => e.status === 413 || /timeout/i.test(e.message || '') || (e.status >= 400 && e.status < 500 && ![401, 403, 404, 408, 429].includes(e.status));
+    try { await mandar(lote); return { foi: lote, recusados: [] }; }
+    catch (e) {
+      if (!soUm(e)) throw e;
+      if (lote.length === 1) return { foi: [], recusados: [{ x: lote[0], motivo: e.message }] };
+    }
+    const r = { foi: [], recusados: [] };
+    for (const x of lote) { const u = await enviarLote([x], mandar); r.foi.push(...u.foi); r.recusados.push(...u.recusados); }
+    return r;
   }
   const idCurto = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const p2 = (n) => String(n).padStart(2, '0');
@@ -296,7 +318,7 @@ window.Sis = (function () {
   async function sbFetch(caminho, { method = 'GET', body, auth = true, tentativa = 0 } = {}) {
     const h = { apikey: S.sb.chave, 'Content-Type': 'application/json' };
     if (auth) { await renovarToken(false); h.Authorization = 'Bearer ' + S.sessao.access_token; }
-    const res = await fetch(sbUrl(caminho), { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+    const res = await fetch(sbUrl(caminho), { method, headers: h, body: body === undefined ? undefined : jsonSeguro(body) });
     if (res.status === 401 && auth && tentativa === 0) { await renovarToken(true); return sbFetch(caminho, { method, body, auth, tentativa: 1 }); }
     if (!res.ok) {
       let msg = res.statusText || 'Erro ' + res.status;
@@ -433,9 +455,11 @@ window.Sis = (function () {
       S.sincronizando = true; atualizarIndicador();
       try {
         await _filaIdb;
-        await enviarPendentes();
+        // um problema no envio não impede de receber o que os outros aparelhos mandaram
+        let recusa = null;
+        try { recusa = textoRecusa(await enviarPendentes()); } catch (e) { if (semConexao(e) || S.sessaoExpirada) throw e; recusa = e.message || String(e); }
         const mudou = await baixarAlteracoes();
-        S.ultimaSync = new Date(); S.erroSync = null; S.online = true;
+        S.ultimaSync = new Date(); S.erroSync = recusa; S.online = true; if (recusa) anotarErro('Sincronização: ' + recusa);
         if (mudou.size) avisar(mudou, 'remoto');
       } catch (e) {
         if (semConexao(e)) { S.online = false; S.erroSync = null; }
@@ -461,21 +485,25 @@ window.Sis = (function () {
     info: () => ({ ultima: S.ultimaSync, erro: S.erroSync, pendentes: pend.size, online: S.online, url: S.sb && S.sb.url, email: S.sessao && S.sessao.user && S.sessao.user.email, ausentes: [...S.ausentes] }),
     ausentes: () => S.ausentes,
   };
+  /** Envia a fila. Devolve os registros que o banco recusou (continuam no aparelho e na fila). */
   async function enviarPendentes() {
+    const recusados = [];
     for (const t of TABELAS) {
-      const ids = [...pend.keys()].filter((k) => k.startsWith(t + '|')).map((k) => k.slice(t.length + 1));
-      for (let i = 0; i < ids.length; i += 200) {
-        const lote = ids.slice(i, i + 200).map((id) => mapas[t].get(id)).filter(Boolean)
-          .map((r) => ({ id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: !!r.excluido }));
-        if (!lote.length) continue;
-        try { await sbFetch('/rest/v1/rpc/sincronizar_lote', { method: 'POST', body: { p_tabela: t, p_lote: lote } }); }
+      const fila = [...pend.keys()].filter((k) => k.startsWith(t + '|')).map((k) => mapas[t].get(k.slice(t.length + 1))).filter(Boolean)
+        .map((r) => ({ id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: !!r.excluido }));
+      for (const lote of emLotes(fila)) {
+        let r;
+        try { r = await enviarLote(lote, (l) => sbFetch('/rest/v1/rpc/sincronizar_lote', { method: 'POST', body: { p_tabela: t, p_lote: l } })); }
         catch (e) { if (tabelaAusente(e)) { S.ausentes.add(t); break; } throw e; }
+        r.recusados.forEach((y) => recusados.push(Object.assign({ t }, y)));
         const enviados = [];
-        for (const x of lote) { const k = t + '|' + x.id; if (pend.get(k) === x.atualizado_em) { pend.delete(k); enviados.push(k); } }
+        for (const x of r.foi) { const k = t + '|' + x.id; if (pend.get(k) === x.atualizado_em) { pend.delete(k); enviados.push(k); } }
         await idbOp('pend', 'readwrite', (s) => { enviados.forEach((k) => s.delete(k)); });
       }
     }
+    return recusados;
   }
+  const textoRecusa = (l) => (l.length ? `O banco recusou ${l.length === 1 ? 'um registro' : l.length + ' registros'} (${[...new Set(l.map((y) => y.t))].join(', ')}). O resto sincronizou. Motivo: ${String(l[0].motivo || '').split('\n')[0]}` : null);
   async function baixarAlteracoes() {
     const mudou = new Set();
     for (const t of TABELAS) {
@@ -703,6 +731,11 @@ window.Sis = (function () {
 
   /* Ações por clique para os módulos: <button data-a="nome" ...> */
   const acoes = {};
+  acoes['sis-recarregar'] = () => recarregar();
+  acoes['sis-diagnostico'] = async () => {
+    const t = diagnostico();
+    try { await navigator.clipboard.writeText(t); ui.toast('Diagnóstico copiado. Cole na conversa.'); } catch (e) { ui.abrirModal({ titulo: 'Diagnóstico', corpo: `<textarea class="inp" rows="14" readonly>${esc(t)}</textarea>`, botoes: [{ rot: 'Fechar', classe: 'primary' }] }); }
+  };
   document.addEventListener('click', (e) => {
     const el = e.target.closest && e.target.closest('[data-a]');
     if (!el || el.disabled) return;
@@ -1036,7 +1069,7 @@ window.Sis = (function () {
     const y = window.scrollY;
     const m = modPor(nova.mod);
     try { m.render(main, nova.partes, nova.params); }
-    catch (e) { console.error(e); main.innerHTML = `<div class="empty"><b>Não foi possível abrir esta tela</b>${esc(e.message)}</div>`; }
+    catch (e) { console.error(e); anotarErro('Tela não abriu: ' + e.message, String(e.stack || '').split('\n').slice(1, 3).join(' | ')); main.innerHTML = `<div class="empty"><b>Não foi possível abrir esta tela</b>${esc(e.message)}<p class="actions" style="justify-content:center;margin-top:14px"><button class="btn" data-a="sis-recarregar">${icone('atualizar')}Recarregar</button><button class="btn ghost" data-a="sis-diagnostico">${icone('copiar')}Copiar diagnóstico</button></p></div>`; }
     if (manterScroll && !mudouMod) window.scrollTo(0, y);
     else if (mudouMod) window.scrollTo(0, 0);
     document.title = (m.nome && nova.mod !== 'inicio' ? m.nome + ' · ' : '') + 'Souza Engenharia';
@@ -1109,6 +1142,28 @@ window.Sis = (function () {
       telaLogin(); return;
     }
     await abrirSistema();
+  }
+
+  /* ---------------- registro de erros (só neste aparelho) ---------------- */
+  /** Guarda os últimos erros, sem dados de cliente, para eu conseguir achar o defeito quando você avisar. */
+  function anotarErro(msg, onde = '') {
+    const m = String(msg || 'erro').replace(/\s+/g, ' ').slice(0, 220); if (/ResizeObserver|Failed to fetch|NetworkError|Load failed|AbortError/i.test(m)) return;
+    const l = kvLocal.get('erros', []), ant = l[0];
+    if (ant && ant.msg === m) { ant.n = (ant.n || 1) + 1; ant.em = new Date().toISOString(); } else l.unshift({ em: new Date().toISOString(), v: VERSAO, tela: String(location.hash).split('?')[0].slice(0, 80), msg: m, onde: String(onde || '').replace(/https?:\/\/[^/]+\//g, '').slice(0, 160) });
+    kvLocal.set('erros', l.slice(0, 30));
+  }
+  window.addEventListener('error', (e) => { if (e.message) anotarErro(e.message, e.error && e.error.stack ? String(e.error.stack).split('\n').slice(1, 3).join(' | ') : `${e.filename || ''}:${e.lineno || ''}`); });
+  window.addEventListener('unhandledrejection', (e) => { const r = e.reason; if (r) anotarErro(r.message || r, r.stack ? String(r.stack).split('\n').slice(1, 3).join(' | ') : ''); });
+  /** Texto para colar na conversa quando algo der errado. */
+  function diagnostico() {
+    const i = sync.info(), B = window.RDOB, k = window.SisBackup ? window.SisBackup.situacao() : null, l = kvLocal.get('erros', []);
+    const h = (d) => (d ? new Date(d).toLocaleString('pt-BR') : 'nunca');
+    return [`Sistema Souza Engenharia ${VERSAO}`, `Aparelho: ${navigator.userAgent}`, `Tela: ${innerWidth}x${innerHeight}${matchMedia('(display-mode: standalone)').matches ? ', instalado' : ', no navegador'}`,
+      `Internet: ${navigator.onLine ? 'sim' : 'não'}. Última sincronização: ${h(i.ultima)}. Na fila: ${i.pendentes}${i.erro ? `. Erro: ${i.erro}` : ''}`,
+      B && B.pronto ? `Diário: ${B.pronto() && B.conectado() ? `conectado, última ${h(B.ultima())}, na fila ${B.pendentes()}` : 'não conectado'}` : '',
+      k && k.tem ? `Backup: ${k.dias === null ? 'nunca' : `há ${k.dias} dias`} (${k.status || 'sem situação'})` : 'Backup: sem pasta neste aparelho',
+      `Registros: ${store.tamanhos().map((t) => `${t.t} ${t.n}`).join(', ')}`,
+      l.length ? `\nÚltimos erros:\n${l.map((x) => `${h(x.em)} | ${x.v} | ${x.tela} | ${x.msg}${x.n > 1 ? ` (${x.n}x)` : ''}${x.onde ? ` | ${x.onde}` : ''}`).join('\n')}` : '\nNenhum erro registrado.'].filter(Boolean).join('\n');
   }
 
   /* ---------------- versão nova ---------------- */
@@ -1210,11 +1265,11 @@ window.Sis = (function () {
 
   return {
     VERSAO, TABELAS, mudar,
-    util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome, casa },
+    util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome, casa, jsonSeguro, emLotes, enviarLote },
     icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente, funcao, cadastro,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },
-    modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, buscadores, iniciar, versaoNova, conferirVersao, recarregar,
+    modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, buscadores, iniciar, versaoNova, conferirVersao, recarregar, anotarErro, diagnostico,
     rota: () => rotaAtual,
     /** Registra o aviso de outro banco no indicador de sincronização (estado() devolve null quando está tudo certo). */
     syncExtra(estado, acao) { syncExtra.estado = estado; syncExtra.acao = acao; atualizarIndicador(); },

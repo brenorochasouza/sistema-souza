@@ -192,7 +192,7 @@ window.RDOB = (function () {
   async function req(caminho, { method = 'GET', json, body, headers = {}, auth = true, tentativa = 0 } = {}) {
     const h = Object.assign({ apikey: S.sb.chave }, json !== undefined ? { 'Content-Type': 'application/json' } : {}, headers);
     if (auth) { await renovar(false); h.Authorization = 'Bearer ' + S.sessao.access_token; }
-    const res = await fetch(url(caminho), { method, headers: h, body: json !== undefined ? JSON.stringify(json) : body });
+    const res = await fetch(url(caminho), { method, headers: h, body: json !== undefined ? Sis.util.jsonSeguro(json) : body });
     if (res.status === 401 && auth && tentativa === 0) { await renovar(true); return req(caminho, { method, json, body, headers, auth, tentativa: 1 }); }
     if (!res.ok) {
       let msg = res.statusText || 'Erro ' + res.status;
@@ -370,11 +370,14 @@ window.RDOB = (function () {
       S.sincronizando = true; avisarEstado();
       try {
         await fila;
-        await enviar();
+        // um problema no envio não impede de receber o que os outros aparelhos mandaram
+        let recusa = null;
+        try { const l = await enviar(); if (l.length) recusa = `O banco recusou ${l.length === 1 ? 'um registro' : l.length + ' registros'}. O resto sincronizou. Motivo: ${String(l[0].motivo || '').split('\n')[0]}`; }
+        catch (e) { if (semConexao(e) || S.expirada || e.status === 404) throw e; recusa = e.message || String(e); }
         const mudouEu = await atualizarEu();
         if (!perfil()) { S.erro = null; S.online = true; return; }
         const mudou = (await baixar()) || mudouEu;
-        S.ultima = new Date(); S.erro = null; S.online = true; S.ausente = false;
+        S.ultima = new Date(); S.erro = recusa; S.online = true; S.ausente = false;
         if (mudou) avisar('remoto');
       } catch (e) {
         if (semConexao(e)) { S.online = false; S.erro = null; }
@@ -388,7 +391,9 @@ window.RDOB = (function () {
       fotos.processar();
     },
   };
+  /** Envia a fila. Devolve os registros que o banco recusou (continuam no aparelho e na fila). */
   async function enviar() {
+    const recusados = [];
     for (const t of TAB) {
       const ids = [...pend.keys()].filter((k) => k.startsWith(t + '|')).map((k) => k.slice(t.length + 1));
       // só o master grava obras e configuração; o resto nem sai do aparelho
@@ -396,17 +401,18 @@ window.RDOB = (function () {
         if (ids.length) { ids.forEach((id) => pend.delete(t + '|' + id)); await op('pend', 'readwrite', (s) => { ids.forEach((id) => s.delete(t + '|' + id)); }); }
         continue;
       }
-      for (let i = 0; i < ids.length; i += 100) {
-        const lote = ids.slice(i, i + 100).map((id) => mapas[t].get(id)).filter(Boolean)
-          .map((r) => ({ id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: !!r.excluido }));
-        if (!lote.length) continue;
-        try { await req('/rest/v1/rpc/sincronizar_lote', { method: 'POST', json: { p_tabela: t, p_lote: lote } }); S.falta.delete(t); }
+      const daFila = ids.map((id) => mapas[t].get(id)).filter(Boolean).map((r) => ({ id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: !!r.excluido }));
+      for (const lote of Sis.util.emLotes(daFila, 100)) {
+        let r;
+        try { r = await Sis.util.enviarLote(lote, (l) => req('/rest/v1/rpc/sincronizar_lote', { method: 'POST', json: { p_tabela: t, p_lote: l } })); S.falta.delete(t); }
         catch (e) { if (faltaNoBanco(t, e)) { S.falta.add(t); break; } throw e; }
+        r.recusados.forEach((y) => recusados.push(y));
         const ok = [];
-        for (const x of lote) { const k = t + '|' + x.id; if (pend.get(k) === x.atualizado_em) { pend.delete(k); ok.push(k); } }
+        for (const x of r.foi) { const k = t + '|' + x.id; if (pend.get(k) === x.atualizado_em) { pend.delete(k); ok.push(k); } }
         await op('pend', 'readwrite', (s) => { ok.forEach((k) => s.delete(k)); });
       }
     }
+    return recusados;
   }
   async function baixar() {
     let mudou = false;

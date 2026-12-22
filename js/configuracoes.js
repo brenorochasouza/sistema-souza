@@ -174,7 +174,7 @@
         </div></div>
         ${Sis.orcamentosConfig ? Sis.orcamentosConfig.card() : ''}
         ${obras ? obras.cardCategorias() + obras.cardEmpresa() : ''}
-        <p class="tiny muted">Sistema Souza Engenharia, versão ${esc(Sis.VERSAO)}</p>
+        <p class="tiny muted">Sistema Souza Engenharia, versão ${esc(Sis.VERSAO)}. <button class="link" data-a="sis-diagnostico">Copiar diagnóstico</button> (versão, sincronização e últimos erros, sem dados de clientes)</p>
       </div>
     </div>`;
   }

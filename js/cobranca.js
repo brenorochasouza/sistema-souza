@@ -615,7 +615,7 @@
   }
 
   /* ---------------- telas ---------------- */
-  const est = { aba: 'boletos', filtro: 'abertos', mes: hojeISO().slice(0, 7), teste: null };
+  const est = { aba: 'receber', rec: '', filtro: 'abertos', mes: hojeISO().slice(0, 7), teste: null };
   const chip = (s) => `<span class="chip ${s.cls}">${esc(s.rot)}</span>`;
   const bti = (a, ic, rot, extra = '') => `<button class="btn icon sm" data-a="${a}" ${extra} aria-label="${esc(rot)}" title="${esc(rot)}">${icone(ic)}</button>`;
 
@@ -637,6 +637,48 @@
         ${n.situacao !== 'cancelada' ? `<a class="btn icon sm" href="${esc(whatsNota(n))}" target="_blank" rel="noopener" aria-label="Enviar pelo WhatsApp" title="Enviar pelo WhatsApp">${icone('compartilhar')}</a>${bti('cb-n-cancelar', 'lixo', 'Cancelar a nota', `data-id="${n.id}"`)}` : ''}</span></li>`;
   }
 
+  /* ---------------- a receber: as parcelas de todos os contratos, mês a mês ---------------- */
+  /** Todas as parcelas dos contratos fechados, com o serviço e a posição. */
+  const parcelasTodas = store.memo([T], () => (Sis.comercial ? Sis.comercial.servicos() : []).filter((s) => s.etapa === 'aprovado' && s.contrato && !s.contrato.pendente)
+    .flatMap((s) => (s.contrato.parcelas || []).map((p, i) => ({ s, p, i }))));
+  const mesDe = (iso) => String(iso || '').slice(0, 7);
+  const maisMes = (m, n) => { const [a, b] = m.split('-').map(Number), x = new Date(a, b - 1 + n, 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; };
+  const recebido = (p) => Sis.comercial.recebidoDe(p);
+  function linhaParcela({ s, p, i }) {
+    const hoje = hojeISO(), atras = !p.pago && p.venc && p.venc < hoje, n = p.nfseId && nota(p.nfseId), temNota = n && n.situacao !== 'cancelada';
+    return `<li class="cb-r ${p.pago ? 'pago' : atras ? 'atras' : ''}">${p.pago ? `<span class="ck on" aria-hidden="true">${icone('check')}</span>` : `<button class="ck" data-a="ini-parcela" data-id="${esc(s.id)}" data-i="${i}" title="Marcar como recebida" aria-label="Marcar como recebida">${icone('check')}</button>`}
+      <a class="cb-r-t ini-abre" href="#/clientes/ficha/${esc(s.clienteId)}"><b class="tit">${esc(clientes.nome(s.clienteId) || 'Sem cliente')}</b><small>${esc([p.desc, s.tipo].filter(Boolean).join(' · '))}</small></a>
+      <span class="cb-r-d">${p.pago ? `Recebido em ${dataBR(p.dataPago)}` : p.venc ? `${atras ? 'Venceu' : 'Vence'} em ${dataBR(p.venc)}` : 'Sem data'}</span>
+      <span class="cb-r-a">${p.pago ? (temNota ? `<button type="button" class="btn sm ghost" data-a="cb-p-vern" data-id="${esc(n.id)}">${icone('nota')}NF nº ${esc(n.numero)}</button>` : `<button type="button" class="btn sm ghost" data-a="cb-p-nota" data-sid="${esc(s.id)}" data-i="${i}">${icone('nota')}Emitir nota</button>`)
+        : `${p.venc ? '' : `<button type="button" class="btn sm" data-a="ini-venc" data-id="${esc(s.id)}" data-i="${i}">Pôr vencimento</button>`}${acoesParcela(s.id, i)}${atras ? `<button type="button" class="btn sm" data-a="ini-cobrar" data-id="${esc(s.id)}" data-i="${i}" title="WhatsApp com a cobrança pronta">${icone('balao')}Cobrar</button>` : ''}`}</span>
+      <b class="cb-r-v n">${brl(p.pago ? recebido(p) : p.valor)}</b></li>`;
+  }
+  function telaReceber() {
+    const hoje = hojeISO(), atual = mesDe(hoje), l = parcelasTodas(), abertas = l.filter((x) => !x.p.pago), pagas = l.filter((x) => x.p.pago);
+    const venc = abertas.filter((x) => x.p.venc && x.p.venc < hoje), sem = abertas.filter((x) => !x.p.venc);
+    const soma = (a, f = (x) => Number(x.p.valor) || 0) => a.reduce((t, x) => t + f(x), 0), somaRec = (a) => soma(a, (x) => recebido(x.p));
+    // meses: dois para trás (o que entrou) e até um ano à frente (o que vai entrar)
+    const ult = abertas.map((x) => mesDe(x.p.venc)).filter(Boolean).sort().pop() || atual, meses = [];
+    for (let m = maisMes(atual, -2); meses.length < 15 && (m <= ult || m <= maisMes(atual, 3)); m = maisMes(m, 1)) meses.push(m);
+    if (!est.rec || (est.rec !== 'venc' && est.rec !== 'sem' && !meses.includes(est.rec))) est.rec = atual;
+    const doMes = (m) => abertas.filter((x) => mesDe(x.p.venc) === m), noMes = (m) => pagas.filter((x) => mesDe(x.p.dataPago) === m);
+    const vals = meses.map((m) => (m < atual ? somaRec(noMes(m)) : soma(doMes(m)))), max = Math.max(1, ...vals);
+    const chip = (k, rot, v, cls = '', pct = 0) => `<button type="button" class="cb-m ${cls} ${est.rec === k ? 'on' : ''}" data-a="cb-rec" data-v="${k}" aria-pressed="${est.rec === k}"><span>${rot}</span><b>${Sis.util.brl0(v)}</b><i style="width:${Math.round(pct * 100)}%"></i></button>`;
+    const nomeM = (m) => { const [a, b] = m.split('-'); return `${MESES_LONGOS[+b - 1].slice(0, 3)}${a !== atual.slice(0, 4) ? ' ' + a.slice(2) : ''}`; };
+    const porVenc = (a, b) => String(a.p.venc || '9').localeCompare(String(b.p.venc || '9')), porPago = (a, b) => String(b.p.dataPago).localeCompare(String(a.p.dataPago));
+    const grupo = (rot, a, tot, cls = '') => (a.length ? `<div class="cb-rg ${cls}"><h4>${rot}<span class="n">${brl(tot)}</span></h4><ul class="cb-rl">${a.map(linhaParcela).join('')}</ul></div>` : '');
+    const m = est.rec, mes = m !== 'venc' && m !== 'sem';
+    let corpo;
+    if (m === 'venc') corpo = grupo(`${venc.length} ${venc.length === 1 ? 'parcela vencida' : 'parcelas vencidas'}`, venc.sort(porVenc), soma(venc), 'ruim');
+    else if (m === 'sem') corpo = grupo('Sem data de vencimento (na entrega ou a combinar)', sem, soma(sem));
+    else {
+      const antes = m === atual ? venc.filter((x) => mesDe(x.p.venc) < atual).sort(porVenc) : [], ab = doMes(m).sort(porVenc), pg = noMes(m).sort(porPago);
+      corpo = grupo('Vencidas dos meses anteriores', antes, soma(antes), 'ruim') + grupo(`A receber em ${mesNome(m)}`, ab, soma(ab)) + grupo(`Recebido em ${mesNome(m)}`, pg, somaRec(pg), 'ok');
+    }
+    return `<div class="cb-meses" role="group" aria-label="Período">${venc.length ? chip('venc', 'Vencidas', soma(venc), 'ruim') : ''}${meses.map((x, k) => chip(x, nomeM(x), vals[k], x < atual ? 'passou' : x === atual ? 'atual' : '', vals[k] / max)).join('')}${sem.length ? chip('sem', 'Sem data', soma(sem)) : ''}</div>
+      <section class="card cb-rec">${corpo || `<div class="empty">${mes ? `Nada a receber em ${esc(mesNome(m))}.` : 'Nada aqui.'} As parcelas vêm dos contratos registrados em Clientes.</div>`}</section>`;
+  }
+  A['cb-rec'] = (b) => { est.rec = b.dataset.v; Sis.desenhar(true); };
   function telaBoletos() {
     const bs = boletos(), hoje = hojeISO(), mes = hoje.slice(0, 7);
     const aRec = bs.filter((b) => abertoB(b) && !vencidoB(b)), venc = bs.filter(vencidoB), pagosMes = bs.filter((b) => pagoB(b) && String(b.dataSituacao).slice(0, 7) === mes);
@@ -707,7 +749,7 @@
   }
 
   function render(el, partes, params = {}) {
-    if (params.aba && ['boletos', 'notas', 'config'].includes(params.aba)) est.aba = params.aba;
+    if (params.aba && ['receber', 'boletos', 'notas', 'config'].includes(params.aba)) est.aba = params.aba;
     const chegou = location.hash; // filtro e mês que vieram da busca valem só na chegada
     if (chegou !== est.chegou) { est.chegou = chegou; if (['abertos', 'pagos', 'todos'].includes(params.f)) est.filtro = params.f; if (/^\d{4}-\d{2}$/.test(params.mes || '')) est.mes = params.mes; }
     const c = cfg();
@@ -715,8 +757,9 @@
         <div class="actions">${producao(c) ? '' : '<span class="chip atencao" title="As notas saem sem valor fiscal até você mudar para Produção em Configurar">Nota em homologação</span>'}
           <button class="btn" data-a="cb-novo-boleto">${icone('boleto')}Novo boleto</button><button class="btn primary" data-a="cb-nova-nota">${icone('nota')}Nova nota</button></div></div>
       ${!emissorPronto(c) && est.aba !== 'config' ? `<div class="card cb-aviso"><div class="bd">${icone('info')}<span>Antes da primeira nota, preencha o emissor e teste a conexão em <a href="#/cobranca?aba=config">Configurar</a>.</span></div></div>` : ''}
-      <nav class="ob-abas">${[['boletos', 'Boletos'], ['notas', 'Notas fiscais'], ['config', 'Configurar']].map(([k, r]) => `<a href="#/cobranca?aba=${k}" class="${est.aba === k ? 'ativo' : ''}">${r}</a>`).join('')}</nav>
-      ${est.aba === 'notas' ? telaNotas() : est.aba === 'config' ? telaConfig() : telaBoletos()}`;
+      <nav class="ob-abas">${[['receber', 'A receber'], ['boletos', 'Boletos'], ['notas', 'Notas fiscais'], ['config', 'Configurar']].map(([k, r]) => `<a href="#/cobranca?aba=${k}" class="${est.aba === k ? 'ativo' : ''}">${r}</a>`).join('')}</nav>
+      ${est.aba === 'notas' ? telaNotas() : est.aba === 'config' ? telaConfig() : est.aba === 'boletos' ? telaBoletos() : telaReceber()}`;
+    const mOn = $('.cb-m.on', el); if (mOn) mOn.parentElement.scrollLeft = mOn.offsetLeft - mOn.parentElement.offsetLeft - 70;
     if (est.aba !== 'config') { est.pfxHtml = ''; est.pfxArq = null; est.prepAberto = false; }
     const dt = $('.cb-prep', el);
     if (dt) dt.addEventListener('toggle', () => { est.prepAberto = dt.open; });
@@ -724,7 +767,7 @@
     if (fi) fi.addEventListener('change', () => { est.pfxArq = fi.files[0] || null; });
     const m = $('[data-q=mes]', el);
     if (m) m.addEventListener('change', () => { if (m.value) { est.mes = m.value; render(el, partes, {}); } });
-    if (est.aba === 'boletos') sincronizarBoletos();
+    if (est.aba === 'boletos' || est.aba === 'receber') sincronizarBoletos();
   }
 
   /* ---------------- ações ---------------- */

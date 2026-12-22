@@ -39,7 +39,7 @@
       <a class="ini-tx ini-abre" href="#/clientes?s=${esc(x.servicoId)}"><div class="tit">${esc(clientes.nome(x.clienteId))}</div><div class="sub">${esc(x.desc)}, ${vencida ? `venceu em ${dataCurta(x.venc)}` : `vence ${quando(x.venc)}`}${comBoleto(x) ? ', com boleto' : ''}</div></a><div class="dir n">${brl(x.valor)}</div>
       ${vencida ? `<button class="btn sm ini-cobrar" data-a="ini-cobrar" data-id="${esc(x.servicoId)}" data-i="${x.i}" title="WhatsApp com a cobrança pronta" aria-label="Cobrar pelo WhatsApp">${icone('balao')}<span class="so-pc">Cobrar</span></button>` : ''}</div>`;
     const entregues = parcelasDeEntrega();
-    const a = { id: 'fin', nome: 'Financeiro', ic: 'dinheiro', rota: '#/clientes?aba=c', rotaTxt: 'Contratos', nivel: null, corpo: '' };
+    const a = { id: 'fin', nome: 'Financeiro', ic: 'dinheiro', rota: '#/cobranca?aba=receber', rotaTxt: 'A receber', nivel: null, corpo: '' };
     if (v.length) {
       a.nivel = 'alta';
       a.titulo = pl(v.length, 'parcela vencida', 'parcelas vencidas');
@@ -53,13 +53,13 @@
     }
     if (v.length) {
       a.corpo += `<div class="ini-total"><b>${brl(tv)}</b><span>vencido em ${pl(v.length, 'parcela', 'parcelas')}</span></div>
-        ${v.slice(0, 6).map((x) => linha(x, true)).join('')}${mais(v.length - 6, '#/clientes?aba=c', `Mais ${pl(v.length - 6, 'parcela vencida', 'parcelas vencidas')}`)}`;
+        ${v.slice(0, 6).map((x) => linha(x, true)).join('')}${mais(v.length - 6, '#/cobranca?aba=receber', `Mais ${pl(v.length - 6, 'parcela vencida', 'parcelas vencidas')}`)}`;
     }
     if (entregues.length) {
       if (!v.length) { a.nivel = 'media'; a.titulo = pl(entregues.length, 'serviço entregue com pagamento em aberto', 'serviços entregues com pagamento em aberto'); a.detalhe = nomes(entregues.map((x) => clientes.nome(x.clienteId))); a.valor = brl0(soma(entregues, 'valor')); }
       a.corpo += `<div class="subt"><span>Entregue, falta cobrar</span></div>${entregues.slice(0, 5).map((x) => `<div class="lin"><a class="ini-tx ini-abre" href="#/clientes?s=${esc(x.servicoId)}"><div class="tit">${esc(clientes.nome(x.clienteId))}</div><div class="sub">${esc(x.desc)}, ${esc(x.tipo)}</div></a><div class="dir n">${brl(x.valor)}</div><button class="btn sm" data-a="ini-venc" data-id="${esc(x.servicoId)}" data-i="${x.i}">Pôr vencimento</button></div>`).join('')}`;
     }
-    if (p.length) a.corpo += `<div class="subt"><span>Vencem nos próximos 7 dias</span><span class="n">${brl(tp)}</span></div>${p.slice(0, 5).map((x) => linha(x, false)).join('')}${mais(p.length - 5, '#/clientes?aba=c', `Mais ${p.length - 5}`)}`;
+    if (p.length) a.corpo += `<div class="subt"><span>Vencem nos próximos 7 dias</span><span class="n">${brl(tp)}</span></div>${p.slice(0, 5).map((x) => linha(x, false)).join('')}${mais(p.length - 5, '#/cobranca?aba=receber', `Mais ${p.length - 5}`)}`;
     return a;
   }
 
@@ -165,7 +165,7 @@
     const noFin = new Set(Sis.comercial.parcelasVencidas().map((x) => x.servicoId + '|' + x.pid));
     const vencidos = al.vencidos.filter((b) => !(b.ref && noFin.has(b.ref.sid + '|' + b.ref.pid)));
     if (!vencidos.length && !semNota.length && !Sis.cobranca.boletos().length) return null;
-    const a = { id: 'cob', nome: 'Notas e boletos', ic: 'nota', rota: '#/cobranca', rotaTxt: 'Abrir', nivel: null, corpo: '' };
+    const a = { id: 'cob', nome: 'Notas e boletos', ic: 'nota', rota: '#/cobranca?aba=boletos', rotaTxt: 'Abrir', nivel: null, corpo: '' };
     if (!vencidos.length && !semNota.length) return a;
     a.nivel = vencidos.length ? 'alta' : 'media';
     const partes = [];
@@ -330,7 +330,10 @@
     return JSON.stringify([B && B.pronto && B.pronto(), r && r.aprovar.map((d) => d.id), r && r.fotos, r && r.erro]);
   }
 
-  function render(el) {
+  /** Atalhos do ícone do app no celular (segurar o dedo no ícone): abrem direto o que você quer fazer. */
+  const ATALHOS = { buscar: () => Sis.abrirBusca(), compromisso: () => A['ini-novo'](), tarefa: () => A['ini-tf-foco'](), servico: () => Sis.comercial.novo() };
+  function render(el, partes, params = {}) {
+    if (params.acao && ATALHOS[params.acao]) { const fn = ATALHOS[params.acao]; history.replaceState(null, '', '#/inicio'); setTimeout(fn, 150); }
     const B = window.RDOB;
     if (B && B.projetoFixo && B.projetoFixo() && !B.pronto()) B.iniciar().then(redesenharSeMudou).catch(() => {});
     const lista = areas();

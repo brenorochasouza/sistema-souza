@@ -193,6 +193,8 @@
     { id: 'backup', nome: 'Backup automático', dica: '',
       fn: () => { const k = window.SisBackup ? SisBackup.situacao() : null; if (!k || !k.disponivel) return []; if (!k.tem) return [{ tit: 'Este computador não tem a pasta de backup escolhida', sub: 'Escolha a pasta do Google Drive uma vez e a cópia passa a ser automática', rota: '#/configuracoes', acoes: [['Escolher a pasta', () => Sis.acoes['cfg-pasta']()]] }]; return k.status !== 'ok' && (k.dias === null || k.dias >= 3) ? [{ tit: k.dias === null ? 'O backup ainda não rodou neste computador' : `Último backup há ${k.dias} dias`, sub: 'O navegador pede a permissão da pasta de novo', rota: '#/configuracoes', acoes: [['Fazer backup agora', () => Sis.acoes['cfg-bkp']()]] }] : []; } },
   ];
+  SISTEMA.push({ id: 'erros', nome: 'Erros neste aparelho', dica: 'Copie o diagnóstico e cole na conversa: ele mostra onde foi, sem dados de clientes.',
+    fn: () => { const lim = Date.now() - 7 * 86400000, l = Sis.util.kvLocal.get('erros', []).filter((x) => Date.parse(x.em) > lim), n = l.reduce((t, x) => t + (x.n || 1), 0); return l.length ? [{ tit: `${pl(n, 'erro', 'erros')} nos últimos 7 dias`, sub: l[0].msg, acoes: [['Copiar diagnóstico', () => Sis.acoes['sis-diagnostico']()], ['Limpar', () => { Sis.util.kvLocal.set('erros', []); Sis.desenhar(true); }]] }] : []; } });
   const GRUPOS = [['Dinheiro', 'dinheiro', DINHEIRO], ['Ligações entre os módulos', 'vinculo', LIGACOES], ['Cadastro de clientes', 'clientes', CADASTRO], ['Sistema', 'nuvem', SISTEMA]];
   const rodar = (c) => { try { return c.fn(); } catch (e) { console.error(e); return [{ tit: 'Não consegui fazer esta conferência', sub: e.message, acoes: [] }]; } };
 
