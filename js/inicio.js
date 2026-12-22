@@ -390,7 +390,7 @@
   };
   A['ini-venc'] = (b) => Sis.comercial.abrirParcela(b.dataset.id, +b.dataset.i);
   A['ini-servico'] = () => Sis.comercial.novo();
-  A['ini-vis-ok'] = (b) => { Sis.comercial.mudarEtapa(b.dataset.id, 'enviar'); ui.toast('Visita feita. O orçamento foi para "a enviar".'); Sis.desenhar(true); };
+  A['ini-vis-ok'] = (b) => Sis.comercial.visitaFeita(b.dataset.id);
   A['ini-semct'] = (b) => { Sis.comercial.alterar(b.dataset.id, { semContrato: true }); ui.toast('Certo, não aviso mais deste.', '', { rot: 'Desfazer', fn: () => { Sis.comercial.alterar(b.dataset.id, { semContrato: false }); Sis.desenhar(true); } }); Sis.desenhar(true); };
   A['ini-mapa'] = (b) => ui.abrirMapa(b.dataset.end);
   A['ini-parcela'] = (b) => Sis.comercial.receberParcela(b.dataset.id, +b.dataset.i);

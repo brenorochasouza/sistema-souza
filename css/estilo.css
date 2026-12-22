@@ -579,6 +579,11 @@ mark{background:none;color:var(--brand-700);font-weight:600}
 .ag-agora::before{content:"";position:absolute;left:-1px;top:-5px;width:8px;height:8px;border-radius:2px;background:var(--brand)}
 .ag-ev{all:unset;box-sizing:border-box;position:absolute;overflow:hidden;cursor:pointer;border-radius:7px;padding:4px 7px;z-index:5;background:var(--cf);border:1px solid var(--cb);color:var(--ink);display:block}
 .ag-ev:hover{filter:brightness(.97)}
+@media (pointer:fine){.ag-ev:not(.visita)::after{content:'';position:absolute;left:0;right:0;bottom:0;height:7px;cursor:ns-resize}}
+.ag-origem{opacity:.35}
+.ag-fant{z-index:9;pointer-events:none;box-shadow:0 8px 20px rgba(42,36,24,.18);border-color:var(--brand)}
+body.ag-arr,body.ag-arr *{cursor:grabbing!important;user-select:none}
+body.ag-est,body.ag-est *{cursor:ns-resize!important}
 .ag-ev .h{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .ag-ev .t{font-size:12.5px;font-weight:500;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ag-ev .s{font-size:11.5px;color:var(--muted);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

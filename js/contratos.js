@@ -416,9 +416,9 @@
     if (partes[0]) {
       const r = contrato(partes[0]);
       if (!r) { el.innerHTML = `<div class="empty">Contrato não encontrado. <a href="#/contratos">Voltar</a></div>`; return; }
-      if (est.id !== r.id) { est.id = r.id; est.ct = r; est.texto = null; est.salvo = true; ungz(r.tz).then((t) => { if (est.id === r.id) { est.texto = t; Sis.desenhar(true); } }); }
+      if (est.id !== r.id) { est.id = r.id; est.ct = r; est.texto = null; est.salvo = true; est.falhou = false; ungz(r.tz).then((t) => { if (est.id === r.id) { est.texto = t; Sis.desenhar(true); } }).catch((e) => { Sis.anotarErro('Texto do contrato não abriu: ' + e.message); if (est.id === r.id) { est.falhou = true; Sis.desenhar(true); } }); }
       else if (est.salvo) est.ct = r; // sem edição pendente: pega a versão do banco
-      if (est.texto == null) { el.innerHTML = '<div class="empty">Abrindo o contrato…</div>'; return; }
+      if (est.texto == null) { el.innerHTML = est.falhou ? `<div class="card"><div class="empty"><b>O texto deste contrato não abriu</b>Os dados (cliente, valor e parcelas) estão guardados. O texto pode ser montado de novo a partir do modelo.<p class="actions" style="justify-content:center;margin-top:14px"><a class="btn" href="#/contratos">Voltar</a><button class="btn primary" data-a="ct-remontar">Montar do modelo</button></p></div></div>` : '<div class="empty">Abrindo o contrato…</div>'; return; }
       el.innerHTML = telaEditor();
       ligarEditor(el, false);
       return;
@@ -556,6 +556,11 @@
   A['ct-cr-tirar'] = (b) => mudarLista('cronograma', (l) => l.splice(+b.dataset.i, 1));
   A['ct-rp-mais'] = () => mudarLista('responsaveis', (l) => l.push({ nome: '', registro: '' }));
   A['ct-rp-tirar'] = (b) => mudarLista('responsaveis', (l) => l.splice(+b.dataset.i, 1));
+  A['ct-remontar'] = async () => {
+    const ct = est.ct; if (!ct) return;
+    const m = modelos().find((x) => x.id === ct.modelo) || modelos()[0];
+    est.texto = await textoModelo(m); est.falhou = false; est.salvo = false; await salvarAgora(); Sis.desenhar(true); ui.toast('Texto montado pelo modelo. Confira antes de enviar.');
+  };
   A['ct-texto-modelo'] = async () => {
     if (!est.ct) return;
     const m = modelo(est.ct.modelo);
@@ -576,7 +581,7 @@
         if (link && !/^https?:\/\/\S+$/.test(link)) { $('[name=link]', m.el).classList.add('erro'); ui.toast('Isso não parece um link.'); return; }
         Object.assign(est.ct, { situacao: 'assinado', assinadoEm: d }, link ? { linkAssinado: link } : {}); await salvar(est.ct, null);
         if (link && Sis.areaCliente) daArea.forEach((x) => { const sv = Sis.areaCliente.servico(x.id); if (sv && sv.contratoUrl !== link) { sv.contratoUrl = link; Sis.areaCliente.salvarServico(sv); } });
-        m.fechar(); ui.toast('Contrato marcado como assinado.'); Sis.desenhar(true);
+        m.fechar(); const sid = est.ct && est.ct.sid; ui.toast('Contrato marcado como assinado.', '', sid && Sis.ligacoes && Sis.comercial.servico(sid) ? { rot: 'Próximos passos', fn: () => Sis.ligacoes.abrir(sid) } : null); Sis.desenhar(true);
       } }],
     });
   };

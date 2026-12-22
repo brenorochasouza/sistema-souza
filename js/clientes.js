@@ -141,7 +141,7 @@
     return { aMarcar: g.v.filter((s) => s.etapa === 'agendar').length, visitas: g.v.length, enviar: g.e.length, aberto: g.a.length, parados };
   }
 
-  Sis.comercial = { servicos, servico, visitasAgendadas, mudarEtapa, remarcar, parcelasVencidas, parcelasAVencer, marcarParcela, receberParcela: (sid, i) => modalParcela(sid, i, { receber: true }), abrirParcela: (sid, i) => modalParcela(sid, i), resumo, linkCobrar, visitasPassadas,
+  Sis.comercial = { servicos, servico, visitasAgendadas, mudarEtapa, remarcar, parcelasVencidas, parcelasAVencer, marcarParcela, receberParcela: (sid, i) => modalParcela(sid, i, { receber: true }), abrirParcela: (sid, i) => modalParcela(sid, i), resumo, linkCobrar, visitasPassadas, visitaFeita: (sid) => etapaComDesfazer(sid, 'enviar'),
     criar: (clienteId, tipo, extra) => criarServico(clienteId, tipo, extra), alterar: (id, campos, etapa) => { const s = servico(id); if (s) salvarServico(Object.assign(s, campos), !!etapa); }, doOrcamento, registrarContrato, recebidoDe, valorContrato, quitado, novo: novoServico };
 
   /* ---------- utilidades de contrato ---------- */
@@ -690,7 +690,16 @@
     ui.toast('Visita marcada. Ela já aparece na agenda.');
     Sis.desenhar(true);
   };
-  A['cl-etapa'] = (b) => { mudarEtapa(b.dataset.id, b.dataset.e); Sis.desenhar(true); };
+  const DITO = { agendar: 'Voltou para as visitas a marcar.', enviar: 'Foi para os orçamentos a enviar.', aberto: 'Orçamento em aberto, aguardando a resposta.', recusado: 'Marcado como recusado. Fica no fim de "Em aberto".' };
+  /** Muda a etapa e deixa desfazer (o orçamento ligado volta junto). */
+  function etapaComDesfazer(id, etapa) {
+    const r = store.get(T, id); if (!r) return;
+    const de = r.dados.etapa, orcs = Sis.orcamentos ? Sis.orcamentos.doServico(id).map((o) => [o.id, o.status]) : [];
+    mudarEtapa(id, etapa); Sis.desenhar(true);
+    if (etapa === 'enviar' && de === 'agendada' && !orcs.length && Sis.orcamentos) { ui.toast('Visita feita. Falta o orçamento.', '', { rot: 'Montar orçamento', fn: () => Sis.orcamentos.criarPara(id) }); return; }
+    if (DITO[etapa]) ui.toast(DITO[etapa], '', { rot: 'Desfazer', fn: () => { store.salvar(T, id, 'servico', r.dados, r.grupo); orcs.forEach(([o, st]) => Sis.orcamentos.porStatus(o, st)); Sis.desenhar(true); } });
+  }
+  A['cl-etapa'] = (b) => etapaComDesfazer(b.dataset.id, b.dataset.e);
   A['cl-aprovar'] = (b) => abrirContrato(servico(b.dataset.id));
   A['cl-contrato'] = (b) => abrirContrato(servico(b.dataset.id));
   A['cl-cf-forma'] = (b) => {

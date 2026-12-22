@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.43';
+  const VERSAO = '1.4.44';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -629,6 +629,15 @@ window.Sis = (function () {
       bg.addEventListener('mousedown', (e) => { bg._fora = e.target === bg; });
       bg.addEventListener('mouseup', (e) => { if (e.target === bg && bg._fora) m.cancelar(); bg._fora = false; });
       botoes.forEach((b, i) => $(`[data-mb="${i}"]`, bg).addEventListener('click', () => (b.acao ? b.acao(m) : m.cancelar())));
+      // Enter confirma (Ctrl+Enter num texto longo). Só para guardar dados: emitir, enviar, excluir e assinar pedem o clique
+      bg.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || pilha[pilha.length - 1] !== m) return;
+        const t = e.target, simples = t.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|file)$/.test(t.type);
+        if (!simples && !(t.tagName === 'TEXTAREA' && (e.ctrlKey || e.metaKey))) return;
+        const p = $('.mf .btn.primary:not(.perigo):not([disabled])', bg); if (!p || !/^(Salvar|Criar|Registrar|Adicionar|Cadastrar|Continuar|Remarcar|Entrar|Ligar$|Mover|Incluir)/.test(p.textContent.trim())) return;
+        e.preventDefault(); t.blur(); p.click(); if (!m.fechado && !bg.contains(document.activeElement)) t.focus();
+      });
+      bg.addEventListener('click', (e) => { if (e.target.closest('[data-fecha]')) m.fechar(); });
       if (aoAbrir) aoAbrir($('.modal', bg), m);
       if (!matchMedia('(max-width: 760px)').matches) {
         setTimeout(() => { if (bg.contains(document.activeElement)) return; const f = $('[autofocus]', bg) || $('.mb input:not([type=hidden]):not([type=checkbox]):not([disabled]),.mb select,.mb textarea', bg); if (f) f.focus(); }, 30);
@@ -674,7 +683,7 @@ window.Sis = (function () {
       return esc(alvo.slice(0, i)) + '<mark>' + esc(alvo.slice(i, i + t.length)) + '</mark>' + esc(alvo.slice(i + t.length));
     },
     /** Lista de sugestões própria: abre ao digitar, até 6 itens, setas, Enter e Esc. */
-    sugestoes(entrada, caixa, fonte, aoEscolher, { aoFocar = false } = {}) {
+    sugestoes(entrada, caixa, fonte, aoEscolher, { aoFocar = false, enterPrimeiro = false } = {}) {
       let itens = [], marcado = -1, fechando = null;
       const fechar = () => { caixa.hidden = true; caixa.innerHTML = ''; itens = []; marcado = -1; };
       function abrir() {
@@ -699,7 +708,7 @@ window.Sis = (function () {
           if (marcado < 0) marcado = ev.key === 'ArrowDown' ? 0 : itens.length - 1;
           else marcado = (marcado + (ev.key === 'ArrowDown' ? 1 : itens.length - 1)) % itens.length;
           marcar();
-        } else if (ev.key === 'Enter' && marcado >= 0) { ev.preventDefault(); escolher(marcado); }
+        } else if (ev.key === 'Enter' && (marcado >= 0 || enterPrimeiro)) { ev.preventDefault(); escolher(Math.max(0, marcado)); }
         else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); fechar(); }
       });
       caixa.addEventListener('mousedown', (ev) => ev.preventDefault());
@@ -925,7 +934,7 @@ window.Sis = (function () {
     }, (it) => {
       if (it.novo) { q('novo').hidden = false; q('novoend').value = ''; q('novoend').focus(); return; }
       escolher(it.id);
-    });
+    }, { enterPrimeiro: true });
     inp.addEventListener('input', () => { if (atual && inp.value !== clientes.nome(atual)) { atual = ''; if (aoMudar) aoMudar(''); } pintar(); });
     raiz.addEventListener('click', (e) => {
       const s = e.target.closest('[data-s]'); if (!s) return;
@@ -1077,7 +1086,7 @@ window.Sis = (function () {
   window.addEventListener('hashchange', () => { _redesenhar = false; desenhar(); });
   store.ouvir(({ origem }) => {
     if (origem !== 'remoto' || !$('#conteudo')) return;
-    if (pilha.length || digitando()) { _redesenhar = true; return; }
+    if (pilha.length || digitando() || document.body.classList.contains('ag-arr')) { _redesenhar = true; return; }
     desenhar(true);
   });
 

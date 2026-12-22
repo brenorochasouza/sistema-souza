@@ -145,7 +145,7 @@
           <div class="h">${e.inicio} às ${hhmm(s + e.duracao)}</div><div class="t">${esc(e.titulo)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</button>`;
       }).join('');
       cols += `<section class="ag-dia ${i === est.dia ? '' : 'oculto'} ${ehHoje ? 'hoje' : ''}"><div class="ag-dtopo"><small>${DIAS[d.getDay()]}</small><b>${d.getDate()}</b></div>
-        <div class="ag-pista">${faixas}${agora}${blocos}</div></section>`;
+        <div class="ag-pista" data-dia="${iso}">${faixas}${agora}${blocos}</div></section>`;
     });
 
     el.innerHTML = `
@@ -165,6 +165,57 @@
       <nav class="ag-abas">${abas}</nav>
       <div class="ag-quadro"><div class="ag-regua">${regua}</div><div class="ag-dias">${cols}</div></div>
       <button class="btn primary so-cel ag-fab" data-a="ag-novo">${icone('mais')}Compromisso</button>`;
+    ligarArraste($('.ag-dias', el), lim);
+  }
+
+  /* ---------- arrastar no quadro (mouse): muda o dia e a hora; pela borda de baixo, a duração ---------- */
+  const PASSO = 15;
+  function mudarHora(e, data, inicio, duracao) {
+    const quando = `${DIAS[deISO(data).getDay()]}, ${dataBR(data).slice(0, 5)} às ${inicio}`;
+    if (e.visita) {
+      const antes = [e.data, e.inicio], feito = (d, h) => { Sis.comercial.remarcar(e.servicoId, d, h); Sis.desenhar(true); };
+      feito(data, inicio);
+      ui.toast(`Visita remarcada para ${quando}.`, '', { rot: 'Desfazer', fn: () => feito(antes[0], antes[1]) });
+      return;
+    }
+    const r = store.get(T, e.id); if (!r) return;
+    const antes = r.dados, por = (d) => { store.salvar(T, e.id, 'evento', d, r.grupo); Sis.desenhar(true); };
+    por(Object.assign({}, antes, { data, inicio, duracao }));
+    ui.toast(duracao !== antes.duracao ? `Agora dura ${duracaoTexto(duracao)}.` : `Mudou para ${quando}.`, '', { rot: 'Desfazer', fn: () => por(antes) });
+  }
+  function ligarArraste(quadro, lim) {
+    if (!quadro || !matchMedia('(pointer: fine)').matches) return;
+    quadro.addEventListener('pointerdown', (ev) => {
+      const bt = ev.button === 0 && ev.target.closest('.ag-ev'); if (!bt) return;
+      const e = todos().find((x) => x.id === bt.dataset.id); if (!e) return;
+      const r = bt.getBoundingClientRect(), esticar = !e.visita && r.bottom - ev.clientY < 8, dy = ev.clientY - r.top, x0 = ev.clientX, y0 = ev.clientY;
+      let on = false, novo = null, fant = null;
+      const encaixar = (m) => Math.round(m / PASSO) * PASSO;
+      const mover = (m) => {
+        if (!on) {
+          if (Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return;
+          on = true; est.arrastando = true; document.body.classList.add('ag-arr', ...(esticar ? ['ag-est'] : []));
+          fant = bt.cloneNode(true); fant.classList.add('ag-fant'); bt.classList.add('ag-origem');
+        }
+        const p = esticar ? bt.parentElement : (document.elementsFromPoint(m.clientX, Math.min(innerHeight - 2, Math.max(2, m.clientY))).map((n) => n.closest && n.closest('.ag-pista')).find(Boolean));
+        if (!p) return;
+        const topo = p.getBoundingClientRect().top;
+        if (esticar) { const fim = encaixar((m.clientY - topo) / PX + lim.ini); novo = { data: e.data, ini: minutos(e.inicio), dur: Math.max(PASSO, Math.min(fim, 24 * 60) - minutos(e.inicio)) }; } else { const ini = Math.max(lim.ini, Math.min(encaixar((m.clientY - dy - topo) / PX + lim.ini), lim.fim - Math.min(e.duracao, 60))); novo = { data: p.dataset.dia, ini, dur: e.duracao }; }
+        p.appendChild(fant);
+        Object.assign(fant.style, { top: `${(novo.ini - lim.ini) * PX + 1}px`, height: `${Math.max(novo.dur * PX - 3, 22)}px`, left: '3px', width: 'calc(100% - 6px)' });
+        $('.h', fant).textContent = `${hhmm(novo.ini)} às ${hhmm(novo.ini + novo.dur)}`;
+      };
+      const fim = (gravar) => {
+        window.removeEventListener('pointermove', mover); window.removeEventListener('pointerup', soltar); window.removeEventListener('pointercancel', cancelar); window.removeEventListener('keydown', tecla, true);
+        if (!on) return;
+        est.arrastando = false; document.body.classList.remove('ag-arr', 'ag-est'); if (fant) fant.remove(); bt.classList.remove('ag-origem');
+        // o clique que vem junto com o soltar não abre o compromisso
+        const engolir = (c) => { c.stopPropagation(); c.preventDefault(); }; window.addEventListener('click', engolir, { capture: true, once: true }); setTimeout(() => window.removeEventListener('click', engolir, true), 60);
+        if (gravar && novo && (novo.data !== e.data || hhmm(novo.ini) !== e.inicio || novo.dur !== e.duracao)) mudarHora(e, novo.data, hhmm(novo.ini), novo.dur);
+      };
+      const soltar = () => fim(true), cancelar = () => fim(false), tecla = (k) => { if (k.key === 'Escape' && on) { k.preventDefault(); k.stopPropagation(); fim(false); } };
+      window.addEventListener('pointermove', mover); window.addEventListener('pointerup', soltar); window.addEventListener('pointercancel', cancelar); window.addEventListener('keydown', tecla, true);
+    });
   }
 
   /* ---------- formulário de compromisso ---------- */
@@ -220,7 +271,7 @@
         </div>
         <div data-q="cliente"></div>
         <label class="f"><span>Observações</span><textarea class="inp" name="obs" rows="2" placeholder="O que levar, com quem falar, pendências">${esc(e.obs)}</textarea></label>
-        ${editando ? `<div class="actions"><button type="button" class="btn sm" data-q="mapa">${icone('mapa')}Abrir no mapa</button><button type="button" class="btn sm" data-q="repetir">${icone('repetir')}Repetir na próxima semana</button><button type="button" class="btn sm" data-q="duplicar">${icone('copiar')}Duplicar</button></div>` : ''}`,
+        ${editando ? `<div class="actions"><button type="button" class="btn sm" data-q="mapa">${icone('mapa')}Abrir no mapa</button><button type="button" class="btn sm" data-q="repetir">${icone('repetir')}Repetir na próxima semana</button><button type="button" class="btn sm" data-q="duplicar">${icone('copiar')}Duplicar</button></div>${atalhosCli(e.clienteId)}` : ''}`,
       aoAbrir: (el, m) => {
         const q = (s) => $(`[data-q="${s}"]`, el);
         seletor = Sis.seletorCliente(q('cliente'), { clienteId: e.clienteId, local: e.local, outroLocal: true, rotulo: 'Cliente ou obra' });
@@ -276,6 +327,11 @@
     });
   }
 
+  /** Atalhos do cliente dentro do compromisso: ficha, WhatsApp e, na visita, o mapa. */
+  function atalhosCli(cid, endereco = '') {
+    if (!cid || !clientes.get(cid)) return '';
+    return `<div class="actions" style="margin-top:8px"><a class="btn sm ghost" href="#/clientes/ficha/${esc(cid)}" data-fecha>${icone('clientes')}Ficha do cliente</a>${clientes.dados(cid).fone ? `<a class="btn sm ghost" href="${esc(clientes.zap(cid))}" target="_blank" rel="noopener">${icone('balao')}WhatsApp</a>` : ''}${endereco ? `<button type="button" class="btn sm ghost" data-a="ini-mapa" data-end="${esc(endereco)}">${icone('mapa')}Mapa</button>` : ''}</div>`;
+  }
   function abrirVisita(id) {
     const sid = id.replace(/^vis:/, '');
     const s = Sis.comercial && Sis.comercial.servico(sid);
@@ -285,10 +341,10 @@
       titulo: 'Visita: ' + s.tipo, sub: `${esc(c.nome)}${c.endereco ? '<br>' + esc(c.endereco) : ''}`,
       corpo: `<p class="small muted" style="margin:0">Visita marcada em Clientes. Remarcar aqui atualiza lá também.</p>
         <div class="grid2"><label class="f"><span>Data</span><input class="inp" type="date" name="data" value="${esc(s.dataVisita)}"></label>
-        <label class="f"><span>Horário</span><input class="inp" type="time" name="hora" value="${esc(s.horaVisita || '09:00')}"></label></div>`,
+        <label class="f"><span>Horário</span><input class="inp" type="time" name="hora" value="${esc(s.horaVisita || '09:00')}"></label></div>${atalhosCli(s.clienteId, c.endereco)}`,
       botoes: [
-        { rot: 'Ver em Clientes', esq: true, acao: (m) => { m.fechar(); Sis.ir('#/clientes?c=' + s.clienteId); } },
-        { rot: 'Visita feita', acao: (m) => { Sis.comercial.mudarEtapa(sid, 'enviar'); m.fechar(); ui.toast('Visita feita. O orçamento foi para "a enviar".'); Sis.desenhar(true); } },
+        { rot: 'Ver em Clientes', esq: true, acao: (m) => { m.fechar(); Sis.ir('#/clientes?s=' + sid); } },
+        { rot: 'Visita feita', acao: (m) => { m.fechar(); Sis.comercial.visitaFeita(sid); } },
         { rot: 'Remarcar', classe: 'primary', acao: (m) => {
           const data = $('[name=data]', m.el).value, hora = $('[name=hora]', m.el).value || '09:00';
           if (!data) { ui.toast('Informe a data.'); return; }
@@ -375,6 +431,6 @@
         .concat(tarefas().pendentes.filter((x) => casa(x.texto, t)).slice(0, 3).map((x) => ({ tipo: 'Tarefa', titulo: x.texto, sub: 'A fazer', rota: '#/agenda/tarefas' })));
     },
   });
-  setInterval(() => { if (Sis.rota().mod === 'agenda' && !ui.modalAberto() && !Sis.rota().partes.length) Sis.desenhar(true); }, 60000);
+  setInterval(() => { if (Sis.rota().mod === 'agenda' && !est.arrastando && !ui.modalAberto() && !Sis.rota().partes.length) Sis.desenhar(true); }, 60000);
   void DIAS_LONGOS;
 })();
