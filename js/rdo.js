@@ -267,19 +267,35 @@
   }
   A['rdo-filtro'] = (b) => { est.filtro = b.dataset.f; Sis.desenhar(true); };
 
-  A['rdo-nova-obra'] = () => {
+  A['rdo-nova-obra'] = () => novaObra();
+  /** Etapas e serviços do Diário a partir de um orçamento (com o peso de cada item no valor, se pedir). */
+  function etapasDoOrcamento(orc, comPeso) {
+    const c = Sis.orcamentos.calcular(orc), tot = c.direto || 0;
+    return orc.etapas.map((e, i) => ({ id: rid(), num: String(i + 1), titulo: e.titulo || '', servicos: e.itens.map((l, j) => { const v = (c.m.get(l.id) || {}).tot || 0; return { id: rid(), num: `${i + 1}.${j + 1}`, desc: l.desc || '', peso: comPeso && tot ? Math.round((v / tot) * 10000) / 100 : null }; }) }));
+  }
+  /** Obra nova no Diário. Com `pre` ({ servicoId }), já vem do serviço contratado em Clientes. */
+  function novaObra(pre = {}) {
     if (!ehMaster()) return;
+    const sv = pre.servicoId && Sis.comercial ? Sis.comercial.servico(pre.servicoId) : null;
+    const O = Sis.orcamentos;
+    const ligados = sv && O ? O.doServico(sv.id).filter((o) => !o.tecnico) : [];
+    const orcs = ligados.length ? ligados : O && sv ? O.soltosDe(sv.clienteId).filter((o) => !o.tecnico) : [];
+    const ct = sv && Sis.contratos ? Sis.contratos.doServico(sv.id) : null;
+    const nc = sv ? Sis.clientes.nome(sv.clienteId) : '';
+    const areaSv = sv && Sis.ligacoes ? Sis.ligacoes.doServico(sv.id).areaServicos.find((x) => x.painel && !x.painel.rdoObraId) : null;
     let sel;
     ui.abrirModal({
       titulo: 'Nova obra', sub: 'Depois você completa os serviços do contrato, a mão de obra e quem acessa a obra.',
       corpo: `<div class="grid2">
-        <label class="f req span2"><span>Nome da obra</span><input class="inp" name="nome" placeholder="Ex.: Construção da quadra" autofocus></label>
-        <label class="f"><span>Contrato</span><input class="inp" name="contrato" placeholder="Ex.: SE253.QUA" autocapitalize="characters"></label>
+        <label class="f req span2"><span>Nome da obra</span><input class="inp" name="nome" value="${esc(ligados.length ? ligados[0].titulo.replace(` - ${nc}`, '') : sv ? sv.tipo || '' : '')}" placeholder="Ex.: Construção da quadra" autofocus></label>
+        <label class="f"><span>Contrato</span><input class="inp" name="contrato" value="${esc((ct && ct.codigo) || (ligados[0] && ligados[0].codigo) || '')}" placeholder="Ex.: SE253.QUA" autocapitalize="characters"></label>
         <label class="f"><span>Data de início</span><input class="inp" type="date" name="inicio" value="${hojeISO()}"></label>
         <div class="span2" id="rdo-n-cli"></div>
-        <label class="f"><span>Prazo contratual (dias)</span><input class="inp" name="prazo" inputmode="numeric" placeholder="Ex.: 92"></label>
+        <label class="f"><span>Prazo contratual (dias)</span><input class="inp" name="prazo" inputmode="numeric" value="${esc(ct ? (String(ct.prazo || '').match(/^\s*(\d+)\s*dias?\s*(corridos)?\s*$/i) || [])[1] || '' : '')}" placeholder="Ex.: 92"></label>
+        ${orcs.length ? `<label class="f span2"><span>Serviços do contrato</span><select class="inp" name="orc">${orcs.map((o) => `<option value="${esc(o.id)}">Puxar do orçamento ${esc([o.codigo, o.titulo].filter(Boolean).join(' · '))}</option>`).join('')}<option value="" ${ligados.length ? '' : 'selected'}>Cadastrar depois</option></select><small class="muted">As etapas e os itens vêm com a mesma numeração, e o peso, da participação de cada um no valor.</small></label>` : ''}
+        ${areaSv ? `<label class="chk span2"><input type="checkbox" name="mostrar" checked><span>Mostrar os diários aprovados no painel da obra que o cliente vê</span></label>` : ''}
       </div>`,
-      aoAbrir: (m) => { sel = Sis.seletorCliente($('#rdo-n-cli', m), { rotulo: 'Contratante (cadastro de clientes)' }); },
+      aoAbrir: (m) => { sel = Sis.seletorCliente($('#rdo-n-cli', m), { clienteId: sv ? sv.clienteId : '', rotulo: 'Contratante (cadastro de clientes)' }); },
       botoes: [{ rot: 'Cancelar' }, {
         rot: 'Criar obra', classe: 'primary', acao: (m) => {
           const nome = $('[name=nome]', m.el).value.trim();
@@ -289,21 +305,25 @@
           const cliId = sel.valor().clienteId;
           const cli = cliId ? Sis.clientes.get(cliId) : null;
           const prazo = parseInt($('[name=prazo]', m.el).value, 10);
+          const orcSel = $('[name=orc]', m.el), orcEsc = orcSel && orcSel.value ? O.um(orcSel.value) : null;
           const o = normalizarObra({
             id: uid(), nome, contrato: $('[name=contrato]', m.el).value.trim(), clienteId: cliId || '',
             contratante: cli ? cli.nome : '', local: cli ? cli.endereco || '' : '', responsavel: cfg.responsavel.nome,
             dataInicio: $('[name=inicio]', m.el).value || '', prazoDias: prazo > 0 ? prazo : null, situacao: 'andamento',
-            etapas: [], grupos: R.GRUPOS_PADRAO.map(([g, fs]) => ({ id: rid(), nome: g, funcoes: fs.map((f) => ({ id: rid(), nome: f })) })), equipamentos: [],
+            servicoId: sv ? sv.id : '', etapas: orcEsc ? etapasDoOrcamento(orcEsc, true) : [], grupos: R.GRUPOS_PADRAO.map(([g, fs]) => ({ id: rid(), nome: g, funcoes: fs.map((f) => ({ id: rid(), nome: f })) })), equipamentos: [],
             assinantes: { responsavel: Object.assign({}, cfg.responsavel) }, criadoEm: new Date().toISOString(),
           });
           salvarObra(o);
+          if (areaSv && $('[name=mostrar]', m.el).checked) { const x = Sis.areaCliente.servico(areaSv.id); if (x && x.painel) { x.painel.rdoObraId = o.id; Sis.areaCliente.salvarServico(x); } }
           m.fechar();
           location.hash = `#/rdo/${o.id}/cadastro`;
-          ui.toast('Obra criada. Agora cadastre os serviços do contrato.');
+          const ns = R.servicos(o).length;
+          ui.toast(ns ? `Obra criada com ${ns} serviços do orçamento. Confira os pesos.` : 'Obra criada. Agora cadastre os serviços do contrato.');
         },
       }],
     });
-  };
+  }
+  Sis.rdoObra = { novaDoServico: (sid) => { if (B.pronto()) novaObra({ servicoId: sid }); else B.iniciar().then(() => novaObra({ servicoId: sid })); } };
 
   /* =========================================================
      Obra: topo, abas
@@ -329,7 +349,7 @@
     el.innerHTML = `<div class="r-ob" data-obra="${esc(o.id)}">
       <div class="ob-topo"><a class="btn icon" href="#/rdo" aria-label="Voltar para as obras">${icone('esq')}</a>
         <div class="tit"><b>${esc(o.nome)}</b><span>${esc([o.contrato, o.contratante].filter(Boolean).join(' · ') || 'Obra')}</span></div>
-        <div class="actions">${o.drivePasta ? `<a class="btn icon" href="${esc(o.drivePasta)}" target="_blank" rel="noopener" title="Fotos da obra no Drive" aria-label="Fotos da obra no Drive">${icone('galeria')}</a>` : ''}<button class="btn primary" data-a="rdo-novo-diario" data-o="${esc(o.id)}">${icone('mais')}<span>Novo diário</span></button></div></div>
+        <div class="actions">${o.servicoId && Sis.ligacoes && Sis.comercial && Sis.comercial.servico(o.servicoId) ? `<button class="btn icon" data-a="lg-servico" data-id="${esc(o.servicoId)}" title="Tudo deste serviço: orçamento, contrato, obra" aria-label="Tudo deste serviço">${icone('vinculo')}</button>` : ''}${o.drivePasta ? `<a class="btn icon" href="${esc(o.drivePasta)}" target="_blank" rel="noopener" title="Fotos da obra no Drive" aria-label="Fotos da obra no Drive">${icone('galeria')}</a>` : ''}<button class="btn primary" data-a="rdo-novo-diario" data-o="${esc(o.id)}">${icone('mais')}<span>Novo diário</span></button></div></div>
       ${syncHTML()}
       <nav class="ob-abas">${ABAS.filter(([k]) => k !== 'cadastro' || ehMaster()).map(([k, n, ic]) => `<a href="#/rdo/${esc(o.id)}${k === 'diarios' ? '' : '/' + k}" class="${k === aba ? 'ativo' : ''}">${icone(ic)}${n}</a>`).join('')}</nav>
       ${kpis}
@@ -1356,9 +1376,7 @@
         rot: 'Puxar serviços', classe: 'primary', acao: (m) => {
           const orc = lista.find((x) => x.id === $('[name=orc]', m.el).value); if (!orc) return;
           const comPeso = $('[name=peso]', m.el).checked;
-          const c = Sis.orcamentos.calcular(orc);
-          const tot = c.direto || 0;
-          const etapas = orc.etapas.map((e, i) => ({ id: rid(), num: String(i + 1), titulo: e.titulo || '', servicos: e.itens.map((l, j) => { const v = (c.m.get(l.id) || {}).tot || 0; return { id: rid(), num: `${i + 1}.${j + 1}`, desc: l.desc || '', peso: comPeso && tot ? Math.round((v / tot) * 10000) / 100 : null }; }) }));
+          const etapas = etapasDoOrcamento(orc, comPeso);
           mudarObra((x) => {
             const us = servicosUsados(x.id);
             const manter = x.etapas.map((e) => Object.assign({}, e, { servicos: e.servicos.filter((s) => us.has(s.id)) })).filter((e) => e.servicos.length);

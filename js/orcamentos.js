@@ -598,7 +598,9 @@
     if (!r || (r.v !== null && r.v < 0)) { campo.classList.add('erro'); campo.focus(); return null; }
     return { imposto: r.v === null ? 0 : r.v, impostoBase: $('[name=impostoBase]', raiz).value };
   }
-  A['orc-novo'] = () => {
+  A['orc-novo'] = () => novoOrcamento();
+  /** Janela de orçamento novo. Com `pre` ({ servicoId, clienteId, codigo, titulo, tecnico }), já vem preenchida e ligada ao serviço de Clientes. */
+  function novoOrcamento(pre = {}) {
     const cfg = config();
     const outros = listaOrc().filter((o) => !ehServ(o)).sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
     const ms = modelosServ();
@@ -610,11 +612,12 @@
           <label class="o-op"><input type="radio" name="tipoOrc" value="servico"><span><b>Serviço técnico</b><small>Inspeção de fachadas e outros: custos e preço final</small></span></label>
         </div>
         <div class="grid2">
-        ${campoNumero()}
+        ${campoNumero(pre.codigo || '')}
         <label class="f" data-serv hidden><span>Serviço</span><select class="inp" name="modeloServ">${Object.entries(ms).map(([k, m]) => `<option value="${esc(k)}">${esc(m.nome)}</option>`).join('')}</select></label>
         <label class="f" data-obra><span>Modalidade</span><select class="inp" name="modalidade">${MODALIDADES.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
-        <label class="f req span2"><span>Obra ou serviço</span><input class="inp" name="titulo" placeholder="Ex.: Impermeabilização da cobertura"></label>
+        <label class="f req span2"><span>Obra ou serviço</span><input class="inp" name="titulo" value="${esc(pre.titulo || '')}" placeholder="Ex.: Impermeabilização da cobertura"></label>
         <div class="span2" id="orc-n-cli"></div>
+        <label class="f span2" data-q="sv" hidden><span>Serviço em Clientes</span><select class="inp" name="servicoId"></select><small class="muted">Ligado, a situação do orçamento e a do serviço andam juntas, e o valor vai para o contrato.</small></label>
         <label class="f" data-obra><span>BDI (%)</span><input class="inp money" name="bdi" inputmode="decimal" value="${esc(cru(cfg.bdi))}"></label>
         ${camposImposto(cfg.imposto, cfg.impostoBase)}
       </div>
@@ -627,7 +630,16 @@
         <select class="inp" name="origem" hidden>${outros.map((o) => `<option value="${esc(o.id)}">${esc((o.codigo ? o.codigo + ' · ' : '') + (o.titulo || 'Sem título'))}</option>`).join('')}</select>
       </div>`,
       aoAbrir: (m) => {
-        sel = Sis.seletorCliente($('#orc-n-cli', m), { rotulo: 'Cliente' });
+        const boxSv = $('[data-q=sv]', m), selSv = $('[name=servicoId]', m);
+        const pintarSv = (cid) => {
+          const l = servicosLivres(cid);
+          boxSv.hidden = !l.length;
+          selSv.innerHTML = `<option value="">Não ligar agora</option>${l.map((x) => `<option value="${esc(x.id)}">${esc(rotuloServ(x))}</option>`).join('')}`;
+          if (pre.servicoId && l.some((x) => x.id === pre.servicoId)) selSv.value = pre.servicoId;
+          else { const esperando = l.filter((x) => ['agendar', 'agendada', 'enviar'].includes(x.etapa)); if (esperando.length === 1) selSv.value = esperando[0].id; }
+        };
+        sel = Sis.seletorCliente($('#orc-n-cli', m), { clienteId: pre.clienteId || '', rotulo: 'Cliente', aoMudar: pintarSv });
+        pintarSv(pre.clienteId || '');
         const imp = ligarImposto(m);
         const tit = $('[name=titulo]', m);
         $$('[name=tipoOrc]', m).forEach((r) => r.addEventListener('change', () => {
@@ -638,6 +650,7 @@
           imp();
         }));
         $$('[name=base]', m).forEach((r) => r.addEventListener('change', () => { $('[name=origem]', m).hidden = $('[name=base]:checked', m).value !== 'copia'; }));
+        if (pre.tecnico) { const t = $('[name=tipoOrc][value=servico]', m); t.checked = true; t.dispatchEvent(new Event('change')); }
       },
       botoes: [{ rot: 'Cancelar' }, {
         rot: 'Criar orçamento', classe: 'primary', acao: (m) => {
@@ -646,7 +659,7 @@
           if (!titulo) { $('[name=titulo]', m.el).classList.add('erro'); $('[name=titulo]', m.el).focus(); return; }
           const erro = sel.validar(); if (erro) { ui.toast(erro); return; }
           if ($('[name=tipoOrc]:checked', m.el).value === 'servico') {
-            const id = criarOrc({ codigo, titulo, clienteId: sel.valor().clienteId, tipoOrc: 'servico', servico: novoServ($('[name=modeloServ]', m.el).value), bdi: 0, imposto: 0, etapas: [], observacoes: '' });
+            const id = criarOrc({ codigo, titulo, clienteId: sel.valor().clienteId, servicoId: $('[name=servicoId]', m.el).value, tipoOrc: 'servico', servico: novoServ($('[name=modeloServ]', m.el).value), bdi: 0, imposto: 0, etapas: [], observacoes: '' });
             m.fechar();
             location.hash = `#/orcamentos/${id}`;
             return;
@@ -661,11 +674,89 @@
             const src = listaOrc().find((o) => o.id === $('[name=origem]', m.el).value);
             if (src) { const mapa = new Map(); etapas = copia(src.etapas).map((e) => novosIds(e, mapa)); remapearRefs(etapas, mapa); }
           }
-          const id = criarOrc(Object.assign({ codigo, titulo, clienteId: sel.valor().clienteId, modalidade: $('[name=modalidade]', m.el).value, bdi: bdi.v, etapas }, imp));
+          const id = criarOrc(Object.assign({ codigo, titulo, clienteId: sel.valor().clienteId, servicoId: $('[name=servicoId]', m.el).value, modalidade: $('[name=modalidade]', m.el).value, bdi: bdi.v, etapas }, imp));
           m.fechar();
           location.hash = `#/orcamentos/${id}`;
         },
       }],
+    });
+  }
+
+  /* ---------------- ligação com o serviço da carteira (Clientes) ----------------
+     orcamento.servicoId = o serviço. A situação dos dois anda junta e o valor vai para o contrato. */
+  const ETAPA_ROT = { agendar: 'visita a marcar', agendada: 'visita marcada', enviar: 'orçamento a enviar', aberto: 'em aberto', aprovado: 'contratado', recusado: 'recusado' };
+  const rotuloServ = (s) => `${s.tipo || 'Serviço'} (${ETAPA_ROT[s.etapa] || s.etapa})`;
+  /** Serviços do cliente que podem receber um orçamento (os recusados e antigos ficam no fim). */
+  function servicosLivres(cid) {
+    if (!cid || !Sis.comercial) return [];
+    const peso = { enviar: 0, agendada: 1, agendar: 2, aberto: 3, aprovado: 4, recusado: 5 };
+    return Sis.comercial.servicos().filter((s) => s.clienteId === cid).sort((a, b) => (peso[a.etapa] ?? 9) - (peso[b.etapa] ?? 9) || String(b.mudouEm || '').localeCompare(String(a.mudouEm || '')));
+  }
+  const _tot = new Map(); // total por orçamento, refeito só quando ele muda
+  function totalDe(r) {
+    const c = _tot.get(r.id); if (c && c.ver === r.atualizado_em) return c.total;
+    const total = Math.round(totalFinal(normalizar(Object.assign({ id: r.id }, copia(r.dados)))) * 100) / 100;
+    _tot.set(r.id, { ver: r.atualizado_em, total });
+    return total;
+  }
+  /** Resumo de um orçamento para os cartões de Clientes e a ficha do cliente. */
+  function resumo(id) {
+    const r = registro(id); if (!r) return null;
+    const d = r.dados, st = ST[d.status] ? d.status : 'elaboracao';
+    return { id, codigo: d.codigo || '', titulo: d.titulo || 'Sem título', status: st, rot: ST[st].n, cls: ST[st].c, total: totalDe(r), data: d.data || '', clienteId: d.clienteId || '', servicoId: d.servicoId || '', tecnico: d.tipoOrc === 'servico', em: d.atualizadoEm || d.criadoEm || '' };
+  }
+  const recentes = (l) => l.map((x) => resumo(x.id)).filter(Boolean).sort((a, b) => String(b.em).localeCompare(String(a.em)));
+  /** Orçamentos ligados a um serviço, o mais recente primeiro. */
+  const doServico = (sid) => recentes(Sis.ligacoes ? Sis.ligacoes.doServico(sid).orcamentos : []);
+  /** Orçamentos de um cliente que ainda não estão ligados a nenhum serviço. */
+  const soltosDe = (cid) => recentes(Sis.ligacoes ? Sis.ligacoes.doCliente(cid).orcamentos.filter((x) => !x.dados.servicoId) : []);
+  /** Muda campos de um orçamento, esteja ele aberto na tela ou não. */
+  function gravarCampos(id, campos) {
+    const r = registro(id); if (!r) return;
+    if (est.id === id && est.orc && est.sujo) { Object.assign(est.orc, campos); salvarAgora(); return; }
+    store.salvar(T, id, 'orcamento', Object.assign({}, r.dados, campos, { atualizadoEm: new Date().toISOString() }), (campos.clienteId || r.dados.clienteId) || null);
+  }
+  function porStatus(id, status) { const r = registro(id); if (r && r.dados.status !== status) gravarCampos(id, { status, statusEm: hojeISO() }); }
+  const ligar = (id, servicoId) => gravarCampos(id, { servicoId: servicoId || '' });
+  /** Orçamento novo para um serviço da carteira, já com cliente, número e nome. */
+  function criarPara(sid) {
+    const s = Sis.comercial && Sis.comercial.servico(sid); if (!s) return;
+    const sig = Sis.contratos ? Sis.contratos.sigla(s.tipo) : '', num = clientes.numero(s.clienteId);
+    const usados = new Set(store.lista(T, 'orcamento').map((r) => norm(r.dados.codigo || '')));
+    let codigo = num ? `SE${num}${sig ? '.' + sig : ''}` : '';
+    if (codigo && usados.has(norm(codigo))) { let k = 2; while (usados.has(norm(`${codigo}-${k}`))) k++; codigo = `${codigo}-${k}`; }
+    novoOrcamento({ servicoId: sid, clienteId: s.clienteId, codigo, titulo: `${s.tipo || 'Serviço'}${clientes.nome(s.clienteId) ? ' - ' + clientes.nome(s.clienteId) : ''}`, tecnico: /inspe|laudo|spda|vistoria|avcb/i.test(s.tipo || '') });
+  }
+  /** O orçamento aberto mudou de situação: o serviço da carteira acompanha. */
+  function avisarCarteira() {
+    const o = est.orc; if (!o || !o.servicoId || !Sis.comercial || !Sis.comercial.doOrcamento) return;
+    salvarAgora();
+    Sis.comercial.doOrcamento(o.servicoId, o.status, o.id);
+  }
+  /** Linha "Serviço em Clientes" no topo do orçamento. */
+  function htmlLigado(o) {
+    const s = o.servicoId && Sis.comercial ? Sis.comercial.servico(o.servicoId) : null;
+    if (s) return `<div class="lg-faixa">${icone('vinculo')}<span>Ligado a <b>${esc(s.tipo || 'Serviço')}</b> em Clientes, ${esc(ETAPA_ROT[s.etapa] || s.etapa)}</span><button class="btn sm ghost" data-a="lg-servico" data-id="${esc(s.id)}">Tudo deste serviço</button><button class="btn sm ghost" data-a="orc-ligar">Trocar</button></div>`;
+    if (!o.clienteId || !Sis.comercial) return '';
+    return `<div class="lg-faixa solto">${icone('vinculo')}<span>Este orçamento ainda não está ligado a um serviço em Clientes.</span><button class="btn sm" data-a="orc-ligar">Ligar</button></div>`;
+  }
+  A['orc-ligar'] = () => {
+    const o = est.orc; if (!o) return;
+    if (!o.clienteId) { ui.toast('Escolha antes o cliente do orçamento.'); return; }
+    const l = servicosLivres(o.clienteId);
+    ui.abrirModal({
+      titulo: 'Ligar a um serviço de Clientes', sub: esc(clientes.nome(o.clienteId)),
+      corpo: `<p class="msg" style="margin-top:0">A situação do orçamento e a do serviço passam a andar juntas, e o valor vai para o contrato.</p>
+        <div class="lg-ops">${l.map((s) => `<label class="r-perfil"><input type="radio" name="sv" value="${esc(s.id)}" ${o.servicoId === s.id ? 'checked' : ''}><span><b>${esc(s.tipo || 'Serviço')}</b><small>${esc(ETAPA_ROT[s.etapa] || s.etapa)}${s.obs ? ' · ' + esc(String(s.obs).slice(0, 60)) : ''}</small></span></label>`).join('')}
+        <label class="r-perfil"><input type="radio" name="sv" value="novo" ${l.length ? '' : 'checked'}><span><b>Criar o serviço agora</b><small>Entra em Clientes na etapa que combina com a situação deste orçamento</small></span></label></div>`,
+      botoes: [...(o.servicoId ? [{ rot: 'Desligar', classe: 'danger', esq: true, acao: (m) => { o.servicoId = ''; salvarDepois(); salvarAgora(); m.fechar(); Sis.desenhar(true); } }] : []), { rot: 'Cancelar' }, { rot: 'Ligar', classe: 'primary', acao: (m) => {
+        const r = $('[name=sv]:checked', m.el); if (!r) { ui.toast('Escolha o serviço.'); return; }
+        let sid = r.value;
+        if (sid === 'novo') sid = Sis.comercial.criar(o.clienteId, o.titulo || 'Serviço', { etapa: o.status === 'enviado' || o.status === 'aprovado' ? 'aberto' : o.status === 'recusado' ? 'recusado' : 'enviar' });
+        o.servicoId = sid; salvarDepois(); salvarAgora(); m.fechar(); Sis.desenhar(true);
+        ui.toast('Orçamento ligado ao serviço.');
+        if (o.status !== 'elaboracao') avisarCarteira();
+      } }],
     });
   };
 
@@ -723,7 +814,7 @@
     const c = calcular(o);
     trocarHTML(el, `<div class="o-ed" data-aba="${aba}">
       ${htmlTopo(o)}
-      ${avisoTabela()}
+      ${avisoTabela()}${htmlLigado(o)}
       <nav class="ob-abas">${ABAS.map(([k, n, ic]) => `<a href="#/orcamentos/${esc(o.id)}${k === 'planilha' ? '' : '/' + k}" class="${k === aba ? 'ativo' : ''}">${icone(ic)}${n}</a>`).join('')}</nav>
       ${aba !== 'dados' ? `<div id="orc-kpis">${htmlKpis(o, c)}</div>` : ''}
       <div id="orc-corpo">${corpoAba(aba, o, c)}</div>
@@ -1714,6 +1805,7 @@
     mudar((o) => { o[k] = v; if (k === 'status') o.statusEm = hojeISO(); }, { pintar: false });
     pintarTopo();
     if (k === 'modalidade' || k === 'impostoBase') pintar();
+    if (k === 'status') avisarCarteira();
   });
 
   /* ---------------- situação, duplicar, excluir ---------------- */
@@ -1723,6 +1815,7 @@
     pintarTopo();
     const s = $('[data-o="status"]'); if (s) s.value = k;
     ui.toast(`Situação: ${ST[k].n}.`);
+    avisarCarteira();
   }
   A['orc-status'] = (el) => popover(el, STATUS.map(([k, n]) => ({ rot: n, ic: est.orc.status === k ? 'check' : '', on: est.orc.status === k, acao: () => mudarStatus(k) })));
   function duplicarOrc() {
@@ -1738,10 +1831,9 @@
     const ok = await ui.confirmar({ titulo: 'Excluir orçamento?', msg: `O orçamento ${o.codigo || ''} "${o.titulo}" será excluído de todos os aparelhos.`, ok: 'Excluir', perigo: true });
     if (!ok) return;
     clearTimeout(est.timer); est.sujo = false;
-    store.excluir(T, o.id);
     est.id = null; est.orc = null;
+    store.excluirComDesfazer(T, o.id, 'Orçamento excluído.', () => { location.hash = `#/orcamentos/${o.id}`; });
     location.hash = '#/orcamentos';
-    ui.toast('Orçamento excluído.');
   }
   A['orc-mais'] = (el) => popover(el, ehServ(est.orc) ? [
     { rot: 'Salvar como modelo', ic: 'lista', acao: salvarModeloServ },
@@ -2487,7 +2579,7 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
     const s = o.servico, c = calcServ(o);
     trocarHTML(el, `<div class="o-sv">
       ${htmlTopo(o)}
-      ${avisoTabela()}
+      ${avisoTabela()}${htmlLigado(o)}
       <div class="o-kpis sv-kpis" id="sv-kpis">${kpisServ(o, c)}</div>
       <section class="card"><div class="hd"><div><h3>Dados do serviço</h3><p>${esc(s.nomeModelo)}</p></div></div><div class="bd"><div class="sv-dados">
         <label class="f"><span>Área de fachada (m²)</span><input class="inp money n" data-sf="area" inputmode="decimal" value="${esc(cru(s.area))}" placeholder="0"></label>
@@ -2625,7 +2717,9 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
      Registro no sistema
      ========================================================= */
   Sis.orcamentosConfig = { card: cardConfig };
-  Sis.orcamentos = { lista: listaOrc, calcular, calcServ, extenso, lerNumero, interpretarPlanilha, gerarXlsx, lerXlsx, lerLinhasXlsx, ehServ };
+  Sis.orcamentos = { lista: listaOrc, calcular, calcServ, extenso, lerNumero, interpretarPlanilha, gerarXlsx, lerXlsx, lerLinhasXlsx, ehServ,
+    resumo, doServico, soltosDe, porStatus, ligar, criarPara, novo: novoOrcamento, um: (id) => { const r = registro(id); return r ? normalizar(Object.assign({ id }, copia(r.dados))) : null; } };
+  Sis.menu = popover; // menu suspenso, para os outros módulos
   Sis.modulo({
     id: 'orcamentos', nome: 'Orçamentos', desc: 'Planilhas por etapas e itens', icone: 'orcamento', sistema: true,
     render(el, partes) {

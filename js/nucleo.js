@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.38';
+  const VERSAO = '1.4.39';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -40,6 +40,12 @@ window.Sis = (function () {
   const minutos = (t) => { const [h, m] = String(t || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
   const hhmm = (m) => `${p2(Math.floor(m / 60))}:${p2(m % 60)}`;
   const duracaoTexto = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${m % 60 ? p2(m % 60) : ''}`);
+  /** Endereço do WhatsApp com a mensagem pronta. O número só entra quando é celular (DDD + 9 dígitos); senão, você escolhe o contato. */
+  function zap(fone, texto = '') {
+    let d = String(fone || '').replace(/\D/g, '');
+    if (d.length > 11 && d.startsWith('55')) d = d.slice(2);
+    return `https://wa.me/${d.length === 11 && d[2] === '9' ? '55' + d : ''}${texto ? `?text=${encodeURIComponent(texto)}` : ''}`;
+  }
   const kvLocal = {
     get(k, padrao = null) { try { const v = localStorage.getItem('souza.' + k); return v === null ? padrao : JSON.parse(v); } catch { return padrao; } },
     set(k, v) { try { localStorage.setItem('souza.' + k, JSON.stringify(v)); } catch { /* sem armazenamento */ } },
@@ -780,6 +786,8 @@ window.Sis = (function () {
   })();
   /** Dados do cliente para documentos (a razão social cai no nome do cadastro quando está em branco). */
   clientes.dados = (id) => { const c = clientes.get(id); if (!c) return cadastro.normal(); const f = cadastro.normal(c.fiscal || {}); if (!f.nome) f.nome = c.nome; return f; };
+  /** WhatsApp do cliente (o telefone do cadastro) com a mensagem pronta. */
+  clientes.zap = (id, texto) => { const c = clientes.get(id); return zap(c && c.fiscal && c.fiscal.fone, texto); };
   /** Grava os dados do cliente sem perder o que não veio (ex.: o boleto não mexe no representante). */
   clientes.salvarDados = (id, f) => {
     const c = clientes.get(id); if (!c) return;
@@ -893,6 +901,8 @@ window.Sis = (function () {
           const comNum = clientes.porNumero(numero);
           if (comNum && comNum.id !== id) { $('[name=numero]', m.el).classList.add('erro'); ui.toast(`O número ${numero} já é de ${comNum.nome}.`); return; }
           let nid = id;
+          // a razão social que era só uma cópia do nome antigo acompanha o nome novo
+          if (id && nome !== c.nome && norm(dados.nome) === norm(c.nome)) dados.nome = nome;
           if (id) clientes.alterar(id, { nome, endereco, numero }); else { nid = clientes.criar(nome, endereco); if (numero) clientes.alterar(nid, { numero }); }
           if (!cadastro.vazio(dados) || (id && !cadastro.vazio(c.fiscal || {}))) {
             if (!dados.nome) dados.nome = nome;
@@ -1139,7 +1149,7 @@ window.Sis = (function () {
 
   return {
     VERSAO, TABELAS, mudar,
-    util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal },
+    util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap },
     icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente, funcao, cadastro,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },

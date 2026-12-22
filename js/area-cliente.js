@@ -263,13 +263,16 @@
     const ch = RN0().chaveTipo(cs.tipo);
     const tp = tipos().find((t) => t.k === ch) || tipos().find((t) => norm(t.nome) === norm(cs.tipo)) || tipoPor('outro');
     const ano = hojeISO().slice(0, 4);
+    // o mesmo código do contrato ou do orçamento aprovado
+    const ctr = Sis.contratos ? Sis.contratos.doServico(sid) : null, orc = Sis.orcamentos ? Sis.orcamentos.doServico(sid).find((o) => o.status === 'aprovado') : null;
+    const cod0 = (ctr && ctr.codigo) || (orc && orc.codigo) || `SE${c ? c.numero || '' : Sis.clientes.numero(cs.clienteId)}`;
     ui.abrirModal({
       titulo: 'Criar na Área do cliente?', sub: esc(`${nomeCad || 'Cliente'} · ${cs.tipo}`),
       corpo: `<p class="msg" style="margin-top:0">${c ? `O serviço entra <b>em andamento</b> em <b>${esc(rotulo(c))}</b>` : 'Este cliente ainda não está na Área do cliente. Ele é criado junto, com o serviço <b>em andamento</b>'}, com as pastas do modelo e ligado a este contrato: as parcelas aparecem para o cliente.</p>
         <div class="grid2">${c ? '' : `<label class="f"><span>Nº da pasta</span><input class="inp" name="numero" inputmode="numeric" placeholder="Ex.: 231" value="${esc(Sis.clientes.numero(cs.clienteId))}"></label>
           <label class="f"><span>Nome (como o cliente vê)</span><input class="inp" name="nome" value="${esc(nomeCad)}"></label>`}
           <label class="f"><span>Tipo</span><select class="inp" name="tipo">${opcoesTipo(tp ? tp.k : 'outro')}</select></label>
-          <label class="f"><span>Código</span><input class="inp" name="codigo" value="SE${esc(c ? c.numero || '' : Sis.clientes.numero(cs.clienteId))}" autocapitalize="characters" spellcheck="false"></label>
+          <label class="f"><span>Código</span><input class="inp" name="codigo" value="${esc(cod0)}" autocapitalize="characters" spellcheck="false"></label>
           <label class="f span2"><span>Título (como o cliente vê)</span><input class="inp" name="titulo" value="${esc(tp && tp.k !== 'outro' ? `${tp.nome} ${ano}` : `${cs.tipo} ${ano}`)}"></label>
           <label class="chk span2"><input type="checkbox" name="painel" ${tp && TIPOS_OBRA.includes(tp.k) ? 'checked' : ''}> <span>É uma obra: painel com avanço, aditivos, comunicados e diário de obra</span></label></div>`,
       aoAbrir: (el) => {
@@ -293,6 +296,7 @@
         const nv = { id: uid(), clienteId: cid, tipo: k, tipoNome: nomeTipo(k), codigo: v('codigo'), titulo: v('titulo') || nomeTipo(k), data: hojeISO(), situacao: 'andamento',
           renovaAnos: t && t.anos ? String(t.anos) : '', estrutura: R.comArt(md ? R.copiarEstrutura(md.estrutura, { semLinks: true }) : []), contratoId: cs.id, financeiro: finDe(cs), criadoEm: new Date().toISOString() };
         if ($('[name=painel]', m.el).checked && Sis.areaObra) nv.painel = Sis.areaObra.painelDe(nv);
+        if (ctr && ctr.linkAssinado) nv.contratoUrl = ctr.linkAssinado;
         salvarServico(nv);
         m.fechar();
         sincronizarRenovacoes();
@@ -548,7 +552,7 @@
           const cls = `chip ${sv.estado === 'vencido' ? 'estourado' : sv.estado === 'perto' ? 'atencao' : 'neutro'}`, txt = `${sv.estado === 'vencido' ? 'Venceu em' : 'Vence em'} ${dataBR(venc)}`;
           return lr ? `<a class="${cls} ac-renov" href="#/renovacoes" title="Está nas Renovações">${icone('repetir')}${txt}</a>` : `<span class="${cls}">${txt}</span>`; })() : ''}
           ${s.painel ? `<button class="btn sm primary" data-a="op-abrir" data-sv="${esc(s.id)}">${icone('obras')}Painel da obra</button>` : ''}
-          <button class="btn icon sm" data-a="ac-sv-editar" data-id="${esc(s.id)}" aria-label="Editar serviço" title="Editar serviço">${icone('editar')}</button></div></div>
+          ${s.contratoId && Sis.ligacoes && Sis.comercial && Sis.comercial.servico(s.contratoId) ? `<button class="btn icon sm" data-a="lg-servico" data-id="${esc(s.contratoId)}" aria-label="Tudo deste serviço" title="Tudo deste serviço: orçamento, contrato, obra, diário">${icone('vinculo')}</button>` : ''}<button class="btn icon sm" data-a="ac-sv-editar" data-id="${esc(s.id)}" aria-label="Editar serviço" title="Editar serviço">${icone('editar')}</button></div></div>
       <div class="bd">${htmlFinanceiro(s)}
         ${s.estrutura.length ? `<ul class="ac-arvore">${htmlArvore(s.estrutura, 's:' + s.id, false)}</ul>` : '<p class="small muted">Nenhuma pasta ou documento ainda.</p>'}
         <div class="actions"><button class="btn sm" data-a="ac-no-novo" data-t="doc" data-dono="s:${esc(s.id)}">${icone('mais')}Documento</button><button class="btn sm" data-a="ac-no-novo" data-t="pasta" data-dono="s:${esc(s.id)}">${icone('mais')}Pasta</button>

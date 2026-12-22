@@ -7,7 +7,9 @@
    registros e refeito só quando algum deles muda.
    ========================================================= */
 (function () {
-  const { store } = Sis;
+  const { $, $$, esc, brl, dataBR, norm } = Sis.util;
+  const { store, ui, icone, clientes } = Sis;
+  const A = Sis.acoes;
   /** Projeto do Diário (Diário, Área do cliente e Fiscalização), quando está conectado neste aparelho. */
   const rdo = () => { const B = window.RDOB; return B && B.store && B.pronto && B.pronto() && B.conectado() && B.perfil() === 'master' ? B.store : null; };
 
@@ -72,7 +74,112 @@
     return out;
   }
 
-  Sis.ligacoes = { doServico, doCliente, avisosServico, boletoAberto: ABERTO };
+  /* ---------------- etiquetas e a janela "Tudo deste serviço" ---------------- */
+  const nomeObra = (o) => o.nome || 'Obra';
+  /** Etiquetas curtas para o cartão do serviço: abrem direto o que já existe. */
+  function etiquetas(sid) {
+    const l = doServico(sid), out = [];
+    if (Sis.orcamentos) Sis.orcamentos.doServico(sid).slice(0, 2).forEach((o) => out.push({ ic: 'orcamento', txt: `${o.codigo || 'Orçamento'}${o.total > 0 ? ' · ' + brl(o.total) : ''}`, dica: `Orçamento ${o.rot.toLowerCase()}: ${o.titulo}`, cls: o.cls, rota: `#/orcamentos/${o.id}` }));
+    l.obras.forEach((o) => out.push({ ic: 'obras', txt: 'Obra', dica: `Custos e receitas: ${nomeObra(o)}`, rota: `#/obras/${o.id}/painel` }));
+    l.diarios.forEach((o) => out.push({ ic: 'rdo', txt: 'Diário', dica: `Diário de obra: ${nomeObra(o)}`, rota: `#/rdo/${o.id}` }));
+    l.fiscal.forEach((o) => out.push({ ic: 'prancheta', txt: 'Fiscalização', dica: nomeObra(o), rota: `#/fiscalizacao/${o.id}` }));
+    l.areaServicos.forEach((o) => out.push({ ic: 'pasta', txt: 'Área do cliente', dica: o.titulo || '', rota: `#/area/${o.areaCliente}` }));
+    return out;
+  }
+  const diarioFora = () => { const D = window.RDOB; return !!(D && D.projetoFixo && D.projetoFixo() && !rdo()); };
+  /** Uma linha por módulo: o que existe (abre) ou o que falta (cria ou liga, já preenchido). */
+  function linhasServico(s) {
+    const l = doServico(s.id), c = doCliente(s.clienteId), out = [], aprov = s.etapa === 'aprovado';
+    const abrir = (rota, rot, sub, extra = {}) => Object.assign({ rota, rot, sub }, extra);
+    const lin = (ic, nome, feitos, acoes, dica = '') => out.push({ ic, nome, feitos, acoes, dica });
+    // orçamento
+    const O = Sis.orcamentos, os = O ? O.doServico(s.id) : [], soltos = O ? O.soltosDe(s.clienteId) : [];
+    lin('orcamento', 'Orçamento', os.map((o) => abrir(`#/orcamentos/${o.id}`, `${o.codigo ? o.codigo + ' · ' : ''}${brl(o.total)}`, `${o.titulo} · ${o.rot}`, { tirar: ['orcamento', o.id] })),
+      [...(os.length ? [] : [['Montar orçamento', 'orc-criar']]), ...(soltos.length ? [[os.length ? 'Ligar outro' : 'Ligar um que já existe', 'orc-ligar']] : [])], os.length ? '' : 'A planilha ou o serviço técnico, já com o cliente e o número.');
+    // contrato
+    const pago = Sis.comercial ? (s.contrato && s.contrato.parcelas || []).reduce((t, p) => t + Sis.comercial.recebidoDe(p), 0) : 0;
+    lin('contrato', 'Contrato', l.contratos.map((k) => abrir(`#/contratos/${k.id}`, `${k.codigo || 'Contrato'} · ${brl(Number(k.valor) || 0)}`, k.situacao === 'assinado' ? `Assinado em ${dataBR(k.assinadoEm)}` : 'Em elaboração')),
+      l.contratos.length || !aprov ? [] : [['Gerar contrato', 'contrato']], aprov ? 'No papel timbrado, com o cliente, o valor e as parcelas.' : 'Disponível quando o serviço for contratado.');
+    // pagamentos
+    if (aprov) {
+      const abertos = l.boletos.filter(ABERTO).length, nfs = l.notas.filter((n) => n.situacao !== 'cancelada').length, ps = (s.contrato && s.contrato.parcelas) || [];
+      lin('nota', 'Pagamentos', [abrir(`#/clientes?s=${s.id}`, `${brl(pago)} recebidos de ${brl(Sis.comercial.valorContrato(s))}`, [`${ps.filter((p) => p.pago).length} de ${pl(ps.length, 'parcela', 'parcelas')}`, abertos && pl(abertos, 'boleto em aberto', 'boletos em aberto'), nfs && pl(nfs, 'nota fiscal', 'notas fiscais')].filter(Boolean).join(' · '))], []);
+    }
+    // obra (custos e receitas)
+    const obrasLivres = c.obras.filter((o) => !o.servicoId);
+    lin('obras', 'Obra: custos e receitas', l.obras.map((o) => abrir(`#/obras/${o.id}/painel`, nomeObra(o), { em_andamento: 'Em andamento', a_iniciar: 'A iniciar', concluida: 'Concluída' }[o.status] || '', { tirar: ['obra', o.id] })),
+      l.obras.length ? [] : [['Criar a obra', 'obra-criar'], ...(obrasLivres.length ? [['Ligar uma que já existe', 'obra-ligar']] : [])], 'As etapas vêm do orçamento e as receitas, das parcelas do contrato.');
+    // diário, fiscalização e Área do cliente (projeto do Diário)
+    if (diarioFora()) lin('rdo', 'Diário, Área do cliente e Fiscalização', [], [['Conectar', 'conectar']], 'O Diário de obra não está conectado neste aparelho.');
+    else if (rdo()) {
+      const dl = c.diarios.filter((o) => !o.servicoId);
+      lin('rdo', 'Diário de obra', l.diarios.map((o) => abrir(`#/rdo/${o.id}`, nomeObra(o), o.situacao === 'concluida' ? 'Concluída' : 'Em andamento', { tirar: ['diario', o.id] })),
+        l.diarios.length ? [] : [['Criar no Diário', 'diario-criar'], ...(dl.length ? [['Ligar uma que já existe', 'diario-ligar']] : [])], 'Com o contratante, o endereço e os serviços do orçamento.');
+      if (l.fiscal.length || /fiscaliza/i.test(s.tipo || '')) {
+        const fl = c.fiscal.filter((o) => !o.servicoId);
+        lin('prancheta', 'Fiscalização', l.fiscal.map((o) => abrir(`#/fiscalizacao/${o.id}`, nomeObra(o), o.construtora || '', { tirar: ['fiscal', o.id] })), l.fiscal.length ? [] : [['Criar a obra fiscalizada', 'fiscal-criar'], ...(fl.length ? [['Ligar uma que já existe', 'fiscal-ligar']] : [])], 'Torres, apartamentos e ocorrências.');
+      }
+      lin('pasta', 'Área do cliente', l.areaServicos.map((o) => abrir(`#/area/${o.areaCliente}`, o.titulo || 'Serviço', o.situacao === 'entregue' ? 'Entregue' : 'Em andamento')),
+        l.areaServicos.length || !aprov ? [] : [['Criar na Área do cliente', 'area-criar']], aprov ? 'Documentos e pagamentos que o cliente vê.' : 'Disponível quando o serviço for contratado.');
+    }
+    // renovação
+    if (l.laudos.length) lin('repetir', 'Renovação', l.laudos.map((r) => abrir('#/renovacoes', r.tipo, r.situacao === 'contratado' ? 'Este serviço é a renovação contratada' : `Renovação em ${dataBR(r.renovacao)}`)), []);
+    return out;
+  }
+  function modalServico(sid) {
+    const s = Sis.comercial && Sis.comercial.servico(sid); if (!s) return;
+    const ls = linhasServico(s);
+    ui.abrirModal({
+      titulo: s.tipo || 'Serviço', sub: esc(clientes.rotulo(s.clienteId) || 'Cliente'), largo: true,
+      corpo: `<ul class="lg-lista">${ls.map((x) => `<li class="${x.feitos.length ? '' : 'falta'}"><span class="lg-ic">${icone(x.ic)}</span><div class="lg-t"><b>${esc(x.nome)}</b>
+          ${x.feitos.map((f) => `<div class="lg-f"><a href="${esc(f.rota)}" data-lgf>${esc(f.rot)}${f.sub ? `<small>${esc(f.sub)}</small>` : ''}</a>${f.tirar ? `<button class="btn icon sm" data-lgx="${esc(f.tirar.join('|'))}" title="Desligar deste serviço" aria-label="Desligar">${icone('fechar')}</button>` : ''}</div>`).join('') || `<small>${esc(x.dica || 'Ainda não existe.')}</small>`}</div>
+          ${x.acoes.length ? `<div class="lg-ac">${x.acoes.map(([r, a]) => `<button class="btn sm" data-lga="${a}">${esc(r)}</button>`).join('')}</div>` : ''}</li>`).join('')}</ul>`,
+      aoAbrir: (el, m) => el.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-lgf]')) { m.fechar(); return; }
+        const x = e.target.closest('[data-lgx]'), a = e.target.closest('[data-lga]');
+        if (x) { const [tipo, id] = x.dataset.lgx.split('|'); desligar(tipo, id); m.fechar(); modalServico(sid); return; }
+        if (a) { m.fechar(); fazer(a.dataset.lga, sid); }
+      }),
+      botoes: [{ rot: 'Ver no quadro', esq: true, acao: (m) => { m.fechar(); Sis.ir(`#/clientes?s=${sid}`); } }, ...(s.clienteId ? [{ rot: 'Ficha do cliente', acao: (m) => { m.fechar(); Sis.ir(`#/clientes/ficha/${s.clienteId}`); } }] : []), { rot: 'Fechar', classe: 'primary' }],
+    });
+  }
+  A['lg-servico'] = (b) => modalServico(b.dataset.id);
+
+  /** Grava (ou tira) a ligação de uma obra com o serviço. */
+  function gravarObra(id, campos) { const r = store.get('obras', id); if (r) store.salvar('obras', id, 'obra', Object.assign({}, r.dados, { obra: Object.assign({}, r.dados.obra, campos) }), r.grupo); }
+  function gravarRdo(tab, id, campos) { const R = rdo(), r = R && R.get(tab, id); if (r) R.salvar(tab, id, r.tipo, Object.assign({}, r.dados, campos), r.grupo); }
+  function desligar(tipo, id) {
+    if (tipo === 'orcamento') Sis.orcamentos.ligar(id, '');
+    if (tipo === 'obra') gravarObra(id, { servicoId: '', receitasContrato: false });
+    if (tipo === 'diario') gravarRdo('obras', id, { servicoId: '' });
+    if (tipo === 'fiscal') gravarRdo('ocorrencias', id, { servicoId: '' });
+    ui.toast('Desligado deste serviço. O registro continua no módulo dele.');
+  }
+  /** Escolhe um registro do mesmo cliente, ainda sem serviço, para ligar. */
+  function escolherParaLigar(sid, titulo, lista, aoEscolher) {
+    ui.abrirModal({
+      titulo, sub: esc(clientes.rotulo(Sis.comercial.servico(sid).clienteId)),
+      corpo: `<div class="lg-ops">${lista.map((o, i) => `<label class="r-perfil"><input type="radio" name="lg" value="${esc(o.id)}" ${i === 0 ? 'checked' : ''}><span><b>${esc(o.rot)}</b><small>${esc(o.sub || '')}</small></span></label>`).join('')}</div>`,
+      botoes: [{ rot: 'Cancelar', acao: (m) => { m.fechar(); modalServico(sid); } }, { rot: 'Ligar', classe: 'primary', acao: (m) => { const r = $('[name=lg]:checked', m.el); if (!r) return; m.fechar(); aoEscolher(r.value); ui.toast('Ligado a este serviço.'); Sis.desenhar(true); modalServico(sid); } }],
+    });
+  }
+  function fazer(acao, sid) {
+    const s = Sis.comercial.servico(sid); if (!s) return;
+    const c = doCliente(s.clienteId);
+    if (acao === 'orc-criar') Sis.orcamentos.criarPara(sid);
+    if (acao === 'orc-ligar') escolherParaLigar(sid, 'Ligar um orçamento', Sis.orcamentos.soltosDe(s.clienteId).map((o) => ({ id: o.id, rot: `${o.codigo ? o.codigo + ' · ' : ''}${brl(o.total)}`, sub: `${o.titulo} · ${o.rot}` })), (id) => Sis.orcamentos.ligar(id, sid));
+    if (acao === 'contrato') Sis.contratos.oferecer(sid, { direto: true });
+    if (acao === 'obra-criar') Sis.obras.novaDoServico(sid);
+    if (acao === 'obra-ligar') escolherParaLigar(sid, 'Ligar uma obra', c.obras.filter((o) => !o.servicoId).map((o) => ({ id: o.id, rot: nomeObra(o), sub: 'Custos e receitas' })), (id) => gravarObra(id, { servicoId: sid }));
+    if (acao === 'diario-criar') Sis.rdoObra.novaDoServico(sid);
+    if (acao === 'diario-ligar') escolherParaLigar(sid, 'Ligar uma obra do Diário', c.diarios.filter((o) => !o.servicoId).map((o) => ({ id: o.id, rot: nomeObra(o), sub: o.contrato || '' })), (id) => gravarRdo('obras', id, { servicoId: sid }));
+    if (acao === 'fiscal-criar') Sis.fiscalizacao.novaDoServico(sid);
+    if (acao === 'fiscal-ligar') escolherParaLigar(sid, 'Ligar uma obra fiscalizada', c.fiscal.filter((o) => !o.servicoId).map((o) => ({ id: o.id, rot: nomeObra(o), sub: o.construtora || '' })), (id) => gravarRdo('ocorrencias', id, { servicoId: sid }));
+    if (acao === 'area-criar') Sis.areaCliente.oferecerDoContrato(sid);
+    if (acao === 'conectar') Sis.ir('#/rdo');
+  }
+
+  Sis.ligacoes = { doServico, doCliente, avisosServico, boletoAberto: ABERTO, etiquetas, abrir: modalServico };
 
   // onde o cliente aparece (um cliente em uso não sai do cadastro)
   [['servicos', 'serviço', 'serviços'], ['orcamentos', 'orçamento', 'orçamentos'], ['contratos', 'contrato', 'contratos'], ['boletos', 'boleto', 'boletos'], ['notas', 'nota fiscal', 'notas fiscais'],

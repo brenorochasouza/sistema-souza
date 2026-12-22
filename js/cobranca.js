@@ -264,7 +264,7 @@
   function whatsBoleto(b) {
     const t = `Olá! Segue o boleto de ${brl(b.valor)}${b.descricao ? `, referente a ${b.descricao}` : ''}, com vencimento em ${dataBR(b.vencimento)}.`
       + `${b.linha ? `\n\nLinha digitável:\n${linhaFmt(b.linha)}` : ''}${b.pix ? `\n\nPix copia e cola:\n${b.pix}` : ''}\n\nSouza Engenharia`;
-    return `https://wa.me/?text=${encodeURIComponent(t)}`;
+    return clientes.zap(b.clienteId, t);
   }
   async function baixarPdf(id) {
     const b = boleto(id); if (!b) return;
@@ -448,7 +448,7 @@
   const urlConsulta = (n) => CONSULTA + n.chave;
   function whatsNota(n) {
     const t = `Olá! Segue a nota fiscal de serviço nº ${n.numero} de ${brl(n.valor)}${n.descricao ? `, referente a ${n.descricao.split('\n')[0].slice(0, 120)}` : ''}.\n\nConsulta e PDF oficial:\n${urlConsulta(n)}\n\nSouza Engenharia`;
-    return `https://wa.me/?text=${encodeURIComponent(t)}`;
+    return clientes.zap(n.clienteId, t);
   }
   async function cancelarNota(id) {
     const n = nota(id); if (!n) return;
@@ -706,6 +706,8 @@
 
   function render(el, partes, params = {}) {
     if (params.aba && ['boletos', 'notas', 'config'].includes(params.aba)) est.aba = params.aba;
+    const chegou = location.hash; // filtro e mês que vieram da busca valem só na chegada
+    if (chegou !== est.chegou) { est.chegou = chegou; if (['abertos', 'pagos', 'todos'].includes(params.f)) est.filtro = params.f; if (/^\d{4}-\d{2}$/.test(params.mes || '')) est.mes = params.mes; }
     const c = cfg();
     el.innerHTML = `<div class="pagehead"><div><h1>Notas e boletos</h1><p>Boleto com Pix pelo Banco Inter e NFS-e pelo Emissor Nacional</p></div>
         <div class="actions">${producao(c) ? '' : '<span class="chip atencao" title="As notas saem sem valor fiscal até você mudar para Produção em Configurar">Nota em homologação</span>'}
@@ -851,7 +853,15 @@
   }
 
   Sis.cobranca = { cfg, boletos, notas, boleto, nota, aberto: abertoB, cancelar: cancelarBoleto, oferecerCancelar, chipsParcela, acoesParcela, publico, alertas, sincronizarBoletos, sitBoleto, modalBoleto, modalNota, emitirNota, docValido };
-  Sis.modulo({ id: 'cobranca', nome: 'Notas e boletos', desc: 'Boleto com Pix e nota fiscal', icone: 'nota', sistema: true, render });
+  Sis.modulo({
+    id: 'cobranca', nome: 'Notas e boletos', desc: 'Boleto com Pix e nota fiscal', icone: 'nota', sistema: true, render,
+    buscar(t) {
+      const n = Sis.util.norm, nome = (x) => clientes.nome(x.clienteId) || (x.pagador || x.tomador || {}).nome || '', num = dig(t);
+      const casa = (txt, val) => n(txt).includes(t) || (num.length >= 2 && String(Math.round(Number(val) * 100)).startsWith(num));
+      return notas().filter((x) => (num && String(x.numero) === num) || casa(`nota nf ${x.numero} ${nome(x)} ${x.descricao || ''}`, x.valor)).slice(0, 3).map((x) => ({ tipo: 'Nota fiscal', titulo: `NF ${x.numero || '-'} · ${nome(x)}`, sub: `${brl(x.valor)} · ${dataBR(String(x.emitidaEm).slice(0, 10))}${x.situacao === 'cancelada' ? ' · cancelada' : ''}`, rota: `#/cobranca?aba=notas&mes=${String(x.competencia || x.emitidaEm || '').slice(0, 7)}` }))
+        .concat(boletos().filter((x) => casa(`boleto ${nome(x)} ${x.descricao || ''}`, x.valor)).slice(0, 3).map((x) => ({ tipo: 'Boleto', titulo: `${brl(x.valor)} · ${nome(x)}`, sub: `${sitBoleto(x).txt}${x.descricao ? ' · ' + x.descricao : ''}`, rota: `#/cobranca?aba=boletos&f=${abertoB(x) ? 'abertos' : pagoB(x) ? 'pagos' : 'todos'}` })));
+    },
+  });
 
   // baixa automática: ao abrir o sistema e a cada 30 minutos com ele aberto
   setTimeout(() => sincronizarBoletos(), 8000);

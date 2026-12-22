@@ -161,15 +161,41 @@
     });
   }
 
+  /* ---------------- proposta da renovação: serviço em Clientes e WhatsApp ---------------- */
+  const ETAPA = { agendar: 'visita a marcar', agendada: 'visita marcada', enviar: 'orçamento a enviar', aberto: 'aguardando resposta', aprovado: 'contratado', recusado: 'recusado' };
+  /** Serviço da carteira aberto para renovar este laudo (o mais recente). */
+  const propostaDe = (l) => (Sis.comercial ? Sis.comercial.servicos().filter((s) => s.renovaLaudo === l.id).sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))[0] || null : null);
+  function msgZap(l) {
+    const f = clientes.dados(l.clienteId), quem = String((f.rep && f.rep.nome) || '').trim().split(/\s+/)[0] || '';
+    const d = diasAte(l.renovacao), art = /^(inspe)/i.test(l.tipo) ? 'A' : 'O';
+    return `Olá${quem ? ', ' + quem : ''}! Aqui é da Souza Engenharia.\n\n${art} ${l.tipo} (${clientes.nome(l.clienteId)}), entregue em ${dataBR(l.entrega)}, ${d < 0 ? `venceu em ${dataBR(l.renovacao)}` : `vence em ${dataBR(l.renovacao)}`}. Posso enviar a proposta da renovação?`;
+  }
+  A['rn-orcar'] = (b) => {
+    const l = laudo(b.dataset.id); if (!l || !Sis.comercial) return;
+    const sid = Sis.comercial.criar(l.clienteId, l.tipo, { etapa: 'enviar', obs: `Renovação do laudo entregue em ${dataBR(l.entrega)}`, renovaLaudo: l.id });
+    if (!l.contatoEm) { l.contatoEm = hojeISO(); salvar(l); }
+    ui.toast('Serviço criado em Clientes, em "Orçamentos a enviar".');
+    Sis.ir(`#/clientes?s=${sid}`);
+  };
+  A['rn-zap'] = (b) => {
+    const l = laudo(b.dataset.id); if (!l) return;
+    window.open(clientes.zap(l.clienteId, msgZap(l)), '_blank', 'noopener');
+    if (l.contatoEm) return;
+    l.contatoEm = hojeISO(); salvar(l); Sis.desenhar(true);
+    ui.toast('Contato registrado hoje.', '', { rot: 'Desfazer', fn: () => { const x = laudo(l.id); if (x) { delete x.contatoEm; salvar(x); Sis.desenhar(true); } } });
+  };
+
   /* ---------------- tela ---------------- */
   function itemHTML(l) {
-    const s = situacao(l), at = ativo(l);
+    const s = situacao(l), at = ativo(l), prop = at || contratado(l) ? propostaDe(l) : null, viva = prop && prop.etapa !== 'recusado';
     const agendado = at && l.agendaEm && l.agendaPara === dataLembrete(l);
     return `<div class="rn-it ${s.k}">
       <div class="rn-cli"><b>${esc(nomeCli(l))}</b><span>${esc(l.tipo)}${l.obs ? ` · ${esc(l.obs)}` : ''}</span>${l.areaId ? `<a class="rn-orig" href="#/area/${esc(l.areaCliente || '')}" title="Vem do serviço na Área do cliente">${icone('pasta')}Área do cliente</a>` : ''}</div>
       <div class="rn-dt"><span><small>Entregue</small>${dataBR(l.entrega) || '-'}</span><span><small>Renovação${anosDe(l) ? ` (${anosDe(l)} ${anosDe(l) === 1 ? 'ano' : 'anos'})` : ''}</small><b>${dataBR(l.renovacao) || '-'}</b></span></div>
-      <div class="rn-st"><span class="chip ${s.cls}">${esc(s.txt)}</span>${at && l.contatoEm ? `<small>${icone('check')}Contatado em ${dataBR(l.contatoEm)}</small>` : ''}${contratado(l) && l.contrato ? `<small>${esc(ORIGEM[l.contrato.origem] || '')}</small>` : ''}</div>
+      <div class="rn-st"><span class="chip ${s.cls}">${esc(s.txt)}</span>${at && l.contatoEm ? `<small>${icone('check')}Contatado em ${dataBR(l.contatoEm)}</small>` : ''}${contratado(l) && l.contrato ? `<small>${esc(ORIGEM[l.contrato.origem] || '')}</small>` : ''}${prop ? `<a class="rn-prop" href="#/clientes?s=${esc(prop.id)}">${icone('vinculo')}Em Clientes: ${esc(ETAPA[prop.etapa] || prop.etapa)}</a>` : ''}</div>
       <div class="rn-ac">${at ? `
+        ${viva ? '' : `<button class="btn sm suave" data-a="rn-orcar" data-id="${esc(l.id)}" title="Cria o serviço em Clientes, ligado a este laudo">${icone('orcamento')}Fazer orçamento</button>`}
+        <button class="btn icon" data-a="rn-zap" data-id="${esc(l.id)}" title="WhatsApp com a mensagem pronta" aria-label="WhatsApp">${icone('compartilhar')}</button>
         <button class="btn icon ${agendado ? 'rn-ok' : ''}" data-a="rn-agenda" data-id="${esc(l.id)}" title="${agendado ? `Lembrete enviado para a agenda (${dataBR(l.agendaPara)})` : 'Adicionar lembrete na Google Agenda'}" aria-label="Google Agenda">${icone('agenda')}</button>
         <button class="btn icon ${l.contatoEm ? 'rn-ok' : ''}" data-a="rn-contato" data-id="${esc(l.id)}" title="${l.contatoEm ? 'Desmarcar contato' : 'Marcar como contatado hoje'}" aria-label="Contatado">${icone('check')}</button>
         <button class="btn sm" data-a="rn-renovar" data-id="${esc(l.id)}">${icone('repetir')}Registrar renovação</button>` : contratado(l) && !l.areaId ? `

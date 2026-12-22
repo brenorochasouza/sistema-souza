@@ -388,7 +388,7 @@
       return Object.assign({}, c, { titulo: v('titulo'), texto: $('[name=texto]', m.el).value.replace(/\s+$/, ''), data: v('data'), assinatura: v('assinatura') });
     }
   }
-  const linkWhatsCom = (s, c) => `https://wa.me/?text=${encodeURIComponent(P.mensagemComunicado(c, Object.assign(ctxCom(s), { link: URL_PORTAL })))}`;
+  const linkWhatsCom = (s, c) => Sis.clientes.zap((AC().cliente(s.clienteId) || {}).carteiraId, P.mensagemComunicado(c, Object.assign(ctxCom(s), { link: URL_PORTAL })));
   function publicado(sid, cid) {
     const s = AC().servico(sid); const c = s && (painelDe(s).comunicados || []).find((x) => x.id === cid); if (!c) return;
     ui.abrirModal({

@@ -12,6 +12,7 @@
    ========================================================= */
 
 const VERSAO_APP = '2.3';
+const ACOES = {};
 const MAX_BACKUPS = 30;
 
 const CATEGORIAS = [
@@ -258,6 +259,7 @@ function migrar(d) {
       atualizadaEm: n.atualizadaEm || null,
     };
     if (cfg.temFornecedor) o.fornecedor = n.fornecedor || '';
+    if (n.ref && n.ref.pid) o.ref = { sid: n.ref.sid, pid: n.ref.pid }; // receita que acompanha uma parcela do contrato
     return o;
   };
   out.notas = d.notas.map((n) => lanc(n, LANC.despesa));
@@ -648,11 +650,141 @@ function carregarObra(id) {
 function criarObra(campos) {
   const d = novaObraDados(campos);
   d.id = uid();
+  if (campos.servicoId) d.obra.servicoId = campos.servicoId;
+  if (campos.orcamentoId) { d.obra.orcamentoId = campos.orcamentoId; d.etapas = etapasDoOrcamento(campos.orcamentoId); }
   S.data = d; S.snap = new Map();
   S.filtrosDesp = filtrosPadrao(); S.filtrosRec = filtrosPadrao();
   registrarMudancas();
+  const n = campos.receitas && d.etapas.length ? acompanharContrato(d.id) : 0;
   Sis.ir('#/obras/' + d.id + '/etapas');
-  toast('Obra criada. Agora cadastre as etapas e os custos previstos.');
+  toast(d.etapas.length ? `Obra criada com ${d.etapas.length} etapas do orçamento${n ? ` e ${n} ${n === 1 ? 'receita' : 'receitas'} do contrato` : ''}. Confira os custos previstos.` : 'Obra criada. Agora cadastre as etapas e os custos previstos.');
+}
+
+/* ---------- integração: orçamento e contrato (Clientes) ---------- */
+/** Etapas da obra a partir de um orçamento: o custo previsto é o custo direto de cada etapa (sem BDI e imposto). */
+function etapasDoOrcamento(orcId) {
+  const O = Sis.orcamentos, o = O && O.um(orcId); if (!o) return [];
+  const agora = new Date().toISOString();
+  const nova = (nome, valor) => ({ id: uid(), nome: String(nome || 'Etapa').trim(), tipo: 'previsto', valor: r2(valor), criadaEm: agora });
+  if (O.ehServ(o)) { const c = O.calcServ(o); return o.servico.linhas.map((l) => nova(l.desc, (c.m.get(l.id) || {}).tot || 0)).filter((e) => e.valor > 0); }
+  const c = O.calcular(o);
+  return o.etapas.map((e, i) => nova(e.titulo || `Etapa ${i + 1}`, c.etapas[i].tot)).filter((e, i) => e.valor > 0 || (o.etapas[i].itens || []).length);
+}
+/** Reparte um valor em centavos, na proporção dos pesos, sem sobrar nem faltar. */
+function repartir(valor, pesos) {
+  const tot = pesos.reduce((s, x) => s + x, 0), cent = Math.round(valor * 100);
+  const bruto = pesos.map((x) => (tot > 0 ? (cent * x) / tot : cent / pesos.length));
+  const out = bruto.map(Math.floor);
+  let sobra = cent - out.reduce((s, x) => s + x, 0);
+  bruto.map((b, i) => [b - out[i], i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (sobra > 0) { out[i]++; sobra--; } });
+  return out.map((x) => x / 100);
+}
+const somaAloc = (n) => r2((n.alocacoes || []).reduce((s, a) => s + (a.valor || 0), 0));
+/** O que a obra recebe de cada parcela: paga entra na data em que entrou; em aberto, no vencimento (vencida fica sem data, a receber). */
+const daParcela = (p, hoje) => ({ valor: r2(p.pago ? Sis.comercial.recebidoDe(p) : p.valor), data: p.pago ? p.dataPago || '' : p.venc && p.venc > hoje ? p.venc : '' });
+/** Receitas que acompanham as parcelas do contrato (obra.receitasContrato): cria, atualiza e tira. As lançadas à mão não são tocadas. */
+function sincronizarReceitas(soObra) {
+  if (!Sis.comercial || !Sis.comercial.recebidoDe) return 0;
+  if (!soObra && !Sis.sync.info().ultima) return 0; // só com o sistema já sincronizado nesta sessão
+  const agora = new Date().toISOString(), hoje = hojeISO(), linhas = [];
+  for (const ob of Sis.store.lista(TAB, 'obra')) {
+    const o = ob.dados.obra || {};
+    if (!o.receitasContrato || !o.servicoId || (soObra && ob.id !== soObra)) continue;
+    const s = Sis.comercial.servico(o.servicoId);
+    if (!s || !s.contrato || s.contrato.pendente) continue;
+    const grupo = [...S.rows.values()].filter((r) => r.grupo === ob.id);
+    const etapas = grupo.filter((r) => r.tipo === 'etapa' && !r.excluido).sort((a, b) => (Number(a.dados.ordem) || 0) - (Number(b.dados.ordem) || 0));
+    if (!etapas.length) continue;
+    const recs = grupo.filter((r) => r.tipo === 'receita'), vivas = recs.filter((r) => !r.excluido);
+    let num = recs.reduce((m, r) => Math.max(m, Number(r.dados.numero) || 0), 0);
+    const larg = larguraCodigo(vivas.map((r) => r.dados));
+    const porPid = new Map(vivas.filter((r) => r.dados.ref && r.dados.ref.sid === s.id).map((r) => [r.dados.ref.pid, r]));
+    const ficam = new Set();
+    for (const p of s.contrato.parcelas || []) {
+      const q = daParcela(p, hoje);
+      if (!p.id || !(q.valor > 0)) continue;
+      ficam.add(p.id);
+      const r = porPid.get(p.id);
+      if (r) {
+        if ((r.dados.dataRecebimento || '') === q.data && Math.abs(somaAloc(r.dados) - q.valor) < 0.005) continue;
+        const dados = copia(r.dados);
+        if (Math.abs(somaAloc(dados) - q.valor) >= 0.005) { const v = repartir(q.valor, dados.alocacoes.map((a) => a.valor || 0)); dados.alocacoes = dados.alocacoes.map((a, i) => Object.assign({}, a, { valor: v[i] })).filter((a) => a.valor > 0); }
+        dados.dataRecebimento = q.data; dados.atualizadaEm = agora;
+        linhas.push(Object.assign({}, r, { dados, atualizado_em: agora }));
+      } else {
+        num++;
+        const v = repartir(q.valor, etapas.map((e) => Number(e.dados.valor) || 0));
+        linhas.push({ id: uid(), tipo: 'receita', grupo: ob.id, atualizado_em: agora, excluido: false,
+          dados: { numero: num, codigo: codigoLanc(LANC.receita, num, larg), dataRecebimento: q.data, descricao: p.desc || 'Parcela do contrato', ref: { sid: s.id, pid: p.id }, criadaEm: agora, atualizadaEm: null,
+            alocacoes: etapas.map((e, i) => ({ id: uid(), etapaId: e.id, tipo: e.dados.tipo === 'aditivo' ? 'aditivo' : 'previsto', valor: v[i] })).filter((a) => a.valor > 0) } });
+      }
+    }
+    for (const [pid, r] of porPid) if (!ficam.has(pid)) linhas.push(Object.assign({}, r, { excluido: true, atualizado_em: agora }));
+  }
+  gravarLocal(linhas);
+  if (linhas.length && Sis.rota().mod === 'obras' && !Sis.ui.modalAberto()) Sis.desenhar(true);
+  return linhas.length;
+}
+/** Liga as parcelas do contrato às receitas da obra. A receita já lançada à mão com o mesmo valor e data próxima é aproveitada. */
+function acompanharContrato(obraId) {
+  const ob = Sis.store.get(TAB, obraId), sid = ob && (ob.dados.obra || {}).servicoId, s = sid && Sis.comercial.servico(sid);
+  if (!s || !s.contrato) return 0;
+  if ((s.contrato.parcelas || []).some((p) => !p.id)) Sis.comercial.alterar(sid, {}); // dá um id a cada parcela
+  const sv = Sis.comercial.servico(sid), agora = new Date().toISOString(), hoje = hojeISO();
+  const soltas = [...S.rows.values()].filter((r) => r.grupo === obraId && r.tipo === 'receita' && !r.excluido && !r.dados.ref), linhas = [];
+  const dias = (a, b) => (a && b ? Math.abs(Math.round((Sis.util.deISO(a) - Sis.util.deISO(b)) / 86400000)) : 999);
+  for (const p of sv.contrato.parcelas || []) {
+    const q = daParcela(p, hoje);
+    const i = soltas.findIndex((r) => Math.abs(somaAloc(r.dados) - q.valor) < 0.005 && dias(r.dados.dataRecebimento, q.data || p.venc) <= 10);
+    if (i >= 0) { const r = soltas.splice(i, 1)[0]; linhas.push(Object.assign({}, r, { dados: Object.assign({}, r.dados, { ref: { sid, pid: p.id } }), atualizado_em: agora })); }
+  }
+  linhas.push(Object.assign({}, Sis.store.get(TAB, obraId), { dados: Object.assign({}, ob.dados, { obra: Object.assign({}, ob.dados.obra, { receitasContrato: true }) }), atualizado_em: agora }));
+  gravarLocal(linhas);
+  return sincronizarReceitas(obraId) + linhas.length - 1;
+}
+let _tRec = null;
+Sis.store.ouvir(({ tabelas }) => { if (!tabelas.has('comercial')) return; clearTimeout(_tRec); _tRec = setTimeout(() => sincronizarReceitas(), 900); });
+/** Faixa da tela de receitas: ligar ao serviço, puxar as parcelas ou parar de acompanhar. */
+function faixaContrato() {
+  const o = S.data.obra, s = o.servicoId && Sis.comercial ? Sis.comercial.servico(o.servicoId) : null;
+  const v = (n) => ic(n).replace('<svg', '<svg style="width:16px;height:16px;flex:none"');
+  if (!s) return Sis.comercial && o.clienteId ? `<div class="lg-faixa solto">${Sis.icone('vinculo')}<span>Ligue esta obra ao serviço em Clientes para as parcelas do contrato entrarem aqui sozinhas.</span><button class="btn sm" data-act="ligar-servico">Ligar</button></div>` : '';
+  if (!s.contrato || s.contrato.pendente) return `<div class="lg-faixa">${Sis.icone('vinculo')}<span>Ligada a <b>${esc(s.tipo)}</b>, ainda sem as parcelas do contrato em Clientes.</span><button class="btn sm ghost" data-a="lg-servico" data-id="${esc(s.id)}">Ver o serviço</button></div>`;
+  if (o.receitasContrato) return `<div class="lg-faixa">${Sis.icone('vinculo')}<span>As receitas marcadas com <b>Contrato</b> acompanham as parcelas de ${esc(s.tipo)}, em Clientes.</span><button class="btn sm ghost" data-a="lg-servico" data-id="${esc(s.id)}">Ver o serviço</button><button class="btn sm ghost" data-act="parar-contrato">Parar de acompanhar</button></div>`;
+  return `<div class="lg-faixa solto">${v('receita')}<span>O contrato em Clientes tem ${(s.contrato.parcelas || []).length} parcelas. Elas podem virar as receitas desta obra e se atualizar sozinhas.</span><button class="btn sm primary" data-act="puxar-contrato">Puxar as parcelas</button></div>`;
+}
+ACOES['puxar-contrato'] = async () => {
+  const d = S.data; if (!d.etapas.length) { toast('Cadastre as etapas antes.'); irView('etapas'); return; }
+  const aMao = d.receitas.filter((r) => !r.ref);
+  if (aMao.length && !(await confirmar({ titulo: 'Puxar as parcelas do contrato?', msg: `Esta obra já tem ${aMao.length} ${aMao.length === 1 ? 'receita lançada' : 'receitas lançadas'} à mão (${brl(aMao.reduce((s, r) => s + totalNota(r), 0))}). As que tiverem o mesmo valor e data próxima de uma parcela passam a acompanhar o contrato; as outras continuam como estão. Depois, confira se nada ficou repetido.`, ok: 'Puxar as parcelas' }))) return;
+  const n = acompanharContrato(d.id); carregarObra(d.id); render();
+  toast(`${n} ${n === 1 ? 'parcela acompanha' : 'parcelas acompanham'} o contrato agora.`);
+};
+ACOES['parar-contrato'] = async () => {
+  const d = S.data;
+  if (!(await confirmar({ titulo: 'Parar de acompanhar o contrato?', msg: 'As receitas continuam na obra como estão hoje, mas deixam de mudar quando você registra um recebimento em Clientes.', ok: 'Parar' }))) return;
+  d.obra.receitasContrato = false; d.receitas.forEach((r) => { delete r.ref; }); alterado();
+};
+ACOES['ligar-servico'] = () => {
+  const d = S.data, l = Sis.comercial.servicos().filter((s) => s.clienteId === d.obra.clienteId).sort((a, b) => (b.etapa === 'aprovado') - (a.etapa === 'aprovado') || String(b.mudouEm || '').localeCompare(String(a.mudouEm || '')));
+  if (!l.length) { Sis.ui.alerta({ titulo: 'Nenhum serviço deste cliente', msg: 'Cadastre o serviço em Clientes e volte aqui para ligar.' }); return; }
+  abrirModal({
+    titulo: 'Ligar ao serviço em Clientes', sub: esc(d.obra.cliente),
+    corpo: `<div class="lg-ops">${l.map((s, i) => `<label class="r-perfil"><input type="radio" name="sv" value="${esc(s.id)}" ${i === 0 ? 'checked' : ''}><span><b>${esc(s.tipo || 'Serviço')}</b><small>${s.contrato && !s.contrato.pendente ? `Contrato de ${brl(Sis.comercial.valorContrato(s))}` : 'Sem contrato registrado'}</small></span></label>`).join('')}</div>`,
+    botoes: [{ rot: 'Cancelar' }, { rot: 'Ligar', classe: 'primary', acao: (m) => { const r = $('[name=sv]:checked', m.el); if (!r) return; d.obra.servicoId = r.value; m.fechar(); alterado(); toast('Obra ligada ao serviço.'); } }],
+  });
+};
+/** Data da receita. A que vem de uma parcela vencida e em aberto não tem data de recebimento: mostra o vencimento. */
+function dataLanc(cfg, n) {
+  if (n[cfg.data]) return dataBR(n[cfg.data]);
+  const p = parcelaDaReceita(n), x = p && Sis.comercial.servico(p.sid).contrato.parcelas[p.i];
+  return x && x.venc ? `Venc. ${dataBR(x.venc)}` : '';
+}
+/** Receita que vem do contrato: receber e editar são na parcela, em Clientes. */
+function parcelaDaReceita(n) {
+  if (!n || !n.ref || !Sis.comercial) return null;
+  const s = Sis.comercial.servico(n.ref.sid), i = s && s.contrato ? (s.contrato.parcelas || []).findIndex((p) => p.id === n.ref.pid) : -1;
+  return i >= 0 ? { sid: s.id, i } : null;
 }
 async function excluirObra() {
   const d = S.data;
@@ -776,7 +908,6 @@ document.addEventListener('scroll', () => _tip.classList.remove('on'), true);
 const tipLinha = (cor, rot, val) => `<div class="r"><span>${cor ? `<i class="k" style="background:${cor}"></i>` : ''}${esc(rot)}</span><b>${esc(val)}</b></div>`;
 
 /* ---------- ações (delegação de cliques) ---------- */
-const ACOES = {};
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
@@ -806,7 +937,7 @@ function render() {
   const viewFn = { painel: viewPainel, obra: viewObra, etapas: viewEtapas, notas: viewNotas, receitas: viewReceitas, relatorios: viewRelatorios }[S.view] || viewPainel;
   raiz.innerHTML = `<div class="ob-topo"><a class="btn icon" href="#/obras" aria-label="Voltar para a lista de obras">${ic('voltar')}</a>
       <div class="tit"><b>${esc(o.nome || 'Obra sem nome')}</b><span>${esc([o.cliente, o.endereco].filter(Boolean).join(', ') || 'Cadastre os dados da obra')}</span></div>
-      <span class="chip st-${o.status} so-pc">${STATUS_NOME[o.status]}</span></div>
+      <span class="chip st-${o.status} so-pc">${STATUS_NOME[o.status]}</span>${o.servicoId && Sis.ligacoes ? `<button class="btn icon" data-a="lg-servico" data-id="${esc(o.servicoId)}" title="Tudo deste serviço: orçamento, contrato, diário" aria-label="Tudo deste serviço">${Sis.icone('vinculo')}</button>` : ''}</div>
     <nav class="ob-abas" aria-label="Seções da obra">${VIEWS.map(([k, rot, i]) => `<a href="#/obras/${encodeURIComponent(S.data.id)}/${k}" class="${S.view === k ? 'ativo' : ''}">${ic(i)}${rot}</a>`).join('')}</nav>
     <div class="ob-view">${viewFn()}</div>`;
   posRender();
@@ -838,18 +969,51 @@ function telaObras() {
 ACOES['abrir-obra'] = (el) => abrirObra(el.dataset.id);
 ACOES['nova-obra'] = () => modalNovaObra();
 
-function modalNovaObra() {
+/** Nova obra. Com `pre` ({ clienteId, servicoId }), já vem do serviço contratado em Clientes: etapas do orçamento e receitas das parcelas. */
+function modalNovaObra(pre = {}) {
   let sel;
   const corpo = `<div class="grid2">
-    <label class="f req span2"><span>Nome da obra</span><input class="inp" name="nome" autofocus placeholder="Impermeabilização da cobertura"></label>
     <div class="span2" data-q="cliente"></div>
+    <label class="f span2" data-q="sv" hidden><span>Serviço em Clientes</span><select class="inp" name="servicoId"></select></label>
+    <label class="f req span2"><span>Nome da obra</span><input class="inp" name="nome" ${pre.clienteId ? 'autofocus' : ''} placeholder="Impermeabilização da cobertura"></label>
+    <label class="f span2" data-q="orc" hidden><span>Etapas e custos previstos</span><select class="inp" name="orcamentoId"></select><small class="muted">O custo previsto de cada etapa é o custo direto do orçamento, sem BDI e imposto.</small></label>
+    <label class="chk span2" data-q="rec" hidden><input type="checkbox" name="receitas" checked><span>As parcelas do contrato entram como receitas e se atualizam quando você registra um recebimento</span></label>
     <label class="f"><span>Data de início</span><input class="inp" type="date" name="dataInicio"></label>
     <label class="f"><span>Status</span><select class="inp" name="status">${STATUS_OBRA.map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
     <label class="f span2"><span>Regime de contratação</span><select class="inp" name="regime">${REGIMES.map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
   </div>`;
   abrirModal({
     titulo: 'Nova obra', corpo,
-    aoAbrir: (el) => { sel = Sis.seletorCliente($('[data-q=cliente]', el), { obrigatorio: true }); },
+    aoAbrir: (el) => {
+      const q = (n) => $(`[data-q=${n}]`, el), c = (n) => $(`[name=${n}]`, el), C = Sis.comercial, O = Sis.orcamentos;
+      let mexeu = false; c('nome').addEventListener('input', () => { mexeu = true; });
+      const doServico = () => {
+        const s = C && c('servicoId').value ? C.servico(c('servicoId').value) : null;
+        const cid = sel.valor().clienteId, ligados = s && O ? O.doServico(s.id) : [], ops = ligados.length ? ligados : O && cid ? O.soltosDe(cid) : [];
+        q('orc').hidden = !ops.length;
+        c('orcamentoId').innerHTML = `${ops.map((o) => `<option value="${esc(o.id)}">${esc([o.codigo, o.titulo].filter(Boolean).join(' · '))}</option>`).join('')}<option value="">Começar sem etapas</option>`;
+        const pref = s && s.contrato && s.contrato.orcamentoId; if (pref && ops.some((o) => o.id === pref)) c('orcamentoId').value = pref; else if (!ligados.length) c('orcamentoId').value = '';
+        const comParc = !!(s && s.contrato && !s.contrato.pendente && ((s.contrato.parcelas || []).length || s.contrato.forma === 'medicao'));
+        q('rec').hidden = !comParc;
+        if (s) {
+          const o = ops.find((x) => x.id === c('orcamentoId').value), nc = Sis.clientes.nome(cid);
+          if (!mexeu) c('nome').value = o && !o.tecnico ? o.titulo.replace(` - ${nc}`, '') : s.tipo || '';
+          const u = o && O.um(o.id); c('regime').value = s.contrato && s.contrato.forma === 'medicao' ? 'medicao' : u && u.modalidade === 'administracao' ? 'administracao' : c('regime').value;
+        }
+      };
+      const doCliente = (cid) => {
+        const usados = new Set(Sis.store.lista(TAB, 'obra').map((r) => (r.dados.obra || {}).servicoId).filter(Boolean));
+        const l = C && cid ? C.servicos().filter((s) => s.clienteId === cid && s.etapa === 'aprovado' && !usados.has(s.id)).sort((a, b) => String(b.aprovadoEm || '').localeCompare(String(a.aprovadoEm || ''))) : [];
+        if (pre.servicoId && !l.some((s) => s.id === pre.servicoId) && C) { const s = C.servico(pre.servicoId); if (s && s.clienteId === cid) l.unshift(s); }
+        q('sv').hidden = !l.length;
+        c('servicoId').innerHTML = `${l.map((s) => `<option value="${esc(s.id)}">${esc(`${s.tipo || 'Serviço'}${s.contrato && !s.contrato.pendente ? `, ${brl(C.valorContrato(s))}` : ''}`)}</option>`).join('')}<option value="">Obra sem serviço em Clientes</option>`;
+        if (pre.servicoId && l.some((s) => s.id === pre.servicoId)) c('servicoId').value = pre.servicoId;
+        doServico();
+      };
+      sel = Sis.seletorCliente(q('cliente'), { clienteId: pre.clienteId || '', obrigatorio: true, aoMudar: doCliente });
+      c('servicoId').addEventListener('change', doServico);
+      doCliente(pre.clienteId || '');
+    },
     botoes: [
       { rot: 'Cancelar' },
       {
@@ -860,6 +1024,9 @@ function modalNovaObra() {
           const erro = sel.validar();
           if (erro) { toast(erro); sel.focar(); return; }
           campos.clienteId = sel.valor().clienteId;
+          campos.receitas = !$('[data-q=rec]', m.el).hidden && $('[name=receitas]', m.el).checked;
+          if ($('[data-q=orc]', m.el).hidden) campos.orcamentoId = '';
+          if ($('[data-q=sv]', m.el).hidden) campos.servicoId = '';
           m.fechar();
           criarObra(campos);
         },
@@ -1582,7 +1749,7 @@ function viewLanc(cfg) {
     : `<button class="btn primary" data-act="ir" data-v="etapas">Cadastre as etapas primeiro</button>`;
   const cab = cfg.chave === 'despesa'
     ? `<div class="pagehead"><div><h1>Notas e despesas</h1><p>Cada nota pode ser distribuída entre várias etapas. Data de pagamento futura = a pagar.</p></div><div class="actions">${botaoNovo}</div></div>`
-    : `<div class="pagehead"><div><h1>Receitas</h1><p>Valores do cliente distribuídos por etapa. Data de recebimento futura = a receber.</p></div><div class="actions">${botaoNovo}</div></div>${resumoReceitas()}`;
+    : `<div class="pagehead"><div><h1>Receitas</h1><p>Valores do cliente distribuídos por etapa. Data de recebimento futura = a receber.</p></div><div class="actions">${botaoNovo}</div></div>${faixaContrato()}${resumoReceitas()}`;
   const extra = cfg.chave === 'receita' && d.etapas.length
     ? `<div class="card" style="margin-top:16px"><div class="hd"><div><h3>Receita x custo por etapa</h3><p>Resultado = receita lançada menos custo lançado</p></div></div><div class="bd flush">${tabelaResultadoEtapas(calcular(d))}</div></div>`
     : '';
@@ -1625,8 +1792,8 @@ function corpoLanc(cfg) {
     }).join('');
     const parcial = alocs.length !== n.alocacoes.length;
     return `<tr>
-      <td><a href="#" data-act="editar-lanc" data-k="${cfg.chave}" data-id="${n.id}"><b>${esc(n.codigo)}</b></a></td>
-      <td class="nowrap">${dataBR(n[cfg.data])}${ok ? '' : `<div><span class="chip pendente">${cfg.pendRot}</span></div>`}</td>
+      <td><a href="#" data-act="editar-lanc" data-k="${cfg.chave}" data-id="${n.id}"><b>${esc(n.codigo)}</b></a>${n.ref ? '<div><span class="chip neutro" title="Acompanha a parcela do contrato em Clientes">Contrato</span></div>' : ''}</td>
+      <td class="nowrap">${dataLanc(cfg, n)}${ok ? '' : `<div><span class="chip pendente">${cfg.pendRot}</span></div>`}</td>
       <td style="min-width:180px">${cfg.temFornecedor ? `<b style="font-weight:600">${esc(n.fornecedor)}</b><div class="small muted">${esc(n.descricao)}</div>` : `<b style="font-weight:600">${esc(n.descricao)}</b>`}</td>
       <td style="min-width:280px"><div class="aloc">${al}</div>${parcial ? `<div class="tiny muted" style="margin-top:3px">Mostrando ${alocs.length} de ${n.alocacoes.length} linhas (filtro)</div>` : ''}</td>
       <td class="num"><b>${brl(total)}</b>${parcial ? `<div class="tiny muted">no filtro ${brl(subtotal)}</div>` : ''}</td>
@@ -1637,7 +1804,7 @@ function corpoLanc(cfg) {
         <button class="btn icon" data-act="excluir-lanc" data-k="${cfg.chave}" data-id="${n.id}" title="Excluir" aria-label="Excluir">${ic('lixo')}</button></td></tr>`;
   }).join('');
   const cartoes = lista.map(({ item: n, alocs, ok }) => `<div class="lc" data-act="editar-lanc" data-k="${cfg.chave}" data-id="${n.id}">
-      <div class="lc-top"><b>${esc(n.codigo)}</b><span class="muted">${dataBR(n[cfg.data])}</span>${ok ? '' : `<span class="chip pendente">${cfg.pendRot}</span>`}<b class="lc-tot">${brl(totalNota(n))}</b></div>
+      <div class="lc-top"><b>${esc(n.codigo)}</b><span class="muted">${dataLanc(cfg, n)}</span>${n.ref ? '<span class="chip neutro">Contrato</span>' : ''}${ok ? '' : `<span class="chip pendente">${cfg.pendRot}</span>`}<b class="lc-tot">${brl(totalNota(n))}</b></div>
       <div class="lc-desc">${cfg.temFornecedor ? `<b>${esc(n.fornecedor)}</b> · ` : ''}${esc(n.descricao)}</div>
       <div class="lc-aloc">${alocs.map((a) => { const e = etapaPorId(d, a.etapaId); return `<div><span>${esc(e ? e.nome : '(etapa excluída)')} <small class="${a.tipo === 'aditivo' ? 'tag-adit' : ''}">· ${[cfg.temCategoria ? nomeCat(a.categoria) : '', TIPO_NOME[a.tipo]].filter(Boolean).join(' · ')}</small></span><b>${brl(a.valor)}</b></div>`; }).join('')}</div>
       <div class="lc-acts">${ok ? '' : `<button class="btn sm" data-act="realizar-lanc" data-k="${cfg.chave}" data-id="${n.id}">${ic('check')}${cfg.chave === 'despesa' ? 'Pagar' : 'Receber'}</button>`}<button class="btn sm ghost" data-act="duplicar-lanc" data-k="${cfg.chave}" data-id="${n.id}">${ic('copiar')}Duplicar</button><button class="btn sm ghost" data-act="excluir-lanc" data-k="${cfg.chave}" data-id="${n.id}">${ic('lixo')}Excluir</button></div>
@@ -1892,6 +2059,7 @@ function modalLanc(cfg, item, opcoes = {}) {
 }
 
 async function excluirLanc(cfg, n) {
+  if (parcelaDaReceita(n)) { await Sis.ui.alerta({ titulo: 'Receita do contrato', msg: `${n.codigo} acompanha uma parcela em Clientes. Para tirar daqui, exclua a parcela lá ou use "Parar de acompanhar", no alto da tela de receitas.` }); return false; }
   const quem = cfg.temFornecedor ? `${n.fornecedor}, ` : '';
   const ok = await confirmar({ titulo: `Excluir ${n.codigo}?`, msg: `${n.codigo} (${quem}${brl(totalNota(n))}) será excluída.\nO número ${n.codigo} não será reutilizado.`, ok: 'Excluir', perigo: true });
   if (!ok) return false;
@@ -1906,12 +2074,22 @@ ACOES['nova-lanc'] = (el) => {
   if (!S.data.etapas.length) { toast('Cadastre as etapas antes de lançar.'); irView('etapas'); return; }
   modalLanc(cfg, null);
 };
-ACOES['editar-lanc'] = (el) => { const cfg = LANC[el.dataset.k]; modalLanc(cfg, lancPorId(cfg, el.dataset.id)); };
+ACOES['editar-lanc'] = async (el) => {
+  const cfg = LANC[el.dataset.k], n = lancPorId(cfg, el.dataset.id), p = parcelaDaReceita(n);
+  if (p) {
+    const v = await escolher({ titulo: `${n.codigo}: receita do contrato`, msg: `"${n.descricao}" acompanha a parcela em Clientes: o valor e a data mudam por lá.`, opcoes: [{ v: 'parcela', rot: 'Abrir a parcela', primario: true }, { v: 'etapas', rot: 'Mudar a divisão por etapa' }] });
+    if (v === 'parcela') Sis.comercial.abrirParcela(p.sid, p.i);
+    if (v !== 'etapas') return;
+  }
+  modalLanc(cfg, n);
+};
 ACOES['duplicar-lanc'] = (el) => { const cfg = LANC[el.dataset.k]; modalLanc(cfg, lancPorId(cfg, el.dataset.id), { duplicar: true }); };
 ACOES['excluir-lanc'] = (el) => { const cfg = LANC[el.dataset.k]; excluirLanc(cfg, lancPorId(cfg, el.dataset.id)); };
 ACOES['realizar-lanc'] = (el) => {
   const cfg = LANC[el.dataset.k];
   const n = lancPorId(cfg, el.dataset.id);
+  const p = parcelaDaReceita(n);
+  if (p) { Sis.comercial.receberParcela(p.sid, p.i); return; } // o recebimento é na parcela; a receita acompanha
   abrirModal({
     titulo: `Registrar ${cfg.verbo} de ${n.codigo}`, sub: `${cfg.temFornecedor ? esc(n.fornecedor) + ' · ' : ''}${brl(totalNota(n))} · data atual ${dataBR(n[cfg.data])}`,
     corpo: `<label class="f"><span>${cfg.dataRot}</span><input class="inp" type="date" name="dp" value="${hojeISO()}" autofocus></label>`,
@@ -2240,6 +2418,7 @@ Sis.obrasResumo = () => {
     return { id: d.id, nome: d.obra.nome, cliente: d.obra.cliente, pct: t.orcAtualizado > 0 ? t.lancado / t.orcAtualizado : 0, lancado: t.lancado, orcado: t.orcAtualizado, aPagar7 };
   });
 };
+Sis.obras = { sincronizarReceitas, novaDoServico: (sid) => { const s = Sis.comercial.servico(sid); if (s) modalNovaObra({ clienteId: s.clienteId, servicoId: sid }); } };
 Sis.modulo({
   id: 'obras', nome: 'Obras', desc: 'Custos e receitas', icone: 'obras', sistema: true,
   render(el, partes) {

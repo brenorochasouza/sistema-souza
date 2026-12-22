@@ -63,6 +63,12 @@
     return modelos().find((m) => (m.tipos || []).includes(k)) || modelo('geral');
   }
 
+  /** Sigla usada nos códigos (SE79.IP) para um tipo de serviço. */
+  function sigla(tipo) {
+    const k = Sis.renovacoes ? Sis.renovacoes.chaveTipo(tipo) : '';
+    return modeloDoTipo(tipo).sigla || { spda: 'SPDA', impermeabilizacao: 'IMP', fiscalizacao: 'FIS', atc: 'ATC' }[k] || '';
+  }
+
   /* ---------------- contratos ---------------- */
   const contratos = () => store.dados(T, 'contrato').sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')));
   const contrato = (id) => { const r = id && store.get(T, id); return r && r.tipo === 'contrato' ? Object.assign({ id: r.id }, r.dados) : null; };
@@ -109,14 +115,17 @@
     const cid = (s && s.clienteId) || clienteId;
     const c = clientes.get(cid) || { nome: '', endereco: '' };
     const m = modeloId ? modelo(modeloId) : modeloDoTipo(s ? s.tipo : '');
-    const num = Sis.clientes.numero(cid);
+    const num = Sis.clientes.numero(cid), sg = m.sigla || (s ? sigla(s.tipo) : '');
     const valor = s && s.contrato ? Number(s.contrato.valor) || 0 : 0;
+    // o orçamento aprovado já tem o código e o nome da obra
+    const orc = s && Sis.orcamentos ? Sis.orcamentos.resumo((s.contrato && s.contrato.orcamentoId) || (Sis.orcamentos.doServico(s.id).find((o) => o.status === 'aprovado') || {}).id) : null;
+    const nomeOrc = orc && !orc.tecnico ? String(orc.titulo).replace(new RegExp(`\\s*-\\s*${String(c.nome || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i'), '').trim() : '';
     const ct = {
       id: 'ctr' + uid().slice(0, 10), sid: s ? s.id : '', clienteId: cid, modelo: m.id,
-      codigo: num ? `SE${num}${m.sigla ? '.' + m.sigla : ''}` : '',
+      codigo: (orc && orc.codigo) || (num ? `SE${num}${sg ? '.' + sg : ''}` : ''),
       data: hojeISO(), situacao: 'rascunho', criadoEm: new Date().toISOString(),
       contratante: contratanteDe(cid),
-      objeto: m.objeto || (s ? s.tipo : ''), local: c.nome ? emNome(c.nome) : '', entregavel: '', prazo: m.prazo || '30 dias',
+      objeto: m.objeto || nomeOrc || (s ? s.tipo : ''), local: c.nome ? emNome(c.nome) : '', entregavel: '', prazo: m.prazo || '30 dias',
       valor, cronograma: s ? cronogramaDe(s) : [{ quando: 'Assinatura do Contrato', valor }],
       pagamento: { pix: true, boleto: true }, responsaveis: (m.resp || [M.RESP_BRENO]).map((r) => Object.assign({}, r)), testemunhas: true,
     };
@@ -305,7 +314,7 @@
         <div class="actions"><button class="btn icon" data-a="ct-excluir" aria-label="Excluir o contrato" title="Excluir o contrato">${icone('lixo')}</button>
           ${travado() ? `<button class="btn" data-a="ct-reabrir">${icone('editar')}<span>Reabrir para editar</span></button>` : `<button class="btn" data-a="ct-assinado">${icone('check')}<span>Marcar como assinado</span></button>`}
           <button class="btn primary" data-a="ct-imprimir">${icone('imprimir')}<span>Imprimir / PDF</span></button></div></div>
-      ${travado() ? `<div class="card ct-aviso"><div class="bd">${icone('info')}<span>Contrato assinado em ${esc(dataBR(ct.assinadoEm || ''))}. Para mudar alguma coisa, reabra para editar.</span></div></div>` : ''}
+      ${avisoParcelas(ct)}${travado() ? `<div class="card ct-aviso"><div class="bd">${icone('info')}<span>Contrato assinado em ${esc(dataBR(ct.assinadoEm || ''))}. Para mudar alguma coisa, reabra para editar.</span></div></div>` : ''}
       <div class="ct-ed">
         <div class="ct-form">
           <section class="card" data-q="contratante"><div class="hd"><div><h3>Contratante</h3><p data-q="cadst">${statusCad(ct)}</p></div>
@@ -337,6 +346,19 @@
         <div class="ct-prev"><div class="ct-prev-in" data-q="prev">${documento(ct, est.texto)}</div></div>
       </div>`;
   }
+  /** Pagamento refeito em Clientes depois do contrato: oferece trazer o valor e o cronograma novos. */
+  function avisoParcelas(ct) {
+    const s = ct.sid && Sis.comercial ? Sis.comercial.servico(ct.sid) : null;
+    if (!s || !s.contrato || s.contrato.pendente) return '';
+    const v = Sis.comercial.valorContrato(s);
+    if (Math.abs(v - (Number(ct.valor) || 0)) < 0.01) return '';
+    return `<div class="lg-faixa solto">${icone('info')}<span>Em Clientes, o contrato está em <b>${brl(v)}</b>, e aqui em ${brl(Number(ct.valor) || 0)}.</span>${travado() ? '' : '<button class="btn sm" data-a="ct-crono-puxar">Trazer o valor e as parcelas</button>'}<button class="btn sm ghost" data-a="lg-servico" data-id="${esc(s.id)}">Ver o serviço</button></div>`;
+  }
+  A['ct-crono-puxar'] = async () => {
+    const s = est.ct && Sis.comercial.servico(est.ct.sid); if (!s || travado()) return;
+    est.ct.valor = Sis.comercial.valorContrato(s); est.ct.cronograma = cronogramaDe(s); est.salvo = false; await salvarAgora();
+    ui.toast('Valor e parcelas atualizados.'); Sis.desenhar(true);
+  };
   function statusCad(ct) {
     if (!ct.clienteId) return 'Contrato sem cliente do cadastro.';
     return igualCadastro(ct) ? 'Igual ao cadastro do cliente.' : 'Diferente do cadastro do cliente: guarde para usar na nota fiscal e nos próximos documentos.';
@@ -542,12 +564,18 @@
   A['ct-assinado'] = async () => {
     if (!est.ct) return;
     await salvarAgora();
+    const daArea = est.ct.sid && Sis.ligacoes ? Sis.ligacoes.doServico(est.ct.sid).areaServicos : [];
     ui.abrirModal({
       titulo: 'Contrato assinado', sub: esc(est.ct.codigo || ''),
-      corpo: `<label class="f"><span>Data da assinatura</span><input class="inp" type="date" name="data" value="${hojeISO()}" max="${hojeISO()}"></label><p class="small muted">O contrato fica travado para edição. Dá para reabrir depois.</p>`,
+      corpo: `<label class="f"><span>Data da assinatura</span><input class="inp" type="date" name="data" value="${hojeISO()}" max="${hojeISO()}"></label>
+        <label class="f" style="margin-top:10px"><span>Link do PDF assinado no Drive (opcional)</span><input class="inp" name="link" value="${esc(est.ct.linkAssinado || '')}" placeholder="Cole aqui o link copiado no Drive" autocapitalize="off" spellcheck="false"></label>
+        <p class="small muted">${daArea.length ? 'O link também entra no contrato deste serviço na Área do cliente. ' : ''}O contrato fica travado para edição. Dá para reabrir depois.</p>`,
       botoes: [{ rot: 'Cancelar' }, { rot: 'Marcar como assinado', classe: 'primary', acao: async (m) => {
-        const d = $('[name=data]', m.el).value; if (!d) return;
-        Object.assign(est.ct, { situacao: 'assinado', assinadoEm: d }); await salvar(est.ct, null); m.fechar(); ui.toast('Contrato marcado como assinado.'); Sis.desenhar(true);
+        const d = $('[name=data]', m.el).value, link = $('[name=link]', m.el).value.trim(); if (!d) return;
+        if (link && !/^https?:\/\/\S+$/.test(link)) { $('[name=link]', m.el).classList.add('erro'); ui.toast('Isso não parece um link.'); return; }
+        Object.assign(est.ct, { situacao: 'assinado', assinadoEm: d }, link ? { linkAssinado: link } : {}); await salvar(est.ct, null);
+        if (link && Sis.areaCliente) daArea.forEach((x) => { const sv = Sis.areaCliente.servico(x.id); if (sv && sv.contratoUrl !== link) { sv.contratoUrl = link; Sis.areaCliente.salvarServico(sv); } });
+        m.fechar(); ui.toast('Contrato marcado como assinado.'); Sis.desenhar(true);
       } }],
     });
   };
@@ -598,7 +626,7 @@
     const c = cfg().modelos; delete c[m.id]; salvarCfg({ modelos: c }); est.mod = null; location.hash = '#/contratos?aba=modelos';
   };
 
-  Sis.contratos = { oferecer, criar, contratos, contrato, doServico, documento, blocos, variaveis, modelos, ungz };
+  Sis.contratos = { oferecer, criar, contratos, contrato, doServico, documento, blocos, variaveis, modelos, ungz, sigla };
   Sis.modulo({
     id: 'contratos', nome: 'Contratos', desc: 'Contratos no papel timbrado', icone: 'contrato', sistema: true, render,
     buscar(t) {

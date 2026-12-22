@@ -113,9 +113,9 @@
       <small class="muted">Vão para a pasta da obra no seu Google Drive. No banco fica só o link.</small></div>`;
 
   /* ---------- cadastro da obra ---------- */
-  function modalObra(o) {
+  function modalObra(o, pre = {}) {
     const novo = !o;
-    o = o || { nome: '', codigo: '', condominio: '', construtora: '', endereco: '', torres: [{ id: 't1', nome: 'Torre A' }], andares: '', primeiroAndar: 1, aptos: '', excecoes: [], extras: [], situacao: 'andamento' };
+    o = o || { nome: '', codigo: '', condominio: '', construtora: '', endereco: '', ...pre, torres: [{ id: 't1', nome: 'Torre A' }], andares: '', primeiroAndar: 1, aptos: '', excecoes: [], extras: [], situacao: 'andamento' };
     let torres = F.torresDe(o).map((t) => Object.assign({}, t));
     let excecoes = (o.excecoes || []).map((x) => Object.assign({}, x));
     const linhaTorre = (t, i) => `<label class="f"><span>Nome da torre ${i + 1}</span><input class="inp" data-torre="${esc(t.id)}" value="${esc(t.nome)}"></label>`;
@@ -603,6 +603,12 @@
     return out.sort((a, b) => String(a.em).localeCompare(String(b.em)));
   };
   Sis.fiscal = { obras, obra };
+  Sis.fiscalizacao = { novaDoServico(sid) {
+    const s = Sis.comercial && Sis.comercial.servico(sid); if (!s) return;
+    const ct = Sis.contratos ? Sis.contratos.doServico(sid) : null, orc = Sis.orcamentos ? Sis.orcamentos.doServico(sid)[0] : null;
+    const abrir = () => modalObra(null, { nome: Sis.clientes.nome(s.clienteId), codigo: (ct && ct.codigo) || (orc && orc.codigo) || '', endereco: Sis.clientes.endereco(s.clienteId), clienteId: s.clienteId, servicoId: sid });
+    if (B.pronto()) abrir(); else B.iniciar().then(abrir);
+  } };
   Sis.modulo({
     id: 'fiscalizacao', nome: 'Fiscalização', desc: 'Ocorrências das obras fiscalizadas', icone: 'prancheta', sistema: true,
     render,

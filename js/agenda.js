@@ -177,7 +177,7 @@
   }
   function formulario(ev, preset = {}) {
     const editando = ev && ev.id;
-    const e = Object.assign({ data: preset.data || isoData(somaDias(est.semana, est.dia || 0)), inicio: preset.hora || '13:00', duracao: 60, titulo: '', clienteId: '', local: '', categoria: categorias()[0].id, obs: '' }, ev || {});
+    const e = Object.assign({ data: preset.data || isoData(somaDias(est.semana, est.dia || 0)), inicio: preset.hora || '13:00', duracao: 60, titulo: preset.titulo || '', clienteId: preset.clienteId || '', local: '', categoria: categorias()[0].id, obs: '' }, ev || {});
     let catSel = e.categoria;
     let corNova = PALETA.find((p) => !categorias().some((c) => c.cor.toUpperCase() === p)) || PALETA[0];
     let seletor;
