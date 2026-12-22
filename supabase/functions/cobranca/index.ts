@@ -23,7 +23,7 @@
 import forge from "npm:node-forge@1.4.5";
 import { SignedXml } from "npm:xml-crypto@6.1.2";
 
-const VERSAO = "1.1.0"; // o sistema compara com esta para avisar que há código novo
+const VERSAO = "1.2.0"; // o sistema compara com esta para avisar que há código novo
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
 
 /* ------------------------------------------------------------------ respostas */
@@ -232,7 +232,7 @@ type Dps = {
   tomador: Pessoa;
   servico: { cTribNac: string; cTribMun?: string; cNBS?: string; descricao: string; cLocPrestacao?: string; infCompl?: string;
     obra?: { cObra?: string; end?: Endereco } };
-  valor: number; issRetido?: boolean;
+  valor: number; issRetido?: boolean; pAliqIss?: number;
   ibscbs?: { cIndOp?: string; cst?: string; cClassTrib?: string; indFinal?: string } | null;
 };
 
@@ -252,8 +252,12 @@ function montarDps(d: Dps) {
   if (!desc) throw new Falha("Escreva a descrição do serviço.");
   const quando = d.emitidaEm ? new Date(d.emitidaEm) : new Date();
   const dh = agoraBR(quando), compet = d.competencia || dh.slice(0, 10);
-  const pTot = Number(p.pTotTribSN);
-  const totTrib = pTot > 0 ? `<pTotTribSN>${dec2(Math.min(pTot, 99.99))}</pTotTribSN>` : "<indTotTrib>0</indTotTrib>";
+  // ME e EPP: a alíquota do Simples é obrigatória (E0712); a do ISS só vai com retenção (E0621 e E0625), de 1,80% a 5,00% (E0595)
+  const pTot = Number(p.pTotTribSN), pIss = Number(d.pAliqIss);
+  if (!(pTot > 0 && pTot < 100)) throw new Falha("Informe a alíquota total do Simples (Configurar): sem ela a Receita recusa a nota.");
+  const issNoSimples = (p.regApTribSN || "1") === "1"; // com o ISS por fora do Simples, a alíquota é a do município (E0635)
+  if (d.issRetido && issNoSimples && !(pIss >= 1.8 && pIss <= 5)) throw new Falha("Com o ISS retido, informe a alíquota do ISS, de 1,80% a 5,00%.");
+  const totTrib = `<pTotTribSN>${dec2(pTot)}</pTotTribSN>`;
   const obra = s.obra && (s.obra.cObra || (s.obra.end && dig(s.obra.end.cep)))
     ? `<obra>${s.obra.cObra ? tag("cObra", texto(s.obra.cObra, 30))
       : `<end><CEP>${dig(s.obra.end!.cep)}</CEP>${tag("xLgr", texto(s.obra.end!.logradouro, 255))}${tag("nro", texto(s.obra.end!.numero || "S/N", 60))}${tag("xCpl", texto(s.obra.end!.complemento, 156))}${tag("xBairro", texto(s.obra.end!.bairro, 60))}</end>`}</obra>`
@@ -276,7 +280,7 @@ function montarDps(d: Dps) {
     + `<cServ><cTribNac>${dig(s.cTribNac)}</cTribNac>${tag("cTribMun", dig(s.cTribMun))}${tag("cNBS", dig(s.cNBS))}<xDescServ>${esc(desc)}</xDescServ></cServ>`
     + `${obra}${s.infCompl ? `<infoCompl>${tag("xInfComp", texto(s.infCompl, 2000, true))}</infoCompl>` : ""}</serv>`
     + `<valores><vServPrest><vServ>${dec2(d.valor)}</vServ></vServPrest>`
-    + `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${d.issRetido ? 2 : 1}</tpRetISSQN></tribMun><totTrib>${totTrib}</totTrib></trib></valores>`
+    + `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${d.issRetido ? 2 : 1}</tpRetISSQN>${d.issRetido && issNoSimples ? tag("pAliq", dec2(pIss)) : ""}</tribMun><totTrib>${totTrib}</totTrib></trib></valores>`
     + ib
     + `</infDPS></DPS>`;
 }

@@ -21,7 +21,7 @@
 
   /* ---------------- configuração ---------------- */
   const PADRAO = {
-    emissor: { cnpj: '', razao: '', im: '', email: '', fone: '', cMun: IBGE_SALVADOR, regApTribSN: '1', pTotTribSN: '', serie: '70', proxDps: 1, ambiente: 'homologacao' },
+    emissor: { cnpj: '', razao: '', im: '', email: '', fone: '', cMun: IBGE_SALVADOR, regApTribSN: '1', pTotTribSN: '', pIssSN: '', retem: false, serie: '70', proxDps: 1, ambiente: 'homologacao' },
     servicos: [
       { id: 's1', nome: 'Laudos e inspeções (engenharia)', cTribNac: '070101', cNBS: '', descricao: 'Serviços de engenharia: ', obra: false },
       { id: 's2', nome: 'Fiscalização de obra', cTribNac: '071901', cNBS: '', descricao: 'Acompanhamento e fiscalização da execução de obra de engenharia: ', obra: true },
@@ -44,6 +44,17 @@
     store.salvar(T, CFG, 'config-cobranca', Object.assign(c, muda));
   }
   const dig = (s) => String(s == null ? '' : s).replace(/\D/g, '');
+  const pct = (v) => Number(String(v == null ? '' : v).replace('%', '').replace(',', '.').trim()) || 0;
+  const pctBR = (v) => pct(v).toFixed(2).replace('.', ',') + '%';
+  /** Regras da Receita para ME e EPP: a alíquota do Simples é obrigatória; a do ISS só com retenção, de 1,80% a 5,00%. */
+  function erroAliq(total, iss, retido) {
+    const t = pct(total), i = pct(iss);
+    if (!(t > 0 && t < 100)) return 'Informe a alíquota total do Simples (ex.: 8,05). Sem ela a Receita recusa a nota.';
+    if (retido && !i) return 'Com o ISS retido, informe a alíquota do ISS (ex.: 3,23).';
+    if (i && (i < 1.8 || i > 5)) return 'A alíquota do ISS vai de 1,80% a 5,00%.';
+    if (i && i >= t) return 'A alíquota do ISS é uma parte da total do Simples: confira os dois números.';
+    return '';
+  }
   const emissorPronto = (c = cfg()) => dig(c.emissor.cnpj).length === 14 && /^\d{7}$/.test(dig(c.emissor.cMun));
   const producao = (c = cfg()) => c.emissor.ambiente === 'producao';
 
@@ -342,6 +353,8 @@
     let cli = clienteId;
     const f = fiscalDe(cli);
     const sv = c.servicos[0] || { cTribNac: '', descricao: '' };
+    // o cliente que reteve o ISS na última nota costuma reter na próxima
+    const retemDe = (id) => { const u = id && notas().filter((n) => n.clienteId === id && n.situacao !== 'cancelada' && n.issRetido !== undefined).sort((a, b) => String(b.emitidaEm).localeCompare(String(a.emitidaEm)))[0]; return u ? !!u.issRetido : !!c.emissor.retem; };
     const m = ui.abrirModal({
       titulo: `Emitir nota fiscal${producao(c) ? '' : ' de teste'}`, largo: true,
       sub: producao(c) ? 'NFS-e pelo Emissor Nacional, com o seu e-CNPJ' : 'Ambiente de homologação: a nota sai sem valor fiscal',
@@ -350,7 +363,10 @@
           <label class="f req span2"><span>Descrição do serviço (sai na nota)</span><textarea class="inp" name="desc" rows="4" maxlength="2000">${esc(descricao ? (sv.descricao || '') + descricao : sv.descricao || '')}</textarea></label>
           <label class="f req"><span>Valor do serviço (R$)</span><input class="inp money" name="valor" inputmode="decimal" value="${valor > 0 ? esc(r2(valor).toFixed(2).replace('.', ',')) : ''}"></label>
           <label class="f req"><span>Competência</span><input class="inp" type="date" name="compet" value="${hojeISO()}" max="${hojeISO()}"></label>
-          <label class="chk span2"><input type="checkbox" name="retido"><span>O tomador retém o ISS</span></label></div>
+          <label class="f req"><span>Alíquota do Simples, total (%)</span><input class="inp" name="psn" inputmode="decimal" value="${c.emissor.pTotTribSN ? esc(pct(c.emissor.pTotTribSN).toFixed(2).replace('.', ',')) : ''}" placeholder="Ex.: 8,05"></label>
+          <label class="f req" data-q="piss"><span>Alíquota do ISS (%)</span><input class="inp" name="piss" inputmode="decimal" value="${c.emissor.pIssSN ? esc(pct(c.emissor.pIssSN).toFixed(2).replace('.', ',')) : ''}" placeholder="Ex.: 3,23"></label>
+          <label class="chk span2"><input type="checkbox" name="retido" ${retemDe(cli) ? 'checked' : ''}><span>O cliente retém o ISS</span></label>
+          <p class="small muted span2" data-q="liq"></p></div>
         <fieldset class="cb-pes" data-q="obra" ${sv.obra ? '' : 'hidden'}><legend>Endereço da obra</legend><div class="grid2">
           <label class="f"><span>CEP</span><input class="inp" name="ocep" inputmode="numeric"></label>
           <label class="f"><span>Logradouro</span><input class="inp" name="olgr"></label>
@@ -367,9 +383,17 @@
           const d = $('[name=desc]', el), antes = (c.servicos.find((x) => d.value.startsWith(x.descricao || '\u0000')) || {}).descricao || '';
           d.value = (s.descricao || '') + d.value.slice(antes.length);
         });
+        const valorTela = () => Number($('[name=valor]', el).value.trim().replace(/\./g, '').replace(',', '.')) || 0;
+        const contas = () => {
+          const ret = $('[name=retido]', el).checked, iss = r2(valorTela() * pct($('[name=piss]', el).value) / 100);
+          $('[data-q=piss]', el).hidden = !ret;
+          $('[data-q=liq]', el).textContent = !ret ? 'Sem retenção: o ISS é pago por você, dentro do DAS.' : iss > 0 ? `O cliente recolhe ${brl(iss)} de ISS e paga ${brl(r2(valorTela() - iss))} a você.` : '';
+        };
+        ['valor', 'piss', 'retido'].forEach((n) => { const x = $(`[name=${n}]`, el); x.addEventListener('input', contas); x.addEventListener('change', contas); });
+        contas();
         const oc = $('[name=ocep]', el);
         oc.addEventListener('change', async () => { const r = await buscarCep(oc.value); if (r) { $('[name=olgr]', el).value = r.logradouro; $('[name=obai]', el).value = r.bairro; } });
-        if (!ref) Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Tomador'); ligarCep(el); } });
+        if (!ref) Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Tomador'); ligarCep(el); $('[name=retido]', el).checked = retemDe(id); contas(); } });
       },
       botoes: [{ rot: 'Cancelar' }, { rot: producao(c) ? 'Emitir nota' : 'Emitir nota de teste', classe: 'primary', acao: async (mm) => {
         const el = mm.el;
@@ -383,21 +407,26 @@
         if (!(val > 0)) { $('[name=valor]', el).classList.add('erro'); erro = erro || 'Informe o valor.'; }
         if (!v('desc')) { $('[name=desc]', el).classList.add('erro'); erro = erro || 'Escreva a descrição do serviço.'; }
         if (!s || !/^\d{6}$/.test(dig(s.cTribNac))) erro = erro || 'O serviço escolhido está sem o código de tributação nacional (Configurar).';
+        const retido = $('[name=retido]', el).checked, eAl = erroAliq(v('psn'), retido ? v('piss') : '', retido);
+        if (eAl) { $(/ISS/.test(eAl) ? '[name=piss]' : '[name=psn]', el).classList.add('erro'); erro = erro || eAl; }
         if (erro) { ui.toast(erro); return; }
+        const iss = retido ? r2(val * pct(v('piss')) / 100) : 0;
         const ok = await ui.confirmar({ titulo: producao(c) ? 'Emitir a nota fiscal?' : 'Emitir a nota de teste?',
-          msg: `${brl(val)} para ${p.nome} (${docFmt(p.doc)}).\n${s.nome}.${producao(c) ? '\nA nota vale na hora. Para desfazer, só cancelando.' : ''}`, ok: 'Emitir' });
+          msg: `${brl(val)} para ${p.nome} (${docFmt(p.doc)}).\n${s.nome}.\nSimples: ${pctBR(v('psn'))}. ${retido ? `ISS retido pelo cliente: ${pctBR(v('piss'))}, ${brl(iss)}.` : 'ISS não retido.'}${producao(c) ? '\nA nota vale na hora. Para desfazer, só cancelando.' : ''}`, ok: 'Emitir' });
         if (!ok) return;
         const bt = $('.mf .primary', el); bt.disabled = true; bt.textContent = 'Emitindo…';
         const obra = s.obra && dig(v('ocep')).length === 8 ? { end: { cep: dig(v('ocep')), logradouro: v('olgr'), numero: v('onro') || 'S/N', bairro: v('obai') } } : null;
         const cid = cli || (ref && Sis.comercial.servico(ref.sid).clienteId) || '';
         if ($('[name=guardar]', el).checked) guardarFiscal(cid, p);
-        const r = await emitirNota({ tomador: p, servico: s, descricao: v('desc'), valor: r2(val), competencia: v('compet'), issRetido: $('[name=retido]', el).checked, obra });
+        // as alíquotas digitadas aqui viram as próximas, sem precisar voltar em Configurar
+        salvarCfg({ emissor: Object.assign({}, cfg().emissor, { pTotTribSN: String(pct(v('psn'))), retem: retido }, retido ? { pIssSN: String(pct(v('piss'))) } : {}) });
+        const r = await emitirNota({ tomador: p, servico: s, descricao: v('desc'), valor: r2(val), competencia: v('compet'), issRetido: retido, pIss: retido ? pct(v('piss')) : 0, obra });
         if (!r.ok) { bt.disabled = false; bt.textContent = producao(c) ? 'Emitir nota' : 'Emitir nota de teste'; ui.alerta({ titulo: 'A Receita não aceitou a nota', msg: r.erros.join('\n') }); return; }
         const id = 'nf' + uid().slice(0, 10);
         let refOk = null;
         if (ref) { const pid = ligarParcela(ref.sid, ref.i, { nfseId: id }); if (pid) refOk = { sid: ref.sid, pid }; }
         salvarNota({ id, chave: r.chave, numero: r.numero, idDps: r.idDps, serie: r.serie, nDps: r.nDps, emitidaEm: r.dhProc || new Date().toISOString(), competencia: v('compet'),
-          valor: r2(val), descricao: v('desc'), servico: s.nome, cTribNac: s.cTribNac, tomador: { nome: p.nome, doc: p.doc }, clienteId: cid, ref: refOk, boletoId,
+          valor: r2(val), issRetido: retido, iss, pIss: retido ? pct(v('piss')) : 0, pSimples: pct(v('psn')), descricao: v('desc'), servico: s.nome, cTribNac: s.cTribNac, tomador: { nome: p.nome, doc: p.doc }, clienteId: cid, ref: refOk, boletoId,
           ambiente: c.emissor.ambiente, situacao: 'emitida', xmlGz: r.xmlGz || '' });
         if (boletoId) { const b = boleto(boletoId); if (b) salvarBoleto(Object.assign(b, { nfseId: id })); }
         mm.fechar();
@@ -409,7 +438,7 @@
   }
 
   /** Monta a DPS, envia e trata a DPS já enviada (rede caiu depois de a Receita aceitar). */
-  async function emitirNota({ tomador, servico, descricao, valor, competencia, issRetido, obra }) {
+  async function emitirNota({ tomador, servico, descricao, valor, competencia, issRetido, pIss, obra }) {
     const c = cfg(), e = c.emissor;
     const numero = Number(e.proxDps) || 1;
     const dps = {
@@ -417,7 +446,7 @@
       prestador: { cnpj: e.cnpj, im: e.im, fone: e.fone, email: e.email, cMun: e.cMun, regApTribSN: e.regApTribSN, pTotTribSN: Number(String(e.pTotTribSN).replace(',', '.')) || 0 },
       tomador: { doc: tomador.doc, nome: tomador.nome, email: tomador.email, fone: tomador.fone, end: tomador.end },
       servico: { cTribNac: dig(servico.cTribNac), cNBS: dig(servico.cNBS), descricao, obra },
-      valor, issRetido,
+      valor, issRetido, pAliqIss: issRetido ? pIss : 0,
       ibscbs: c.ibscbs.ativo ? { cIndOp: c.ibscbs.cIndOp, cst: c.ibscbs.cst, cClassTrib: c.ibscbs.cClassTrib } : null,
     };
     let r;
@@ -442,14 +471,16 @@
   function modalNotaPronta(id, alertas) {
     const n = nota(id); if (!n) return;
     ui.abrirModal({
-      titulo: `Nota fiscal nº ${n.numero || '-'} emitida`, sub: `${brl(n.valor)} · ${esc(n.tomador.nome)}${n.ambiente === 'producao' ? '' : ' · teste, sem valor fiscal'}`,
+      titulo: `Nota fiscal nº ${n.numero || '-'} emitida`, sub: `${brl(n.valor)}${n.issRetido ? ` (${brl(liquido(n))} sem o ISS retido)` : ''} · ${esc(n.tomador.nome)}${n.ambiente === 'producao' ? '' : ' · teste, sem valor fiscal'}`,
       corpo: `<p class="small">Chave de acesso: <span class="cb-chave">${esc(n.chave)}</span></p>${(alertas || []).length ? `<p class="small muted">${alertas.map(esc).join('<br>')}</p>` : ''}`,
       botoes: [{ rot: 'Fechar' }, { rot: 'DANFSe', icone: 'nota', acao: () => imprimirDanfse(id) }, { rot: 'Enviar pelo WhatsApp', classe: 'primary', icone: 'compartilhar', acao: () => window.open(whatsNota(n), '_blank', 'noopener') }],
     });
   }
   const urlConsulta = (n) => CONSULTA + n.chave;
+  /** O que o cliente paga: com ISS retido, o imposto fica com ele. */
+  const liquido = (n) => r2((n.valor || 0) - (n.issRetido ? n.iss || 0 : 0));
   function whatsNota(n) {
-    const t = `Olá! Segue a nota fiscal de serviço nº ${n.numero} de ${brl(n.valor)}${n.descricao ? `, referente a ${n.descricao.split('\n')[0].slice(0, 120)}` : ''}.\n\nConsulta e PDF oficial:\n${urlConsulta(n)}\n\nSouza Engenharia`;
+    const t = `Olá! Segue a nota fiscal de serviço nº ${n.numero} de ${brl(n.valor)}${n.issRetido ? ` (ISS retido de ${brl(n.iss)}, valor a pagar ${brl(liquido(n))})` : ''}${n.descricao ? `, referente a ${n.descricao.split('\n')[0].slice(0, 120)}` : ''}.\n\nConsulta e PDF oficial:\n${urlConsulta(n)}\n\nSouza Engenharia`;
     return clientes.zap(n.clienteId, t);
   }
   async function cancelarNota(id) {
@@ -719,8 +750,10 @@
           <label class="f"><span>Inscrição municipal (opcional)</span><input class="inp" name="im" value="${esc(e.im)}"></label><label class="f req"><span>Código IBGE do município</span><input class="inp" name="cMun" inputmode="numeric" maxlength="7" value="${esc(e.cMun)}"></label>
           <label class="f"><span>E-mail</span><input class="inp" name="email" value="${esc(e.email)}"></label><label class="f"><span>Telefone</span><input class="inp" name="fone" value="${esc(e.fone)}"></label>
           <label class="f"><span>Regime de apuração</span><select class="inp" name="regApTribSN"><option value="1" ${e.regApTribSN === '1' ? 'selected' : ''}>Federais e ISS pelo Simples</option><option value="2" ${e.regApTribSN === '2' ? 'selected' : ''}>Federais pelo Simples, ISS por fora</option><option value="3" ${e.regApTribSN === '3' ? 'selected' : ''}>Federais e ISS por fora</option></select></label>
-          <label class="f"><span>Tributos aproximados (% do Simples)</span><input class="inp" name="pTotTribSN" inputmode="decimal" value="${esc(String(e.pTotTribSN || ''))}" placeholder="Ex.: 6,00"></label>
+          <label class="f req"><span>Alíquota do Simples, total (%)</span><input class="inp" name="pTotTribSN" inputmode="decimal" value="${esc(String(e.pTotTribSN || '').replace('.', ','))}" placeholder="Ex.: 8,05"></label>
+          <label class="f"><span>ISS dentro do Simples (%)</span><input class="inp" name="pIssSN" inputmode="decimal" value="${esc(String(e.pIssSN || '').replace('.', ','))}" placeholder="Ex.: 3,23"></label>
           <label class="f"><span>Série da DPS</span><input class="inp" name="serie" inputmode="numeric" maxlength="5" value="${esc(e.serie)}"></label><label class="f"><span>Próximo número da DPS</span><input class="inp" name="proxDps" inputmode="numeric" value="${esc(String(e.proxDps))}"></label></div>
+        <p class="small muted">A alíquota total sai em toda nota. A do ISS só vai quando o cliente retém o ISS (sem retenção, a Receita recusa). As duas mudam com o faturamento: atualize quando o contador avisar.</p>
         <p class="small muted">Use uma série só para o sistema (ex.: 70), diferente da usada no site do Emissor Nacional, para os números não se cruzarem.</p></div></section>
       <section class="card"><div class="hd"><div><h3>Serviços</h3><p>Os códigos saem na nota. Confirme com o contador o código de tributação nacional (6 números) e a NBS de cada um.</p></div><div class="actions"><button class="btn sm" data-a="cb-srv-mais">${icone('mais')}Serviço</button></div></div>
         <div class="bd" data-q="srvs">${c.servicos.map(srv).join('')}</div></section>
@@ -795,7 +828,7 @@
     c.emissor = Object.assign(c.emissor, {
       ambiente: ($('[name=amb]:checked') || {}).value || 'homologacao', cnpj: dig(v('[data-q=emissor] [name=cnpj]')), razao: v('[data-q=emissor] [name=razao]'), im: v('[data-q=emissor] [name=im]'),
       cMun: dig(v('[data-q=emissor] [name=cMun]')), email: v('[data-q=emissor] [name=email]'), fone: v('[data-q=emissor] [name=fone]'), regApTribSN: v('[name=regApTribSN]'),
-      pTotTribSN: v('[name=pTotTribSN]').replace(',', '.'), serie: dig(v('[name=serie]')) || '70', proxDps: Math.max(1, parseInt(dig(v('[name=proxDps]')), 10) || 1),
+      pTotTribSN: v('[data-q=emissor] [name=pTotTribSN]').replace('%', '').replace(',', '.').trim(), pIssSN: v('[data-q=emissor] [name=pIssSN]').replace('%', '').replace(',', '.').trim(), serie: dig(v('[name=serie]')) || '70', proxDps: Math.max(1, parseInt(dig(v('[name=proxDps]')), 10) || 1),
     });
     c.servicos = $$('[data-q=srvs] .cb-srv').map((d, i) => {
       const k = (n) => $(`[data-k=${n}]`, d); const ant = c.servicos[i] || {};
@@ -807,7 +840,7 @@
     if (c.emissor.cnpj && !docValido(c.emissor.cnpj)) return 'CNPJ do emissor inválido.';
     if (!/^\d{7}$/.test(c.emissor.cMun)) return 'O código IBGE do município tem 7 números (Salvador: 2927408).';
     if (!/^\d{1,4}$|^[0-8]\d{4}$/.test(c.emissor.serie)) return 'Série da DPS inválida: até 5 números, sem começar por 9.';
-    const p = Number(c.emissor.pTotTribSN); if (c.emissor.pTotTribSN && !(p > 0 && p < 100)) return 'Tributos aproximados: um percentual entre 0 e 99,99.';
+    const eAl = erroAliq(c.emissor.pTotTribSN, c.emissor.pIssSN, false); if (eAl) return eAl;
     const sv = c.servicos.find((s) => !s.nome || !/^\d{6}$/.test(s.cTribNac) || (s.cNBS && !/^\d{9}$/.test(s.cNBS)));
     if (sv) return `Serviço "${sv.nome || 'sem nome'}": dê um nome, o código nacional com 6 números e a NBS com 9 (ou em branco).`;
     if (c.ibscbs.ativo && (!c.ibscbs.cst || !c.ibscbs.cClassTrib)) return 'IBS/CBS: informe CST e cClassTrib, ou desative o grupo.';
@@ -836,7 +869,7 @@
     if (Sis.rota().mod === 'cobranca') testar();
   });
   /* Os passos de configuração ficam aqui na tela: o sistema mostra só o próximo, com o botão que leva até lá. */
-  const FUNCAO = '1.1.0'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
+  const FUNCAO = '1.2.0'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
   const CONFERINDO = '<p class="small muted">Conferindo a função, o certificado, o banco e a Sefin…</p>';
   const painelSb = (c) => { const r = /^https:\/\/([a-z0-9]+)\.supabase\./.exec((window.SOUZA_CONFIG || {}).supabaseUrl || ''); return r ? `https://supabase.com/dashboard/project/${r[1]}/${c}` : 'https://supabase.com/dashboard'; };
   let codigoFn = '';
@@ -889,9 +922,11 @@
   }
   const fecharModais = () => $$('.modal-bg').forEach((m) => m.remove());
   A['cb-p-boleto'] = (b) => {
-    const s = Sis.comercial.servico(b.dataset.sid), i = +b.dataset.i, p = s.contrato.parcelas[i];
+    const s = Sis.comercial.servico(b.dataset.sid), i = +b.dataset.i, p = s.contrato.parcelas[i], nf = p.nfseId && nota(p.nfseId);
     fecharModais();
-    modalBoleto({ clienteId: s.clienteId, valor: p.valor, vencimento: p.venc, descricao: `${p.desc}${s.tipo ? ' - ' + s.tipo : ''}`.slice(0, 78), ref: { sid: s.id, i } });
+    const comRet = nf && nf.situacao !== 'cancelada' && nf.issRetido && nf.iss > 0 && r2(nf.valor) === r2(p.valor);
+    if (comRet) ui.toast(`Boleto sem o ISS retido na nota ${nf.numero}: ${brl(p.valor)} menos ${brl(nf.iss)}.`);
+    modalBoleto({ clienteId: s.clienteId, valor: comRet ? liquido(nf) : p.valor, vencimento: p.venc, descricao: `${p.desc}${s.tipo ? ' - ' + s.tipo : ''}`.slice(0, 78), ref: { sid: s.id, i } });
   };
   A['cb-p-nota'] = (b) => {
     const s = Sis.comercial.servico(b.dataset.sid), i = +b.dataset.i, p = s.contrato.parcelas[i];
