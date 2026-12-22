@@ -603,7 +603,6 @@
     return out.sort((a, b) => String(a.em).localeCompare(String(b.em)));
   };
   Sis.fiscal = { obras, obra };
-  Sis.usosCli.push((id) => ({ n: B.pronto() ? obras().filter((o) => o.clienteId === id).length : 0, rot: 'obra fiscalizada', plural: 'obras fiscalizadas' }));
   Sis.modulo({
     id: 'fiscalizacao', nome: 'Fiscalização', desc: 'Ocorrências das obras fiscalizadas', icone: 'prancheta', sistema: true,
     render,

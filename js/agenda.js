@@ -78,7 +78,6 @@
 
   const novaTarefa = (texto) => store.salvar(T, 't' + idCurto(), 'tarefa', { texto, feito: false, criadoEm: new Date().toISOString(), feitoEm: '' });
   Sis.agenda = { doDia, proximo, tarefas, alternarTarefa, novaTarefa, cat, localDe, numeroSemana };
-  Sis.usosCli.push((id) => ({ n: eventos().filter((e) => e.clienteId === id).length, rot: 'compromisso', plural: 'compromissos' }));
 
   /* ---------- semana ---------- */
   function diasDaSemana(evs) {

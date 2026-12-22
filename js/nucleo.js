@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.37';
+  const VERSAO = '1.4.38';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -126,6 +126,30 @@ window.Sis = (function () {
   const ouvintes = new Set();
   let versao = 0;
   let _filaIdb = Promise.resolve();
+  const cursores = {}; // até onde ESTA janela já baixou de cada tabela
+
+  /* ---------------- janelas do mesmo aparelho ----------------
+     O app instalado e as abas do navegador dividem o banco do aparelho, mas cada janela trabalha com os
+     registros na memória. O que uma grava ou recebe da nuvem chega na hora nas outras, para ninguém
+     editar uma cópia velha. */
+  let _carregado = false;
+  const canal = typeof BroadcastChannel === 'function' ? new BroadcastChannel('souza-sistema') : null;
+  function repassar(t, rows) { if (canal && rows.length) { try { canal.postMessage({ t, rows }); } catch { /* sem canal */ } } }
+  if (canal) {
+    canal.onmessage = (ev) => {
+      const { t, rows } = ev.data || {};
+      if (!_carregado || !mapas[t] || !Array.isArray(rows)) return;
+      let mudou = false;
+      for (const row of rows) {
+        const loc = mapas[t].get(row.id);
+        if (loc && Date.parse(loc.atualizado_em) >= Date.parse(row.atualizado_em)) continue; // esta janela já tem esta versão ou uma mais nova
+        mapas[t].set(row.id, row); mudou = true;
+        const k = t + '|' + row.id;
+        if (pend.has(k)) pend.set(k, row.atualizado_em);
+      }
+      if (mudou) avisar(new Set([t]), 'remoto');
+    };
+  }
 
   function avisar(tabelas, origem) {
     versao++;
@@ -156,7 +180,8 @@ window.Sis = (function () {
       _filaIdb = _filaIdb.then(() => idbOp('reg', 'readwrite', (s) => { regs.forEach((r) => s.put(r)); }))
         .then(() => idbOp('pend', 'readwrite', (s) => { pends.forEach((p) => s.put(p)); }))
         .catch((e) => ui.toast('Não foi possível gravar no aparelho: ' + e.message, 'erro'));
-      if (!silencioso) avisar(new Set([t]), 'local');
+      repassar(t, linhas.map((l) => mapas[t].get(String(l.id))));
+      if (!silencioso) avisar(new Set([t]), 'local'); else versao++;
       sync.agendar();
     },
     salvar(t, id, tipo, dados, grupo = null) { store.gravar(t, [{ id, tipo, grupo, dados }]); },
@@ -165,18 +190,38 @@ window.Sis = (function () {
       if (!r) return;
       store.gravar(t, [Object.assign({}, r, { excluido: true, atualizado_em: null })]);
     },
+    /** Exclui e mostra um aviso com o botão Desfazer, que traz de volta exatamente o que saiu. */
+    excluirComDesfazer(t, ids, msg, depois) {
+      const antes = [].concat(ids).map((id) => mapas[t].get(id)).filter((r) => r && !r.excluido);
+      if (!antes.length) return;
+      store.gravar(t, antes.map((r) => Object.assign({}, r, { excluido: true, atualizado_em: null })));
+      ui.toast(msg, '', { rot: 'Desfazer', fn: () => {
+        store.gravar(t, antes.map((r) => Object.assign({}, r, { excluido: false, atualizado_em: null })));
+        if (depois) depois(); else desenhar(true);
+        ui.toast('Pronto, voltou como estava.');
+      } });
+    },
     ouvir(fn) { ouvintes.add(fn); return () => ouvintes.delete(fn); },
     pendentes: () => pend.size,
     versao: () => versao,
     async carregar() {
+      // o cursor vem antes dos registros: se outra janela gravar no meio, esta baixa de novo em vez de pular
+      await Promise.all(TABELAS.map(async (t) => { cursores[t] = (await kv.get('cursor:' + t)) || null; }));
       const [regs, pends] = await Promise.all([idbOp('reg', 'readonly', (s) => s.getAll()), idbOp('pend', 'readonly', (s) => s.getAll())]);
       TABELAS.forEach((t) => mapas[t].clear());
       (regs || []).forEach((r) => { if (mapas[r.t]) mapas[r.t].set(r.id, { id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: r.excluido }); });
       pend.clear();
       (pends || []).forEach((p) => pend.set(p.k, p.em));
+      _carregado = true;
+    },
+    /** Pega a fila que outra janela deixou no aparelho (fechada antes de enviar). */
+    async adotarFila() {
+      if (!_carregado) return;
+      const ps = (await idbOp('pend', 'readonly', (s) => s.getAll()).catch(() => null)) || [];
+      ps.forEach((p) => { const i = p.k.indexOf('|'), t = p.k.slice(0, i), r = mapas[t] && mapas[t].get(p.k.slice(i + 1)); if (r && !pend.has(p.k) && r.atualizado_em === p.em) pend.set(p.k, p.em); });
     },
     async limpar() {
-      TABELAS.forEach((t) => mapas[t].clear());
+      TABELAS.forEach((t) => { mapas[t].clear(); cursores[t] = null; });
       pend.clear();
       await idbOp('reg', 'readwrite', (s) => { s.clear(); });
       await idbOp('pend', 'readwrite', (s) => { s.clear(); });
@@ -407,7 +452,7 @@ window.Sis = (function () {
   }
   async function baixarTabela(t, mudou) {
     {
-      let cursor = (await kv.get('cursor:' + t)) || null;
+      const cursor = t in cursores ? cursores[t] : (await kv.get('cursor:' + t)) || null;
       let desde = cursor ? new Date(Date.parse(cursor) - 120000).toISOString() : '1970-01-01T00:00:00Z';
       let maior = cursor;
       for (let pag = 0; pag < 100; pag++) {
@@ -429,17 +474,21 @@ window.Sis = (function () {
           if (pend.has(k)) { pend.delete(k); limpos.push(k); }
           mudou.add(t);
         }
-        if (salvar.length) await idbOp('reg', 'readwrite', (s) => { salvar.forEach((r) => s.put(r)); });
+        if (salvar.length) { await idbOp('reg', 'readwrite', (s) => { salvar.forEach((r) => s.put(r)); }); repassar(t, salvar.map((r) => mapas[t].get(r.id))); }
         if (limpos.length) await idbOp('pend', 'readwrite', (s) => { limpos.forEach((k) => s.delete(k)); });
         if (lista.length < 1000) break;
         desde = lista[lista.length - 1].servidor_em;
       }
-      if (maior && maior !== cursor) await kv.set('cursor:' + t, maior);
+      if (maior && maior !== cursor) {
+        cursores[t] = maior;
+        const g = await kv.get('cursor:' + t);
+        if (!g || Date.parse(g) < Date.parse(maior)) await kv.set('cursor:' + t, maior);
+      }
     }
   }
   window.addEventListener('online', () => { S.online = true; sync.agora(); });
   window.addEventListener('offline', () => { S.online = false; atualizarIndicador(); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync.agora(); });
+  document.addEventListener('visibilitychange', async () => { if (document.visibilityState !== 'visible') return; await store.adotarFila(); sync.agora(); });
   setInterval(() => { if (document.visibilityState === 'visible') sync.agora(); }, 60000);
 
   /** Outro banco (o do Diário de obra) pode pôr um aviso no indicador, como a sessão dele expirada. */
@@ -531,14 +580,21 @@ window.Sis = (function () {
         ui.abrirModal({ titulo, corpo: `<p class="msg">${esc(msg)}</p>`, botoes, aoCancelar: () => res(null) });
       });
     },
-    toast(msg, tipo = '') {
+    /** Aviso curto. Com `acao` ({ rot, fn }), ganha um botão, como o Desfazer de uma exclusão. */
+    toast(msg, tipo = '', acao = null) {
       let w = $('.toast-wrap');
       if (!w) { w = document.createElement('div'); w.className = 'toast-wrap'; w.setAttribute('aria-live', 'polite'); document.body.appendChild(w); }
       const t = document.createElement('div');
       t.className = 'toast ' + tipo;
       t.textContent = msg;
+      if (acao) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = acao.rot;
+        b.addEventListener('click', () => { t.remove(); acao.fn(); });
+        t.classList.add('com-acao'); t.appendChild(b);
+      }
       w.appendChild(t);
-      setTimeout(() => t.remove(), tipo === 'erro' ? 8000 : 3800);
+      setTimeout(() => t.remove(), acao ? 9000 : tipo === 'erro' ? 8000 : 3800);
     },
     realce(texto, t) {
       const alvo = String(texto || '');

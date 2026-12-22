@@ -132,9 +132,13 @@
   /** Copia para a área do cliente o que mudou nos contratos ligados (roda no seu aparelho). */
   function sincronizarFinanceiro() {
     if (!Sis.comercial || !B.conectado || !B.conectado() || B.perfil() !== 'master') return 0;
+    // só com os dois lados já baixados nesta sessão: num aparelho novo, a carteira ainda vazia apagaria os pagamentos do cliente
+    if (!B.ultima() || !Sis.sync.info().ultima) return 0;
     let n = 0;
     for (const r of B.store.lista(T, 'servico')) {
-      const f = r.dados.contratoId ? finDe(Sis.comercial.servico(r.dados.contratoId)) : r.dados.financeiro || null;
+      const cs = r.dados.contratoId ? Sis.comercial.servico(r.dados.contratoId) : null;
+      // contrato que saiu da carteira: o cliente continua vendo o último retrato dos pagamentos
+      const f = cs ? finDe(cs) : r.dados.financeiro || null;
       const mudouFin = JSON.stringify(f) !== JSON.stringify(r.dados.financeiro || null);
       // o que só sai depois do pagamento total: libera ao quitar, trava de novo se uma parcela voltar a ficar em aberto
       const est = Array.isArray(r.dados.estrutura) ? JSON.parse(JSON.stringify(r.dados.estrutura)) : null;
@@ -819,6 +823,9 @@
     if (Sis.rota().mod === 'area' && !document.querySelector('.modal')) Sis.desenhar(true);
   });
   if (Sis.store && Sis.store.ouvir) Sis.store.ouvir(() => agendarFin());
+  // na primeira sincronização completa da sessão, confere os pagamentos e as renovações uma vez
+  let _primeira = false;
+  B.ouvirEstado(() => { if (!_primeira && B.ultima() && Sis.sync.info().ultima) { _primeira = true; agendarFin(); } });
   Sis.areaCliente = { sincronizarFinanceiro, sincronizarRenovacoes, servicosArea, artPendentes, oferecerDoContrato, servico, salvarServico, cliente, obrasRdo, htmlFinanceiro, htmlArvore, nomeTipo };
   Sis.modulo({
     id: 'area', nome: 'Área do cliente', desc: 'Documentos e serviços dos clientes', icone: 'pasta', sistema: true,

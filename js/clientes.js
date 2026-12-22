@@ -13,7 +13,13 @@
 
   /* ---------- dados ---------- */
   const servicos = () => store.dados(T, 'servico');
-  const servico = (id) => { const r = store.get(T, id); return r ? Object.assign({ id: r.id }, r.dados) : null; };
+  /** Cópia do serviço para editar: o contrato vem copiado também, para nada mudar antes de salvar. */
+  const servico = (id) => {
+    const r = id && store.get(T, id); if (!r || r.tipo !== 'servico') return null;
+    const s = Object.assign({ id: r.id }, r.dados);
+    if (s.contrato) s.contrato = JSON.parse(JSON.stringify(s.contrato));
+    return s;
+  };
   function salvarServico(s, mudouEtapa = false) {
     const d = Object.assign({}, s); delete d.id;
     if (mudouEtapa) d.mudouEm = new Date().toISOString();
@@ -21,6 +27,14 @@
   }
   const parcelasDe = (s) => (s.contrato && s.contrato.parcelas) || [];
   const somaParc = (ps, so) => ps.filter((p) => !so || so(p)).reduce((t, p) => t + (Number(p.valor) || 0), 0);
+  /** O que entrou de fato por uma parcela. Juros, desconto e retenção ficam em valorPago: o valor do contrato não muda. */
+  const recebidoDe = (p) => (!p.pago ? 0 : Number(p.valorPago) > 0 ? Number(p.valorPago) : Number(p.valor) || 0);
+  function anotarPago(p, valor) {
+    delete p.valorPago;
+    if (!(valor > 0)) return;
+    if (!(Number(p.valor) > 0)) p.valor = r2(valor);
+    else if (Math.abs(valor - p.valor) >= 0.005) p.valorPago = r2(valor);
+  }
   /** Valor do contrato: no "por medição" é o valor combinado (as parcelas entram aos poucos); nos outros, a soma das parcelas. */
   const valorContrato = (s) => { const ps = parcelasDe(s); return s.contrato && s.contrato.forma === 'medicao' ? Math.max(Number(s.contrato.valor) || 0, somaParc(ps)) : somaParc(ps); };
   const quitado = (s) => s.contrato && !s.contrato.pendente && parcelasDe(s).length && parcelasDe(s).every((p) => p.pago)
@@ -60,7 +74,7 @@
     const s = servico(sid); if (!s || !s.contrato) return;
     const p = s.contrato.parcelas[i]; if (!p) return;
     p.pago = pago; p.dataPago = pago ? data || hojeISO() : '';
-    if (pago && valor > 0) p.valor = r2(valor);
+    anotarPago(p, pago ? valor : 0);
     salvarServico(s);
   }
   function grupos(lista) {
@@ -81,7 +95,6 @@
   }
 
   Sis.comercial = { servicos, servico, visitasAgendadas, mudarEtapa, remarcar, parcelasVencidas, parcelasAVencer, marcarParcela, receberParcela: (sid, i) => modalParcela(sid, i, { receber: true }), resumo };
-  Sis.usosCli.push((id) => ({ n: servicos().filter((s) => s.clienteId === id).length, rot: 'serviço', plural: 'serviços' }));
 
   /* ---------- utilidades de contrato ---------- */
   function valorDe(txt) {
@@ -166,7 +179,7 @@
     let contratado = 0, aReceber = 0, recebidoMes = 0, vencido = 0;
     const mes = hojeISO().slice(0, 7), hoje = hojeISO();
     todos.c.forEach((s) => {
-      parcelasDe(s).forEach((p) => { contratado += p.valor; if (p.pago) { if ((p.dataPago || '').slice(0, 7) === mes) recebidoMes += p.valor; } else { aReceber += p.valor; if (p.venc && p.venc < hoje) vencido += p.valor; } });
+      parcelasDe(s).forEach((p) => { contratado += p.valor; if (p.pago) { if ((p.dataPago || '').slice(0, 7) === mes) recebidoMes += recebidoDe(p); } else { aReceber += p.valor; if (p.venc && p.venc < hoje) vencido += p.valor; } });
       if (s.contrato && s.contrato.pendente) contratado += Number(s.contrato.valor) || 0;
       // por medição: o que ainda não foi medido também é contratado e a receber
       if (s.contrato && !s.contrato.pendente && s.contrato.forma === 'medicao') { const falta = valorContrato(s) - somaParc(parcelasDe(s)); contratado += falta; aReceber += falta; }
@@ -282,13 +295,13 @@
     const hoje = hojeISO();
     const linhas = ct.parcelas.map((p, i) => {
       const atras = !p.pago && p.venc && p.venc < hoje;
-      const q = p.pago ? 'Recebido em ' + dataBR(p.dataPago) : p.venc ? 'Vence ' + dataBR(p.venc) + (atras ? ', vencida' : '') : med ? 'A receber' : 'Aguardando a entrega';
+      const q = p.pago ? 'Recebido em ' + dataBR(p.dataPago) + (p.valorPago ? `, ${brl(p.valorPago)}` : '') : p.venc ? 'Vence ' + dataBR(p.venc) + (atras ? ', vencida' : '') : med ? 'A receber' : 'Aguardando a entrega';
       return `<li class="parc ${p.pago ? 'pago' : ''} ${atras ? 'venc' : ''}"><button class="ck ${p.pago ? 'on' : ''}" data-a="cl-parcela" data-id="${s.id}" data-i="${i}" aria-label="${p.pago ? `Desfazer o recebimento de ${esc(p.desc)}` : `Registrar o recebimento de ${esc(p.desc)}`}">${icone('check')}</button>
         <button type="button" class="pd" data-a="cl-parc-editar" data-id="${s.id}" data-i="${i}" title="Editar a parcela">${esc(p.desc)}<span class="pq">${q}</span>${Sis.cobranca ? `<span class="cb-pchips">${Sis.cobranca.chipsParcela(p)}</span>` : ''}</button><span class="pv">${brl(p.valor)}</span></li>`;
     }).join('');
     const FORMA = { parcelado: 'parcelado', entrada: 'entrada + parcelas', entrega: 'por entrega', medicao: 'por medição' };
     return `<article class="cc"><h4>${esc(c.nome)}</h4><div class="srv">${esc(s.tipo)}</div>
-      <div class="meta"><span>${brl(total)}, ${FORMA[ct.forma] || 'por entrega'}</span><span>Recebido ${brl(rec)}</span></div>
+      <div class="meta"><span>${brl(total)}, ${FORMA[ct.forma] || 'por entrega'}</span><span>Recebido ${brl(ct.parcelas.reduce((t, p) => t + recebidoDe(p), 0))}</span></div>
       <div class="prog"><i style="width:${total ? Math.min(100, (rec / total) * 100) : 0}%"></i></div>
       ${linhas ? `<ul class="parcs">${linhas}</ul>` : `<p class="cl-vazio">Nenhuma medição lançada ainda.</p>`}
       ${med && saldo > 0.005 ? `<p class="parc-saldo">Saldo a medir: <b>${brl(saldo)}</b></p>` : ''}
@@ -299,16 +312,60 @@
 
   /* ---------- contrato ---------- */
   function abrirContrato(s) {
-    const ct = s.contrato || {};
-    est.contrato = { sid: s.id, valor: ct.valor ? String(ct.valor).replace('.', ',') : '', forma: ct.pendente ? '' : ct.forma || '', n: '2', primeira: hojeISO(), marcos: [{ desc: '', pct: '' }], entrada: '', entradaData: hojeISO() };
-    // refazendo "entrada + parcelas": volta com os valores que estavam
-    const ps = ct.parcelas || [];
-    if (ct.forma === 'entrada' && ps.length > 1) Object.assign(est.contrato, { entrada: String(ps[0].valor).replace('.', ','), entradaData: ps[0].venc || '', n: String(ps.length - 1), primeira: ps[1].venc || hojeISO() });
+    const ct = s.contrato || {}, ps = ct.parcelas || [];
+    // o valor vem do contrato, e não do que ficou digitado antes: a soma das parcelas é o valor de hoje
+    const val = ct.pendente || !ps.length ? Number(ct.valor) || 0 : r2(valorContrato(s));
+    est.contrato = { sid: s.id, valor: val ? String(val).replace('.', ',') : '', forma: ct.pendente ? '' : ct.forma || '', n: '2', primeira: hojeISO(), marcos: [{ desc: '', pct: '' }], entrada: '', entradaData: hojeISO(), manter: true };
+    // refazendo: volta com o que estava (com parcelas recebidas, a divisão é só do saldo)
+    const abertas = ps.filter((p) => !p.pago), base = abertas.length && abertas.length < ps.length ? abertas : ps;
+    if (ct.forma === 'entrada' && base === ps && ps.length > 1) Object.assign(est.contrato, { entrada: String(ps[0].valor).replace('.', ','), entradaData: ps[0].venc || '', n: String(ps.length - 1), primeira: ps[1].venc || hojeISO() });
+    else if (ct.forma === 'entrada' && base !== ps) Object.assign(est.contrato, { forma: 'parcelado', n: String(base.length), primeira: base[0].venc || hojeISO() });
+    else if (ct.forma === 'parcelado' && base.length) Object.assign(est.contrato, { n: String(base.length), primeira: base[0].venc || hojeISO() });
+    else if (ct.forma === 'entrega' && base.length) {
+      const tot = somaParc(base) || 1;
+      est.contrato.marcos = base.map((p) => { const m = String(p.desc || '').match(/^(.*?)\s*\(\s*([\d.,]+)\s*%\s*\)\s*$/); return { desc: m ? m[1] : p.desc || '', pct: m && base === ps ? m[2] : String(r2((p.valor / tot) * 100)).replace('.', ',') }; });
+    }
     Sis.desenhar(true);
     setTimeout(() => { const e = $('#cf-valor'); if (e) e.focus(); }, 30);
   }
+  /** Parcelas já recebidas que continuam quando o pagamento é refeito. */
+  function recebidasDe(s, f) {
+    const ct = s && s.contrato;
+    if (!ct || ct.pendente || (ct.forma === 'medicao' && f.forma === 'medicao')) return [];
+    return parcelasDe(s).filter((p) => p.pago);
+  }
+  /** Parcelas do formulário: com "manter as recebidas", elas ficam como estão e só o saldo é dividido. */
+  function planoDe(f) {
+    const s = servico(f.sid), pagas = f.manter ? recebidasDe(s, f) : [];
+    if (!pagas.length) return montarParcelas(f);
+    const total = valorDe(f.valor), resto = r2(total - somaParc(pagas));
+    if (!total) return { erro: 'Informe o valor do contrato.' };
+    if (!(resto > 0)) return { erro: `O que já foi recebido (${brl(somaParc(pagas))}) cobre o valor do contrato: não sobra saldo para dividir.` };
+    const r = montarParcelas(Object.assign({}, f, { valor: String(resto).replace('.', ',') }));
+    if (r.erro) return r;
+    // a numeração segue a das que já entraram
+    const k = pagas.length, n = r.parcelas.length, num = /^Parcela \d+ de \d+$/;
+    const ant = pagas.map((p, i) => (num.test(p.desc) ? Object.assign({}, p, { desc: `Parcela ${i + 1} de ${k + n}` }) : Object.assign({}, p)));
+    return { parcelas: ant.concat(r.parcelas.map((p, i) => (num.test(p.desc) ? Object.assign(p, { desc: `Parcela ${k + i + 1} de ${k + n}` }) : p))), mantidas: k };
+  }
+  /** Parcela refeita que é a mesma cobrança (mesmo valor e vencimento, ou mesmo valor e nome) leva o boleto e a nota da antiga.
+      Devolve as antigas que tinham boleto ou nota e ficaram sem par. */
+  function casarParcelas(antigas, novas) {
+    const livres = antigas.filter((p) => p.id || p.boletoId || p.nfseId);
+    const igual = (a, b) => Math.abs((Number(a.valor) || 0) - (Number(b.valor) || 0)) < 0.005;
+    const pegar = (n, cond) => {
+      const i = livres.findIndex(cond); if (i < 0) return false;
+      const a = livres.splice(i, 1)[0];
+      ['id', 'boletoId', 'nfseId'].forEach((k) => { if (a[k]) n[k] = a[k]; });
+      return true;
+    };
+    const feitas = new Set(novas.filter((n) => pegar(n, (a) => igual(a, n) && (a.venc || '') === (n.venc || ''))));
+    novas.forEach((n) => { if (!feitas.has(n)) pegar(n, (a) => igual(a, n) && a.desc === n.desc); });
+    return livres.filter((p) => p.boletoId || p.nfseId);
+  }
   function formContratoHtml(s, c) {
     const f = est.contrato;
+    const pagas = recebidasDe(s, f);
     let corpo = '';
     if (f.forma === 'entrada') {
       corpo = `<div class="grid2"><label class="f"><span>Entrada (R$ ou %)</span><input class="inp" id="cf-ent" inputmode="decimal" value="${esc(f.entrada || '')}" placeholder="Ex.: 3.000,00 ou 30%"></label>
@@ -323,10 +380,11 @@
         <button type="button" class="btn sm" data-a="cl-cf-maismarco">${icone('mais')}Adicionar marco</button></div>`;
     }
     return `<article class="cc" style="border-color:var(--brand-100)"><h4>${esc(c.nome)}</h4><div class="srv">${esc(s.tipo)}</div>
-      <div class="meta"><span>Orçamento aprovado. Registre o contrato.</span></div>
+      <div class="meta"><span>${s.contrato && !s.contrato.pendente ? 'Refazer o pagamento do contrato.' : 'Orçamento aprovado. Registre o contrato.'}</span></div>
       <label class="f"><span>Valor do contrato</span><input class="inp" id="cf-valor" inputmode="decimal" value="${esc(f.valor)}" placeholder="0,00"></label>
       <div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">Forma de pagamento</span><div class="tipos"><button type="button" class="tipo ${f.forma === 'parcelado' ? 'on' : ''}" data-a="cl-cf-forma" data-f="parcelado">Parcelado</button><button type="button" class="tipo ${f.forma === 'entrada' ? 'on' : ''}" data-a="cl-cf-forma" data-f="entrada">Entrada + parcelas</button><button type="button" class="tipo ${f.forma === 'entrega' ? 'on' : ''}" data-a="cl-cf-forma" data-f="entrega">Por entrega</button><button type="button" class="tipo ${f.forma === 'medicao' ? 'on' : ''}" data-a="cl-cf-forma" data-f="medicao">Por medição</button></div></div>
       ${corpo}
+      ${pagas.length ? `<label class="chk"><input type="checkbox" id="cf-manter" ${f.manter ? 'checked' : ''}><span>Manter ${pagas.length === 1 ? 'a parcela já recebida' : `as ${pagas.length} parcelas já recebidas`} (${brl(somaParc(pagas))}) e dividir só o saldo</span></label>` : ''}
       <p class="previa" id="cf-previa"></p>
       <div class="acs"><button class="btn sm primary" data-a="cl-cf-salvar">Salvar contrato</button><button class="btn sm" data-a="cl-cf-depois">Preencher depois</button><button class="btn sm ghost" data-a="cl-cf-cancelar">Cancelar</button></div></article>`;
   }
@@ -337,13 +395,14 @@
     if ($('#cf-data')) f.primeira = $('#cf-data').value;
     if ($('#cf-ent')) f.entrada = $('#cf-ent').value;
     if ($('#cf-entdata')) f.entradaData = $('#cf-entdata').value;
+    if ($('#cf-manter')) f.manter = $('#cf-manter').checked;
     $$('#cf-marcos .md').forEach((e) => { f.marcos[e.dataset.i].desc = e.value; });
     $$('#cf-marcos .mp').forEach((e) => { f.marcos[e.dataset.i].pct = e.value; });
   }
   function atualizarPrevia() {
     const el = $('#cf-previa'); if (!el || !est.contrato) return;
     capturar();
-    const r = montarParcelas(est.contrato);
+    const r = planoDe(est.contrato);
     el.classList.remove('erro');
     if (r.erro) { el.textContent = est.contrato.forma ? r.erro : ''; el.classList.toggle('erro', !!est.contrato.forma); return; }
     if (est.contrato.forma === 'medicao') {
@@ -351,7 +410,7 @@
       el.textContent = `Cada medição entra como uma parcela, com o valor e a data em que foi paga (botão "Lançar medição" no contrato).${n ? ` As ${n} ${n === 1 ? 'medição já lançada continua' : 'medições já lançadas continuam'}.` : ''}`;
       return;
     }
-    let txt = r.parcelas.map((p) => `${p.desc}: ${brl(p.valor)}${p.venc ? ' em ' + dataBR(p.venc) : ''}`).join('\n');
+    let txt = r.parcelas.map((p) => `${p.desc}: ${brl(p.valor)}${p.pago ? `, recebida em ${dataBR(p.dataPago)}` : p.venc ? ' em ' + dataBR(p.venc) : ''}`).join('\n');
     if (est.contrato.forma === 'entrega') {
       const soma = Math.round(est.contrato.marcos.reduce((a, m) => a + valorDe(m.pct), 0) * 100) / 100;
       const falta = Math.round((100 - soma) * 100) / 100;
@@ -535,19 +594,26 @@
   };
   A['cl-cf-salvar'] = async () => {
     capturar();
-    const r = montarParcelas(est.contrato);
+    const f = est.contrato, r = planoDe(f);
     if (r.erro) { atualizarPrevia(); ui.toast(r.erro); return; }
-    const s = servico(est.contrato.sid);
+    const s = servico(f.sid);
     const ant = s.contrato && !s.contrato.pendente ? s.contrato : null;
-    const manter = ant && ant.forma === 'medicao' && est.contrato.forma === 'medicao';
-    const recebidas = ant && !manter ? (ant.parcelas || []).filter((p) => p.pago).length : 0;
-    if (recebidas && !(await ui.confirmar({ titulo: 'Refazer o contrato?', msg: `${recebidas === 1 ? 'A parcela recebida' : `As ${recebidas} parcelas recebidas`} deste contrato ${recebidas === 1 ? 'será apagada' : 'serão apagadas'} e as parcelas serão criadas de novo.`, ok: 'Refazer', perigo: true }))) return;
-    s.contrato = { valor: valorDe(est.contrato.valor), forma: est.contrato.forma, parcelas: manter ? ant.parcelas : r.parcelas };
+    const medicao = ant && ant.forma === 'medicao' && f.forma === 'medicao';
+    const pagas = ant && !medicao ? (ant.parcelas || []).filter((p) => p.pago) : [];
+    if (pagas.length && !r.mantidas && !(await ui.confirmar({ titulo: 'Apagar os recebimentos?', msg: `${pagas.length === 1 ? 'A parcela recebida' : `As ${pagas.length} parcelas recebidas`} (${brl(somaParc(pagas))}) ${pagas.length === 1 ? 'será apagada' : 'serão apagadas'} e tudo volta a ficar em aberto. Para manter o que já entrou, marque "Manter as parcelas já recebidas".`, ok: 'Apagar e refazer', perigo: true }))) return;
+    let sobra = [];
+    if (ant && !medicao) sobra = casarParcelas((ant.parcelas || []).filter((p) => !(r.mantidas && p.pago)), r.parcelas.slice(r.mantidas || 0));
+    s.contrato = { valor: valorDe(f.valor), forma: f.forma, parcelas: medicao ? ant.parcelas : r.parcelas };
     const novo = aprovar(s);
     salvarServico(s, true);
     est.contrato = null; est.aba = 'c';
     ui.toast('Contrato registrado.');
     Sis.desenhar(true);
+    const abertos = Sis.cobranca ? sobra.map((p) => p.boletoId && Sis.cobranca.boleto(p.boletoId)).filter((b) => b && Sis.cobranca.aberto(b)) : [];
+    if (abertos.length) {
+      await ui.alerta({ titulo: abertos.length === 1 ? 'Um boleto antigo continua valendo' : `${abertos.length} boletos antigos continuam valendo`,
+        msg: `${abertos.map((b) => `${brl(b.valor)}, vence ${dataBR(b.vencimento)}`).join('\n')}\nEles são das parcelas que mudaram. Cancele em Notas e boletos para o cliente não pagar a cobrança antiga.` });
+    }
     if (novo) depoisDeAprovar(s.id);
   };
   /** Marca como contratado; devolve true se acabou de ser aprovado (não é um "Refazer contrato"). */
@@ -581,35 +647,78 @@
     const pago = receber || p.pago;
     const saldo = med ? valorContrato(s) - somaParc(ps) + (nova ? 0 : Number(p.valor) || 0) : 0;
     const c = clientes.get(s.clienteId) || {};
+    // recebimento de uma parcela com valor: o contrato não muda, a diferença é juros, desconto ou pagamento parcial
+    const fixo = !med && !nova && Number(p.valor) > 0;
+    const bol = !nova && p.boletoId && Sis.cobranca ? Sis.cobranca.boleto(p.boletoId) : null, bolAberto = !!(bol && Sis.cobranca.aberto(bol));
     ui.abrirModal({
       titulo: receber ? 'Registrar recebimento' : nova ? (med ? 'Lançar medição' : 'Adicionar parcela') : 'Editar parcela',
       sub: `${esc(c.nome || '')} · ${esc(s.tipo || '')}`,
-      corpo: `<div class="grid2">
-          <label class="f span2"><span>Descrição</span><input class="inp" name="desc" value="${esc(p.desc)}"></label>
+      corpo: `${receber ? `<p class="parc-rec"><b>${esc(p.desc)}</b><span>${brl(p.valor)}${p.venc ? `, vence ${dataBR(p.venc)}` : ''}</span></p>` : ''}
+        <div class="grid2">
+          <label class="f span2" ${receber ? 'hidden' : ''}><span>Descrição</span><input class="inp" name="desc" value="${esc(p.desc)}"></label>
           <label class="f"><span>${receber ? 'Valor recebido (R$)' : 'Valor (R$)'}</span><input class="inp money" name="valor" inputmode="decimal" value="${esc(valorTxt(p.valor))}" placeholder="0,00"></label>
-          <label class="f"><span>Vencimento</span><input class="inp" type="date" name="venc" value="${esc(p.venc || '')}"></label>
+          <label class="f" ${receber ? 'hidden' : ''}><span>Vencimento</span><input class="inp" type="date" name="venc" value="${esc(p.venc || '')}"></label>
           <label class="chk span2" ${receber ? 'hidden' : ''}><input type="checkbox" name="pago" ${pago ? 'checked' : ''}><span>Recebida</span></label>
           <label class="f" data-pg ${pago ? '' : 'hidden'}><span>Data do pagamento</span><input class="inp" type="date" name="dataPago" value="${esc(p.dataPago || hojeISO())}" max="${hojeISO()}"></label>
-        </div>${med && saldo > 0.005 ? `<p class="small muted">Saldo a medir do contrato: ${brl(saldo)}.</p>` : ''}
+          ${!receber && fixo ? `<label class="f" data-pg ${pago ? '' : 'hidden'}><span>Valor recebido (R$)</span><input class="inp money" name="recebido" inputmode="decimal" value="${esc(valorTxt(p.valorPago || p.valor))}"></label>` : ''}
+        </div>${receber && fixo ? '<p class="small muted" data-q="dif" hidden></p>' : ''}${med && saldo > 0.005 ? `<p class="small muted">Saldo a medir do contrato: ${brl(saldo)}.</p>` : ''}
         ${!nova && !receber && Sis.cobranca ? Sis.cobranca.acoesParcela(sid, i) : ''}
+        ${receber && bolAberto ? `<p class="small aviso-campo">Esta parcela tem um boleto em aberto no banco. Ao registrar, o sistema oferece cancelar o boleto, para ninguém pagar duas vezes.</p>` : ''}
         <p class="small muted">A data do pagamento vai para o avanço financeiro do painel da obra.</p>`,
-      aoAbrir: (el) => { const ck = $('[name=pago]', el); ck.addEventListener('change', () => { $('[data-pg]', el).hidden = !ck.checked; }); },
+      aoAbrir: (el) => {
+        const ck = $('[name=pago]', el), v = $('[name=valor]', el), dif = $('[data-q=dif]', el);
+        ck.addEventListener('change', () => $$('[data-pg]', el).forEach((x) => { x.hidden = !ck.checked; }));
+        if (dif) v.addEventListener('input', () => {
+          const d = r2(valorDe(v.value) - p.valor); dif.hidden = !(valorDe(v.value) > 0) || Math.abs(d) < 0.005;
+          dif.textContent = d > 0 ? `${brl(d)} a mais (juros ou multa). O valor do contrato continua o mesmo.` : `${brl(-d)} a menos que a parcela. Ao registrar, você escolhe se é desconto ou pagamento parcial.`;
+        });
+        // editar o valor da parcela recebida leva o recebido junto, enquanto ele for igual
+        const rc = $('[name=recebido]', el);
+        if (rc && !p.valorPago) { let mexeu = false; rc.addEventListener('input', () => { mexeu = true; }); v.addEventListener('input', () => { if (!mexeu) rc.value = v.value; }); }
+      },
       botoes: [...(nova || receber ? [] : [{ rot: 'Excluir', classe: 'danger', esq: true, acao: async (m) => {
-        if (!(await ui.confirmar({ titulo: 'Excluir a parcela?', msg: `${p.desc}, ${brl(p.valor)}.`, ok: 'Excluir', perigo: true }))) return;
-        const s2 = servico(sid); s2.contrato.parcelas.splice(i, 1); salvarServico(s2); m.fechar(); ui.toast('Parcela excluída.'); Sis.desenhar(true);
-      } }]), { rot: 'Cancelar' }, { rot: receber ? 'Registrar' : 'Salvar', classe: 'primary', acao: (m) => {
+        if (bolAberto) {
+          const e = await ui.escolher({ titulo: 'Esta parcela tem um boleto em aberto', msg: `${brl(bol.valor)}, vence ${dataBR(bol.vencimento)}. Sem cancelar, o cliente ainda consegue pagar o boleto no banco.`, opcoes: [{ v: 'cancelar', rot: 'Cancelar o boleto e excluir', primario: true }, { v: 'so', rot: 'Excluir só a parcela' }] });
+          if (!e) return;
+          if (e === 'cancelar' && !(await Sis.cobranca.cancelar(bol.id, { perguntar: false }))) return;
+        } else if (!(await ui.confirmar({ titulo: 'Excluir a parcela?', msg: `${p.desc}, ${brl(p.valor)}.${p.pago ? ` Ela foi recebida em ${dataBR(p.dataPago)}.` : ''}`, ok: 'Excluir', perigo: true }))) return;
+        const s2 = servico(sid), antes = JSON.parse(JSON.stringify(s2.contrato));
+        s2.contrato = Object.assign({}, s2.contrato, { parcelas: s2.contrato.parcelas.filter((_, k) => k !== i) }); salvarServico(s2); m.fechar();
+        ui.toast('Parcela excluída.', '', { rot: 'Desfazer', fn: () => { const s3 = servico(sid); if (!s3) return; s3.contrato = antes; salvarServico(s3); Sis.desenhar(true); ui.toast('Parcela de volta.'); } });
+        Sis.desenhar(true);
+      } }]), { rot: 'Cancelar' }, { rot: receber ? 'Registrar' : 'Salvar', classe: 'primary', acao: async (m) => {
         const desc = $('[name=desc]', m.el).value.trim(), valor = valorDe($('[name=valor]', m.el).value);
         const venc = $('[name=venc]', m.el).value, pg = $('[name=pago]', m.el).checked, dataPago = $('[name=dataPago]', m.el).value;
         if (!desc) { $('[name=desc]', m.el).classList.add('erro'); return; }
         if (!(valor > 0)) { $('[name=valor]', m.el).classList.add('erro'); ui.toast('Informe o valor.'); return; }
         if (pg && !/^\d{4}-\d{2}-\d{2}$/.test(dataPago)) { $('[name=dataPago]', m.el).classList.add('erro'); ui.toast('Informe a data do pagamento.'); return; }
         if (pg && dataPago > hojeISO()) { $('[name=dataPago]', m.el).classList.add('erro'); ui.toast('A data do pagamento não pode ser futura.'); return; }
+        const recebeu = pg && !p.pago && !nova;
+        let parcial = false;
+        if (receber && fixo && valor < p.valor - 0.005) {
+          const dif = r2(p.valor - valor);
+          const e = await ui.escolher({ titulo: `Entrou ${brl(dif)} a menos`, msg: `A parcela é de ${brl(p.valor)} e entrou ${brl(valor)}. O que é a diferença?`, opcoes: [{ v: 'parcial', rot: `Pagamento parcial: ${brl(dif)} continua a receber`, primario: true }, { v: 'quitada', rot: 'Desconto ou retenção: parcela quitada' }] });
+          if (!e) return;
+          parcial = e === 'parcial';
+        }
         const s2 = servico(sid); s2.contrato.parcelas = s2.contrato.parcelas || [];
-        const nv = { desc, valor: r2(valor), venc: venc || '', pago: pg, dataPago: pg ? dataPago : '' };
-        if (nova) s2.contrato.parcelas.push(nv); else Object.assign(s2.contrato.parcelas[i], nv);
+        const base = { desc, venc: venc || '', pago: pg, dataPago: pg ? dataPago : '' };
+        if (nova) s2.contrato.parcelas.push(Object.assign(base, { valor: r2(valor) }));
+        else {
+          const x = s2.contrato.parcelas[i];
+          if (receber && fixo) {
+            Object.assign(x, base);
+            if (parcial) { s2.contrato.parcelas.splice(i + 1, 0, { desc: `${p.desc} (restante)`, valor: r2(p.valor - valor), venc: p.venc || '', pago: false, dataPago: '' }); x.valor = r2(valor); delete x.valorPago; } else anotarPago(x, valor);
+          } else {
+            Object.assign(x, base, { valor: r2(valor) });
+            const rc = $('[name=recebido]', m.el);
+            anotarPago(x, pg && rc ? valorDe(rc.value) : 0);
+          }
+        }
         salvarServico(s2); m.fechar();
-        ui.toast(receber || (pg && !p.pago) ? `Recebimento registrado em ${dataBR(dataPago)}.` : nova ? (med ? 'Medição lançada.' : 'Parcela adicionada.') : 'Parcela salva.');
+        ui.toast(receber || recebeu ? `Recebimento registrado em ${dataBR(dataPago)}.${parcial ? ' O restante ficou em aberto.' : ''}` : nova ? (med ? 'Medição lançada.' : 'Parcela adicionada.') : 'Parcela salva.');
         Sis.desenhar(true);
+        if (recebeu && bolAberto) Sis.cobranca.oferecerCancelar(bol.id);
       } }],
     });
   }
@@ -624,9 +733,15 @@
     s.obs = (ta ? ta.value : '').trim(); salvarServico(s);
     est.obs[b.dataset.id] = false; Sis.desenhar(true);
   };
-  A['cl-excluir'] = (b) => { est.aExcluir = b.dataset.id; Sis.desenhar(true); };
+  A['cl-excluir'] = async (b) => {
+    const id = b.dataset.id, s = servico(id); if (!s) return;
+    const av = Sis.ligacoes ? Sis.ligacoes.avisosServico(id) : [];
+    if (!av.length) { est.aExcluir = id; Sis.desenhar(true); return; }
+    const ok = await ui.confirmar({ titulo: `Excluir ${s.tipo} de ${clientes.nome(s.clienteId) || 'cliente'}?`, msg: `Este serviço tem:\n${av.map((x) => `• ${x}`).join('\n')}\n\nEsses registros continuam nos módulos deles, sem o serviço.`, ok: 'Excluir mesmo assim', perigo: true });
+    if (ok) store.excluirComDesfazer(T, id, 'Serviço excluído.'), Sis.desenhar(true);
+  };
   A['cl-excluir-nao'] = () => { est.aExcluir = null; Sis.desenhar(true); };
-  A['cl-excluir-ok'] = (b) => { store.excluir(T, b.dataset.id); est.aExcluir = null; ui.toast('Serviço excluído.'); Sis.desenhar(true); };
+  A['cl-excluir-ok'] = (b) => { est.aExcluir = null; store.excluirComDesfazer(T, b.dataset.id, 'Serviço excluído.'); Sis.desenhar(true); };
   A['cl-convite'] = (b) => {
     const s = servico(b.dataset.id); const c = clientes.get(s.clienteId) || {};
     const titulo = 'Visita Souza Engenharia - ' + s.tipo;
@@ -646,7 +761,8 @@
     const c = clientes.get(b.dataset.id);
     const usos = clientes.usos(c.id);
     if (usos.length) { await ui.alerta({ titulo: 'Cliente em uso', msg: `${c.nome} está em ${usos.map((u) => `${u.n} ${u.n === 1 ? u.rot : u.plural}`).join(', ')}. Para excluir, primeiro remova ou troque o cliente nesses registros.` }); return; }
-    if (await ui.confirmar({ titulo: 'Excluir cliente?', msg: `${c.nome} será removido do cadastro.`, ok: 'Excluir', perigo: true })) { store.excluir('clientes', c.id); Sis.desenhar(true); }
+    const B = window.RDOB, semRdo = B && B.projetoFixo && B.projetoFixo() && !(B.pronto() && B.conectado());
+    if (await ui.confirmar({ titulo: 'Excluir cliente?', msg: `${c.nome} será removido do cadastro.${semRdo ? ' O Diário de obra não está conectado neste aparelho: não deu para conferir se ele está na Área do cliente ou numa obra do Diário.' : ''}`, ok: 'Excluir', perigo: true })) { store.excluirComDesfazer('clientes', c.id, 'Cliente excluído do cadastro.'); Sis.desenhar(true); }
   };
   document.addEventListener('input', (e) => { if (e.target.closest && e.target.closest('#cf-marcos')) atualizarPrevia(); });
 

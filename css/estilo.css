@@ -235,6 +235,11 @@ textarea.inp{resize:vertical;min-height:72px}
 .toast-wrap{position:fixed;right:20px;bottom:20px;z-index:300;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
 .toast{background:var(--ink);color:#fff;padding:10px 14px;border-radius:10px;font-size:13.5px;box-shadow:var(--shadow-lg);max-width:420px}
 .toast.erro{background:#8E2D1A}
+.toast.com-acao{display:flex;align-items:center;gap:14px;pointer-events:auto}
+.toast.com-acao button{flex:none;margin-left:auto;min-height:32px;padding:4px 10px;border:1px solid rgba(255,255,255,.4);border-radius:7px;background:transparent;color:#fff;font:inherit;font-weight:500;cursor:pointer}
+.toast.com-acao button:hover{background:rgba(255,255,255,.14)}
+.parc-rec{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:14px}
+.parc-rec b{font-weight:500}
 @media (max-width:899px){.toast-wrap{left:12px;right:12px;bottom:84px;align-items:stretch}}
 
 /* ---------- sugestões e seletor de cliente ---------- */

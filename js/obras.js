@@ -2240,7 +2240,6 @@ Sis.obrasResumo = () => {
     return { id: d.id, nome: d.obra.nome, cliente: d.obra.cliente, pct: t.orcAtualizado > 0 ? t.lancado / t.orcAtualizado : 0, lancado: t.lancado, orcado: t.orcAtualizado, aPagar7 };
   });
 };
-Sis.usosCli.push((id) => ({ n: listaObras().filter((d) => d.obra.clienteId === id).length, rot: 'obra', plural: 'obras' }));
 Sis.modulo({
   id: 'obras', nome: 'Obras', desc: 'Custos e receitas', icone: 'obras', sistema: true,
   render(el, partes) {

@@ -57,9 +57,33 @@ window.RDOB = (function () {
   const pend = new Map();
   const ouvintes = new Set();
   let fila = Promise.resolve();
-  const avisar = (origem) => ouvintes.forEach((fn) => { try { fn(origem); } catch (e) { console.error(e); } });
+  let versao = 0;
+  const avisar = (origem) => { versao++; ouvintes.forEach((fn) => { try { fn(origem); } catch (e) { console.error(e); } }); };
+  const cursores = {}; // até onde ESTA janela já baixou de cada tabela
+
+  /* Janelas do mesmo aparelho (app instalado e abas): o que uma grava ou recebe chega na hora nas outras. */
+  let carregado = false;
+  const quem = () => (S.eu && S.eu.uid) || '';
+  const canal = typeof BroadcastChannel === 'function' ? new BroadcastChannel('souza-rdo') : null;
+  function repassar(t, rows) { if (canal && rows.length) { try { canal.postMessage({ t, rows, u: quem() }); } catch { /* sem canal */ } } }
+  if (canal) {
+    canal.onmessage = (ev) => {
+      const { t, rows, u } = ev.data || {};
+      if (!carregado || !mapas[t] || !Array.isArray(rows) || u !== quem()) return;
+      let mudou = false;
+      for (const row of rows) {
+        const loc = mapas[t].get(row.id);
+        if (loc && Date.parse(loc.atualizado_em) >= Date.parse(row.atualizado_em)) continue;
+        mapas[t].set(row.id, row); mudou = true;
+        const k = t + '|' + row.id;
+        if (pend.has(k)) pend.set(k, row.atualizado_em);
+      }
+      if (mudou) avisar('remoto');
+    };
+  }
 
   const store = {
+    versao: () => versao,
     get(t, id) { const r = mapas[t].get(id); return r && !r.excluido ? r : null; },
     /** O registro como está no aparelho, inclusive excluído (null: ainda não chegou aqui). */
     bruto(t, id) { return mapas[t].get(id) || null; },
@@ -78,20 +102,46 @@ window.RDOB = (function () {
       fila = fila.then(() => op('reg', 'readwrite', (s) => { regs.forEach((r) => s.put(r)); }))
         .then(() => op('pend', 'readwrite', (s) => { regs.forEach((r) => s.put({ k: r.k, em: r.atualizado_em })); }))
         .catch((e) => Sis.ui.toast('Não foi possível gravar no aparelho: ' + e.message, 'erro'));
-      if (!silencioso) avisar('local');
+      repassar(t, linhas.map((l) => mapas[t].get(String(l.id))));
+      if (!silencioso) avisar('local'); else versao++;
       sync.agendar();
     },
     salvar(t, id, tipo, dados, grupo = null) { store.gravar(t, [{ id, tipo, grupo, dados }]); },
     excluir(t, id) { const r = mapas[t].get(id); if (r) store.gravar(t, [Object.assign({}, r, { excluido: true, atualizado_em: null })]); },
     async carregar() {
+      await Promise.all(TAB.map(async (t) => { cursores[t] = (await kv.get('cursor:' + t)) || null; }));
       const [regs, pends] = await Promise.all([op('reg', 'readonly', (s) => s.getAll()), op('pend', 'readonly', (s) => s.getAll())]);
       TAB.forEach((t) => mapas[t].clear());
       (regs || []).forEach((r) => { if (mapas[r.t]) mapas[r.t].set(r.id, { id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: r.excluido }); });
       pend.clear();
       (pends || []).forEach((p) => pend.set(p.k, p.em));
+      carregado = true; versao++;
+    },
+    /** Todos os registros, para o backup (a senha da ponte do Drive não vai junto). */
+    exportar() {
+      const tabelas = {};
+      TAB.forEach((t) => { tabelas[t] = Array.from(mapas[t].values()).filter((r) => !r.excluido).map((r) => (r.id === ID_CONFIG && r.dados.ponte ? Object.assign({}, r, { dados: Object.assign({}, r.dados, { ponte: Object.assign({}, r.dados.ponte, { senha: '' }) }) }) : r)); });
+      return { app: 'sistema-souza-diario', versao: 1, geradoEm: new Date().toISOString(), tabelas };
+    },
+    /** Restaura um backup do Diário: só entram os registros mais novos que os do aparelho (a configuração, só se não houver). */
+    importar(obj) {
+      if (!obj || obj.app !== 'sistema-souza-diario' || !obj.tabelas) throw new Error('Este arquivo não é um backup do Diário de obra.');
+      let n = 0;
+      for (const t of TAB) {
+        const linhas = (obj.tabelas[t] || []).filter((r) => { const loc = r && mapas[t].get(r.id); return r && r.id && (!loc || (r.id !== ID_CONFIG && Date.parse(r.atualizado_em) > Date.parse(loc.atualizado_em))); });
+        if (linhas.length) { store.gravar(t, linhas, { silencioso: true }); n += linhas.length; }
+      }
+      if (n) avisar('remoto');
+      return n;
+    },
+    /** Pega a fila que outra janela deixou no aparelho (fechada antes de enviar). */
+    async adotarFila() {
+      if (!carregado) return;
+      const ps = (await op('pend', 'readonly', (s) => s.getAll()).catch(() => null)) || [];
+      ps.forEach((p) => { const i = p.k.indexOf('|'), t = p.k.slice(0, i), r = mapas[t] && mapas[t].get(p.k.slice(i + 1)); if (r && !pend.has(p.k) && r.atualizado_em === p.em) pend.set(p.k, p.em); });
     },
     async limpar() {
-      TAB.forEach((t) => mapas[t].clear());
+      TAB.forEach((t) => { mapas[t].clear(); cursores[t] = null; });
       pend.clear();
       await op('reg', 'readwrite', (s) => { s.clear(); });
       await op('pend', 'readwrite', (s) => { s.clear(); });
@@ -350,7 +400,7 @@ window.RDOB = (function () {
     let mudou = false;
     const apagadas = [];
     for (const t of TAB) {
-      const cursor = (await kv.get('cursor:' + t)) || null;
+      const cursor = t in cursores ? cursores[t] : (await kv.get('cursor:' + t)) || null;
       let desde = cursor ? new Date(Date.parse(cursor) - 120000).toISOString() : '1970-01-01T00:00:00Z';
       let maior = cursor;
       for (let pag = 0; pag < 100; pag++) {
@@ -375,12 +425,16 @@ window.RDOB = (function () {
           if (pend.has(k)) { pend.delete(k); limpos.push(k); }
           mudou = true;
         }
-        if (salvar.length) await op('reg', 'readwrite', (s) => { salvar.forEach((r) => s.put(r)); });
+        if (salvar.length) { await op('reg', 'readwrite', (s) => { salvar.forEach((r) => s.put(r)); }); repassar(t, salvar.map((r) => mapas[t].get(r.id)).filter(Boolean)); }
         if (limpos.length) await op('pend', 'readwrite', (s) => { limpos.forEach((k) => s.delete(k)); });
         if (lista.length < 1000) break;
         desde = lista[lista.length - 1].servidor_em;
       }
-      if (maior && maior !== cursor) await kv.set('cursor:' + t, maior);
+      if (maior && maior !== cursor) {
+        cursores[t] = maior;
+        const g = await kv.get('cursor:' + t);
+        if (!g || Date.parse(g) < Date.parse(maior)) await kv.set('cursor:' + t, maior);
+      }
     }
     // obra apagada em outro aparelho: some daqui também
     for (const id of apagadas) { if (await store.purgarObra(id)) mudou = true; }
@@ -388,7 +442,7 @@ window.RDOB = (function () {
   }
   window.addEventListener('online', () => { S.online = true; sync.agora(); });
   window.addEventListener('offline', () => { S.online = false; avisarEstado(); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.iniciado) sync.agora(); });
+  document.addEventListener('visibilitychange', async () => { if (document.visibilityState !== 'visible' || !S.iniciado) return; await store.adotarFila(); sync.agora(); });
   setInterval(() => { if (document.visibilityState === 'visible' && S.iniciado) sync.agora(); }, 60000);
 
   const estadoOuvintes = new Set();

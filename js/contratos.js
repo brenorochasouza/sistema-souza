@@ -375,6 +375,7 @@
 
   function render(el, partes, params = {}) {
     if (params.aba && ['contratos', 'modelos'].includes(params.aba)) est.aba = params.aba;
+    if (est.ct && est.id !== partes[0]) salvarAgora(); // saiu do contrato com uma edição ainda por gravar
     // modelo
     if (partes[0] === 'modelo' && partes[1]) {
       if (est.mid !== partes[1] || !est.mod) {
@@ -478,9 +479,11 @@
   async function salvarAgora() {
     if (!est.ct || est.salvo) return;
     clearTimeout(est.tSalvar);
-    await salvar(est.ct, est.texto);
+    const ct = est.ct, texto = est.texto;
     est.salvo = true;
+    await salvar(ct, texto);
   }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') salvarAgora(); });
   function mudarLista(lista, fn) { if (!est.ct || travado()) return; fn(est.ct[lista] = est.ct[lista] || []); est.salvo = false; salvarAgora().then(() => Sis.desenhar(true)); }
 
   /* ---------------- ações ---------------- */

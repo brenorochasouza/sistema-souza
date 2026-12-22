@@ -2626,7 +2626,6 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
      ========================================================= */
   Sis.orcamentosConfig = { card: cardConfig };
   Sis.orcamentos = { lista: listaOrc, calcular, calcServ, extenso, lerNumero, interpretarPlanilha, gerarXlsx, lerXlsx, lerLinhasXlsx, ehServ };
-  Sis.usosCli.push((id) => ({ n: store.lista(T, 'orcamento').filter((r) => r.dados && r.dados.clienteId === id).length, rot: 'orçamento', plural: 'orçamentos' }));
   Sis.modulo({
     id: 'orcamentos', nome: 'Orçamentos', desc: 'Planilhas por etapas e itens', icone: 'orcamento', sistema: true,
     render(el, partes) {

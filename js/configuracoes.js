@@ -22,6 +22,15 @@
     const w = await fh.createWritable();
     await w.write(conteudo); await w.close();
   }
+  /** O projeto do Diário (Diário de obra, Área do cliente e Fiscalização), quando está conectado neste aparelho. */
+  const diario = () => { const D = window.RDOB; return D && D.pronto && D.pronto() && D.conectado() && D.perfil() === 'master' && D.ultima() ? D.store : null; };
+  const versaoTudo = () => `${store.versao()}/${diario() ? diario().versao() : '-'}`;
+  async function limparHistorico(hist, padrao) {
+    const nomes = [];
+    for await (const [nome, h] of hist.entries()) if (h.kind === 'file' && padrao.test(nome)) nomes.push(nome);
+    nomes.sort().reverse();
+    for (const n of nomes.slice(MAX_HIST)) { try { await hist.removeEntry(n); } catch { /* ignora */ } }
+  }
   /** Grava uma cópia de tudo na pasta escolhida e um histórico diário dos últimos 30 dias. */
   async function backupPasta(manual) {
     if (!FS_OK || !B.pasta) return false;
@@ -32,19 +41,22 @@
         perm = await B.pasta.requestPermission({ mode: 'readwrite' });
         if (perm !== 'granted') { B.status = 'permissao'; ui.toast('O navegador não liberou a pasta de backup.'); return false; }
       }
-      if (!manual && B.versao === store.versao()) return false;
-      const v = store.versao();
-      const txt = JSON.stringify(store.exportar());
+      const v = versaoTudo();
+      if (!manual && B.versao === v) return false;
+      const txt = JSON.stringify(store.exportar()), D = diario();
       await gravarArq(B.pasta, 'souza-sistema.json', txt);
       const hist = await B.pasta.getDirectoryHandle('historico', { create: true });
       await gravarArq(hist, `souza-sistema_${hojeISO()}.json`, txt);
-      const nomes = [];
-      for await (const [nome, h] of hist.entries()) if (h.kind === 'file' && /^souza-sistema_\d{4}-\d{2}-\d{2}\.json$/.test(nome)) nomes.push(nome);
-      nomes.sort().reverse();
-      for (const n of nomes.slice(MAX_HIST)) { try { await hist.removeEntry(n); } catch { /* ignora */ } }
+      await limparHistorico(hist, /^souza-sistema_\d{4}-\d{2}-\d{2}\.json$/);
+      if (D) {
+        const td = JSON.stringify(D.exportar());
+        await gravarArq(B.pasta, 'souza-diario.json', td);
+        await gravarArq(hist, `souza-diario_${hojeISO()}.json`, td);
+        await limparHistorico(hist, /^souza-diario_\d{4}-\d{2}-\d{2}\.json$/);
+      }
       B.versao = v; B.ultimo = new Date(); B.status = 'ok';
       await kv.set('ultimoBackup', B.ultimo.toISOString());
-      if (manual) ui.toast('Backup gravado na pasta.');
+      if (manual) ui.toast(D ? 'Backup gravado na pasta, com o Diário de obra.' : 'Backup gravado na pasta. O Diário de obra não está conectado neste aparelho e ficou de fora.');
       return true;
     } catch (e) {
       B.status = 'erro';
@@ -62,8 +74,10 @@
     Sis.desenhar(true);
   }
   function exportarTudo() {
+    const D = diario();
     ui.baixarArquivo(`souza-sistema_${hojeISO()}.json`, JSON.stringify(store.exportar(), null, 1));
-    ui.toast('Arquivo de backup gerado.');
+    if (D) setTimeout(() => ui.baixarArquivo(`souza-diario_${hojeISO()}.json`, JSON.stringify(D.exportar(), null, 1)), 600);
+    ui.toast(D ? 'Dois arquivos de backup: o sistema e o Diário de obra.' : 'Arquivo de backup gerado. O Diário de obra não está conectado neste aparelho e ficou de fora.');
   }
   function restaurar() {
     ui.escolherArquivo('.json,application/json', async (f) => {
@@ -72,7 +86,9 @@
       try {
         const ok = await ui.confirmar({ titulo: 'Restaurar backup?', msg: `Os registros do arquivo "${f.name}" que forem mais novos que os deste aparelho vão substituir os atuais. O resto não muda.`, ok: 'Restaurar' });
         if (!ok) return;
-        const n = store.importar(obj);
+        const D = diario(), doDiario = obj && obj.app === 'sistema-souza-diario';
+        if (doDiario && !D) { ui.alerta({ titulo: 'Conecte o Diário de obra', msg: 'Este backup é do Diário de obra. Entre no Diário neste aparelho e restaure de novo.' }); return; }
+        const n = doDiario ? D.importar(obj) : store.importar(obj);
         ui.toast(n ? `${n} registros restaurados.` : 'Nada a restaurar: os dados do aparelho já são iguais ou mais novos.');
         Sis.desenhar(true);
       } catch (e) { ui.alerta({ titulo: 'Arquivo inválido', msg: e.message }); }
@@ -132,7 +148,7 @@
           <p class="small muted">Tudo fica guardado no aparelho e no Supabase. Sem internet, o que você lança fica na fila e sobe sozinho quando a conexão volta.</p>
           <div class="actions"><button class="btn primary" data-a="cfg-sync">${icone('nuvem')}Sincronizar agora</button><button class="btn" data-a="cfg-sair">${icone('sair')}Sair da conta</button></div>
         </div></div>
-        <div class="card"><div class="hd"><div><h3>Backup</h3><p>Agenda, clientes, orçamentos, renovações e obras num arquivo só.</p></div></div><div class="bd">
+        <div class="card"><div class="hd"><div><h3>Backup</h3><p>Dois arquivos: o sistema (agenda, clientes, orçamentos, contratos, notas e obras) e o Diário de obra (diários, Área do cliente e Fiscalização). As fotos já ficam no seu Drive.</p></div></div><div class="bd">
           ${FS_OK && !celular ? `<dl class="kv"><dt>Pasta</dt><dd>${B.pasta ? `<b>${esc(B.pasta.name)}</b>` : 'Não escolhida'}</dd><dt>Último backup</dt><dd>${B.ultimo ? B.ultimo.toLocaleString('pt-BR') : '-'}</dd>
             ${B.status === 'permissao' ? '<dt>Situação</dt><dd>Aguardando você liberar a pasta nesta sessão</dd>' : ''}</dl>
             <p class="small muted">Escolha a pasta do Google Drive no computador. O sistema grava uma cópia ao abrir e a cada 30 minutos, com histórico diário dos últimos ${MAX_HIST} dias.</p>

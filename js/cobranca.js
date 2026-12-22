@@ -73,7 +73,7 @@
   /* ---------------- servidor (função do Supabase) ---------------- */
   let foraDoAr = false;
   async function chamar(acao, corpo = {}) {
-    if (!navigator.onLine) throw new Error('Sem internet. Notas e boletos só saem com conexão.');
+    if (!navigator.onLine) throw Object.assign(new Error('Sem internet. Notas e boletos só saem com conexão.'), { antes: true });
     try {
       const j = await Sis.funcao('cobranca', Object.assign({ acao }, corpo));
       foraDoAr = false;
@@ -199,6 +199,7 @@
     const c = cfg();
     let cli = clienteId;
     const f = fiscalDe(cli);
+    const num = seuNumero(); // o mesmo nas novas tentativas, para achar no banco se a rede cair no meio
     const m = ui.abrirModal({
       titulo: 'Emitir boleto com Pix', largo: true,
       sub: ref ? esc(descricao) : 'Banco Inter: boleto e Pix no mesmo documento',
@@ -226,12 +227,12 @@
         if (!v('venc') || v('venc') < hojeISO()) { $('[name=venc]', el).classList.add('erro'); erro = erro || 'O vencimento não pode ser no passado.'; }
         if (erro) { ui.toast(erro); return; }
         const bt = $('.mf .primary', el); bt.disabled = true; bt.textContent = 'Emitindo…';
-        const corpo = { seuNumero: seuNumero(), valor: r2(val), vencimento: v('venc'), diasAgenda: Number(c.boleto.diasAgenda) || 30,
+        const corpo = { seuNumero: num, valor: r2(val), vencimento: v('venc'), diasAgenda: Number(c.boleto.diasAgenda) || 30,
           multa: Number(v('multa').replace(',', '.')) || 0, juros: Number(v('juros').replace(',', '.')) || 0,
           mensagem: [v('desc'), c.boleto.mensagem].filter(Boolean), pagador: p };
         let r;
         try { r = await chamar('boleto.emitir', { boleto: corpo }); }
-        catch (e) { bt.disabled = false; bt.textContent = 'Emitir boleto'; ui.alerta({ titulo: 'O boleto não saiu', msg: e.message }); return; }
+        catch (e) { bt.disabled = false; bt.textContent = 'Emitir boleto'; ui.alerta({ titulo: 'Sem resposta do banco', msg: `${e.message}${e.status || e.antes ? '' : `\nA conexão caiu no meio do envio. Antes de tentar de novo, confira no app do Inter se a cobrança ${num} já foi criada, para não emitir duas vezes.`}` }); return; }
         if (!r || !r.ok) { bt.disabled = false; bt.textContent = 'Emitir boleto'; ui.alerta({ titulo: 'O banco recusou o boleto', msg: (r && r.erros || ['Erro desconhecido.']).join('\n') }); return; }
         const cid = cli || (ref && Sis.comercial.servico(ref.sid).clienteId) || '';
         if ($('[name=guardar]', el).checked) guardarFiscal(cid, p);
@@ -274,17 +275,24 @@
       baixar(b64Bytes(r.pdf), `Boleto ${b.pagador && b.pagador.nome ? b.pagador.nome + ' ' : ''}${dataBR(b.vencimento).replace(/\//g, '-')}.pdf`, 'application/pdf');
     } catch (e) { ui.alerta({ titulo: 'Não deu para baixar o PDF', msg: e.message }); }
   }
-  async function cancelarBoleto(id) {
-    const b = boleto(id); if (!b) return;
-    const ok = await ui.confirmar({ titulo: 'Cancelar o boleto?', msg: `${b.pagador ? b.pagador.nome + ', ' : ''}${brl(b.valor)}, vence ${dataBR(b.vencimento)}. O banco baixa o boleto e o Pix; quem tentar pagar não consegue.`, ok: 'Cancelar boleto', perigo: true });
-    if (!ok) return;
+  /** Cancela no banco. Devolve true se cancelou. */
+  async function cancelarBoleto(id, { perguntar = true } = {}) {
+    const b = boleto(id); if (!b) return false;
+    if (perguntar && !(await ui.confirmar({ titulo: 'Cancelar o boleto?', msg: `${b.pagador ? b.pagador.nome + ', ' : ''}${brl(b.valor)}, vence ${dataBR(b.vencimento)}. O banco baixa o boleto e o Pix; quem tentar pagar não consegue.`, ok: 'Cancelar boleto', perigo: true }))) return false;
     try {
       const r = await chamar('boleto.cancelar', { codigo: b.codigo, motivo: 'Cancelado pelo emissor' });
       if (!r.ok) throw new Error((r.erros || []).join(' '));
       salvarBoleto(Object.assign(b, { situacao: 'CANCELADO', dataSituacao: hojeISO() }));
       if (b.ref) { const x = parcelaDe(b.ref.sid, b.ref.pid); if (x && x.p.boletoId === id) ligarParcela(x.s.id, x.i, { boletoId: '' }); }
       ui.toast('Boleto cancelado.'); Sis.desenhar(true);
-    } catch (e) { ui.alerta({ titulo: 'O banco não cancelou', msg: e.message }); }
+      return true;
+    } catch (e) { await ui.alerta({ titulo: 'O banco não cancelou', msg: e.message }); return false; }
+  }
+  /** Parcela recebida por fora (Pix direto, transferência) com o boleto ainda aberto: oferece cancelar no banco. */
+  async function oferecerCancelar(id) {
+    const b = boleto(id); if (!b || !abertoB(b)) return;
+    const ok = await ui.confirmar({ titulo: 'Cancelar o boleto desta parcela?', msg: `A parcela já está como recebida, mas o boleto de ${brl(b.valor)}, com vencimento em ${dataBR(b.vencimento)}, continua valendo no banco. Se foi o próprio boleto que o cliente pagou, deixe como está: a confirmação do banco chega sozinha.`, ok: 'Cancelar o boleto' });
+    if (ok) await cancelarBoleto(id, { perguntar: false });
   }
 
   /** Baixa automática: pergunta ao banco a situação dos boletos em aberto e marca as parcelas pagas. */
@@ -842,7 +850,7 @@
     return { vencidos, semNota };
   }
 
-  Sis.cobranca = { cfg, boletos, notas, boleto, nota, chipsParcela, acoesParcela, publico, alertas, sincronizarBoletos, sitBoleto, modalBoleto, modalNota, emitirNota, docValido };
+  Sis.cobranca = { cfg, boletos, notas, boleto, nota, aberto: abertoB, cancelar: cancelarBoleto, oferecerCancelar, chipsParcela, acoesParcela, publico, alertas, sincronizarBoletos, sitBoleto, modalBoleto, modalNota, emitirNota, docValido };
   Sis.modulo({ id: 'cobranca', nome: 'Notas e boletos', desc: 'Boleto com Pix e nota fiscal', icone: 'nota', sistema: true, render });
 
   // baixa automática: ao abrir o sistema e a cada 30 minutos com ele aberto

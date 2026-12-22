@@ -422,7 +422,6 @@
 
   /* ---------------- registro ---------------- */
   Sis.renovacoes = { cardInicio, pendentes, laudos, laudo, contagem, salvar, ativo, aberto, contratado, chaveTipo, sincronizarContratos, somaAnos, excluir: (id) => store.excluir(T, id) };
-  Sis.usosCli.push((id) => ({ n: laudos().filter((l) => l.clienteId === id).length, rot: 'laudo recorrente', plural: 'laudos recorrentes' }));
   Sis.modulo({
     id: 'renovacoes', nome: 'Renovações', desc: 'Laudos recorrentes', icone: 'repetir', sistema: true, render,
     buscar(t) {
