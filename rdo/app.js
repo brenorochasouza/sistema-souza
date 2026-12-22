@@ -13,6 +13,7 @@
   const { icone } = Sis;
   const RAIZ = window.SOUZA_RAIZ || '../';
   const LOGO = `${RAIZ}img/logo.png?v=${Sis.VERSAO}`;
+  const PAGINA = new URLSearchParams(((document.currentScript || {}).src || '').split('?')[1] || '').get('v') || Sis.VERSAO; // versão da página que abriu
   let modo = null; // login | editor | cliente | bloqueado
   // em clientes.souzaengenharia.com a mesma entrada se apresenta como Área do cliente
   const AREA = !!window.SOUZA_AREA;
@@ -157,12 +158,16 @@
 
   window.RdoApp = { entrada: () => telaLogin(), sair };
 
-  B.iniciar()
-    .then(async () => {
-      if (B.conectado() && navigator.onLine) { try { await B.atualizarEu(); } catch { /* usa o que está guardado */ } }
-      abrir();
-    })
-    .catch((e) => { $('#app').innerHTML = `<div class="login"><div class="login-box"><div class="card"><div class="bd"><h1>Não foi possível abrir</h1><p class="muted">${esc(e.message || String(e))}</p></div></div></div></div>`; });
-
-  if (!window.SOUZA_SEM_SW && 'serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('../sw.js').catch(() => {});
+  // página de uma versão com arquivo de outra: conserta antes de abrir
+  Sis.conferirVersao(PAGINA).then((certo) => {
+    if (!certo) return;
+    B.iniciar()
+      .then(async () => {
+        if (B.conectado() && navigator.onLine) { try { await B.atualizarEu(); } catch { /* usa o que está guardado */ } }
+        abrir();
+      })
+      .catch((e) => { $('#app').innerHTML = `<div class="login"><div class="login-box"><div class="card"><div class="bd"><h1>Não foi possível abrir</h1><p class="muted">${esc(e.message || String(e))}</p></div></div></div></div>`; });
+    // a equipe deixa o diário aberto o dia todo: avisa quando sai versão nova. O cliente já entra na nova da próxima vez
+    if (!window.SOUZA_SEM_SW && 'serviceWorker' in navigator && location.protocol !== 'file:') Sis.versaoNova('../sw.js', () => modo === 'editor');
+  });
 })();

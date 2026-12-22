@@ -143,7 +143,17 @@
     if (origem !== 'remoto') return;
     // chegou uma versão nova do diário aberto: a próxima tecla já parte dela, mesmo com o cursor num campo
     const r = est.d && !est.sujo && est.dId ? B.store.get('diarios', est.dId) : null;
-    if (r && r.atualizado_em !== est.verD) { trocarDiario(Object.assign({ id: r.id, obraId: r.grupo }, copia(r.dados))); apoiarDiario(); }
+    if (r && r.atualizado_em !== est.verD) {
+      const podia = editavel(est.d);
+      trocarDiario(Object.assign({ id: r.id, obraId: r.grupo }, copia(r.dados))); apoiarDiario();
+      const p = Sis.rota().partes;
+      if (podia && !editavel(est.d) && Sis.rota().mod === 'rdo' && p[1] === 'd' && p[2] === est.dId) {
+        // aprovado ou enviado em outro aparelho com o cursor num campo daqui: fecha a edição já, para ninguém digitar o que não vai valer
+        _redesenhar = false; Sis.desenhar(true);
+        ui.toast(est.d.status === 'aprovado' ? 'Este diário foi aprovado agora. A edição foi fechada.' : 'Este diário foi enviado para aprovação em outro aparelho.');
+        return;
+      }
+    }
     redesenhar();
   });
   B.ouvirEstado(pintarSync);
@@ -534,7 +544,7 @@
     const aviso = d.status === 'revisao'
       ? `<div class="r-aviso r-rev">${icone('relogio')}<span><b>Enviado por ${esc((d.elaborador && d.elaborador.nome) || 'engenharia')}${d.elaborador && d.elaborador.em ? ' em ' + R.dataHora(d.elaborador.em) : ''}.</b> Confira, ajuste se precisar e aprove. Se faltar algo, devolva para ajuste.</span><button class="btn sm" data-a="rdo-devolver">${icone('esq')}Devolver para ajuste</button></div>`
       : d.devolucao && ehEng() ? `<div class="r-aviso r-dev">${icone('info')}<span><b>Devolvido para ajuste${d.devolucao.nome ? ' por ' + esc(d.devolucao.nome) : ''} em ${R.dataHora(d.devolucao.em)}.</b> ${esc(d.devolucao.obs || '')}</span></div>`
-      : outro && ehMaster() ? `<p class="small muted r-outro">Rascunho de ${esc(outro)}. Se vocês editarem ao mesmo tempo, vale a última gravação.</p>` : '';
+      : outro && ehMaster() ? `<p class="small muted r-outro">Rascunho de ${esc(outro)}. Vocês podem editar ao mesmo tempo: o sistema junta as mudanças (no mesmo campo, vale a última).</p>` : '';
     el.innerHTML = `<div class="r-ed">${topo}${syncHTML()}${aviso}
       <section class="card"><div class="hd"><h3>Dia</h3></div><div class="bd grid2">
         <label class="f"><span>Data</span><input class="inp" type="date" data-d="data" value="${esc(d.data)}"></label>

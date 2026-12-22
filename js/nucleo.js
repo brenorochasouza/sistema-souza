@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.45';
+  const VERSAO = '1.4.46';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -1215,7 +1215,7 @@ window.Sis = (function () {
       <p class="tiny muted" style="text-align:center">Versão ${VERSAO}</p>
     </div></div>`;
     $('#form-login').addEventListener('submit', async () => {
-      const b = $('#lg-entrar'); b.disabled = true;
+      const b = $('#lg-entrar'); b.disabled = true; b.textContent = 'Entrando…';
       try {
         if (precisaProjeto) {
           const url = $('#lg-url').value.trim().replace(/\/+$/, ''), chave = $('#lg-chave').value.trim();
@@ -1225,8 +1225,10 @@ window.Sis = (function () {
         }
         const login = $('#lg-email').value.trim(), senha = $('#lg-senha').value;
         if (!login || !senha) throw new Error(login ? 'Informe a senha.' : 'Informe o usuário ou o e-mail.');
+        if (!login.includes('@') && !window.RDOB) await carregado; // o resto do sistema ainda está baixando
         if (!login.includes('@') && window.RDOB) { await entrarPortal(login, senha); return; }
         await entrar(login, senha);
+        await carregado;
         await conectarRdo(login, senha);
         await abrirSistema();
       } catch (e) {
@@ -1246,7 +1248,22 @@ window.Sis = (function () {
     sync.agora();
     setTimeout(() => { if (window.SisBackup) window.SisBackup.automatico(); }, 4000);
   }
+  /* Primeira visita neste aparelho: o login aparece assim que o núcleo chega,
+     e o resto do sistema termina de baixar enquanto a pessoa digita. */
+  let tudoPronto, iniciou = false, adiantado = false;
+  const carregado = new Promise((ok) => { tudoPronto = ok; });
+  async function adiantarLogin() {
+    const c = window.SOUZA_CONFIG || {};
+    if (!c.supabaseUrl || !c.supabaseChave || !window.indexedDB || !indexedDB.databases) return;
+    const bancos = await indexedDB.databases().catch(() => null);
+    if (!bancos || iniciou || bancos.some((b) => /^souza-/.test(b.name || ''))) return; // aparelho conhecido: iniciar() decide para onde vai
+    S.sb = { url: c.supabaseUrl.replace(/\/+$/, ''), chave: c.supabaseChave };
+    adiantado = true;
+    telaLogin();
+  }
   async function iniciar() {
+    iniciou = true; tudoPronto();
+    if (adiantado) return; // o login já está na tela
     const c = window.SOUZA_CONFIG || {};
     S.sb = c.supabaseUrl && c.supabaseChave ? { url: c.supabaseUrl.replace(/\/+$/, ''), chave: c.supabaseChave } : (await kv.get('supabase')) || null;
     S.sessao = (await kv.get('sessao')) || null;
@@ -1292,11 +1309,11 @@ window.Sis = (function () {
     location.reload();
   }
   /** Registra a cópia do sistema no aparelho e avisa quando sai uma versão nova, sem precisar fechar e abrir. */
-  function versaoNova(arquivo) {
+  function versaoNova(arquivo, mostrar = () => true) {
     const sw = navigator.serviceWorker, tinha = !!sw.controller;
     let avisou = false;
     sw.addEventListener('controllerchange', async () => {
-      if (!tinha || avisou) return; // primeira instalação neste aparelho
+      if (!tinha || avisou || !mostrar()) return; // primeira instalação neste aparelho
       // a página já veio na versão nova (abriu com internet): não há o que atualizar
       const maior = (x, y) => { const p = x.split('.').map(Number), q = y.split('.').map(Number); for (let i = 0; i < 3; i++) if ((p[i] || 0) !== (q[i] || 0)) return (p[i] || 0) > (q[i] || 0); return false; };
       const ks = await caches.keys().catch(() => []);
@@ -1312,6 +1329,7 @@ window.Sis = (function () {
       document.body.appendChild(b);
     });
     sw.register(arquivo).then((r) => {
+      if (!r) return; // navegador que não guarda a cópia
       let ultima = Date.now();
       const conferir = () => { if (document.visibilityState === 'visible' && navigator.onLine && Date.now() - ultima > 20 * 60000) { ultima = Date.now(); r.update().catch(() => {}); } };
       document.addEventListener('visibilitychange', conferir);
@@ -1385,7 +1403,7 @@ window.Sis = (function () {
     icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente, funcao, cadastro,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },
-    modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, buscadores, iniciar, versaoNova, conferirVersao, recarregar, anotarErro, diagnostico,
+    modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, buscadores, iniciar, adiantarLogin, versaoNova, conferirVersao, recarregar, anotarErro, diagnostico,
     rota: () => rotaAtual,
     /** Registra o aviso de outro banco no indicador de sincronização (estado() devolve null quando está tudo certo). */
     syncExtra(estado, acao) { syncExtra.estado = estado; syncExtra.acao = acao; atualizarIndicador(); },
