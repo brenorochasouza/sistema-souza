@@ -73,11 +73,16 @@
   const contratos = () => store.dados(T, 'contrato').sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')));
   const contrato = (id) => { const r = id && store.get(T, id); return r && r.tipo === 'contrato' ? Object.assign({ id: r.id }, r.dados) : null; };
   const doServico = (sid) => (Sis.ligacoes ? Sis.ligacoes.doServico(sid).contratos : contratos().filter((c) => c.sid === sid)).slice().sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))[0] || null;
+  /** Guarda a versão em que o editor se apoiou, para juntar com o que mudar em outro aparelho. */
+  function apoiar(ct) { const r = store.get(T, ct.id); est.ct = ct; est.verCt = r ? r.atualizado_em : null; est.baseCt = r ? JSON.parse(JSON.stringify(r.dados)) : null; }
   async function salvar(ct, texto) {
-    const { id, ...d } = ct;
+    let { id, ...d } = ct; // eslint-disable-line prefer-const
     if (texto != null) d.tz = await gz(texto);
+    const r = store.get(T, id), aberto = est.ct && est.ct.id === id;
+    if (aberto && r && est.baseCt && r.atualizado_em !== est.verCt) d = Sis.util.mesclar(est.baseCt, d, r.dados);
     d.mudouEm = new Date().toISOString();
     store.salvar(T, id, 'contrato', d, d.clienteId || null);
+    if (aberto) { const n = store.get(T, id); est.verCt = n.atualizado_em; est.baseCt = JSON.parse(JSON.stringify(n.dados)); }
   }
 
   const CD = Sis.cadastro;
@@ -416,8 +421,8 @@
     if (partes[0]) {
       const r = contrato(partes[0]);
       if (!r) { el.innerHTML = `<div class="empty">Contrato não encontrado. <a href="#/contratos">Voltar</a></div>`; return; }
-      if (est.id !== r.id) { est.id = r.id; est.ct = r; est.texto = null; est.salvo = true; est.falhou = false; ungz(r.tz).then((t) => { if (est.id === r.id) { est.texto = t; Sis.desenhar(true); } }).catch((e) => { Sis.anotarErro('Texto do contrato não abriu: ' + e.message); if (est.id === r.id) { est.falhou = true; Sis.desenhar(true); } }); }
-      else if (est.salvo) est.ct = r; // sem edição pendente: pega a versão do banco
+      if (est.id !== r.id) { est.id = r.id; apoiar(r); est.texto = null; est.salvo = true; est.falhou = false; ungz(r.tz).then((t) => { if (est.id === r.id) { est.texto = t; Sis.desenhar(true); } }).catch((e) => { Sis.anotarErro('Texto do contrato não abriu: ' + e.message); if (est.id === r.id) { est.falhou = true; Sis.desenhar(true); } }); }
+      else if (est.salvo) receberNova(r); // sem edição pendente: pega a versão do banco
       if (est.texto == null) { el.innerHTML = est.falhou ? `<div class="card"><div class="empty"><b>O texto deste contrato não abriu</b>Os dados (cliente, valor e parcelas) estão guardados. O texto pode ser montado de novo a partir do modelo.<p class="actions" style="justify-content:center;margin-top:14px"><a class="btn" href="#/contratos">Voltar</a><button class="btn primary" data-a="ct-remontar">Montar do modelo</button></p></div></div>` : '<div class="empty">Abrindo o contrato…</div>'; return; }
       el.innerHTML = telaEditor();
       ligarEditor(el, false);
@@ -450,13 +455,13 @@
     }, 220);
   }
   function agendarSalvar(el) {
-    est.salvo = false;
+    est.salvo = false; est.rev = (est.rev || 0) + 1;
     const q = $('[data-q=salvo]', el); if (q) q.textContent = 'Salvando…';
     clearTimeout(est.tSalvar);
     est.tSalvar = setTimeout(async () => {
-      const ct = est.ct; if (!ct) return;
+      const ct = est.ct, rev = est.rev; if (!ct) return;
       await salvar(ct, est.texto);
-      if (est.ct === ct) { est.salvo = true; const s = $('[data-q=salvo]'); if (s) s.textContent = 'Salvo'; }
+      if (est.ct === ct && est.rev === rev) { est.salvo = true; const s = $('[data-q=salvo]'); if (s) s.textContent = 'Salvo'; }
     }, 700);
   }
   function ligarEditor(el, modeloTela) {
@@ -507,6 +512,13 @@
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') salvarAgora(); });
   window.addEventListener('pagehide', () => salvarAgora());
+  /** O contrato aberto mudou em outro aparelho: a próxima tecla já parte da versão nova. */
+  function receberNova(r) {
+    const g = store.get(T, r.id); if (!g || g.atualizado_em === est.verCt) { est.ct = r; return; }
+    const tz = est.ct && est.ct.tz; apoiar(r);
+    if (r.tz !== tz) ungz(r.tz).then((t) => { if (est.id === r.id && est.salvo && t !== est.texto) { est.texto = t; Sis.desenhar(true); } }).catch(() => {});
+  }
+  store.ouvir(({ origem }) => { if (origem === 'remoto' && est.ct && est.id && est.salvo) { const r = contrato(est.id); if (r) receberNova(r); } });
   function mudarLista(lista, fn) { if (!est.ct || travado()) return; fn(est.ct[lista] = est.ct[lista] || []); est.salvo = false; salvarAgora().then(() => Sis.desenhar(true)); }
 
   /* ---------------- ações ---------------- */

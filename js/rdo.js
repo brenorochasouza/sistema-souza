@@ -139,7 +139,13 @@
     _redesenhar = false; Sis.desenhar(true);
   }
   document.addEventListener('focusout', () => setTimeout(() => { if (_redesenhar && !ui.modalAberto() && !digitando()) { _redesenhar = false; if (Sis.rota().mod === 'rdo') Sis.desenhar(true); } }, 60));
-  B.store.ouvir((origem) => { if (origem === 'remoto') redesenhar(); });
+  B.store.ouvir((origem) => {
+    if (origem !== 'remoto') return;
+    // chegou uma versão nova do diário aberto: a próxima tecla já parte dela, mesmo com o cursor num campo
+    const r = est.d && !est.sujo && est.dId ? B.store.get('diarios', est.dId) : null;
+    if (r && r.atualizado_em !== est.verD) { trocarDiario(Object.assign({ id: r.id, obraId: r.grupo }, copia(r.dados))); apoiarDiario(); }
+    redesenhar();
+  });
   B.ouvirEstado(pintarSync);
   // sessão do Diário expirada aparece no indicador geral (vale para Fiscalização, Área do cliente e Assinar PDF)
   if (Sis.syncExtra) {
@@ -439,9 +445,16 @@
     clearTimeout(est.timer); est.timer = null;
     if (!est.sujo || !est.d) return;
     est.sujo = false;
-    gravarDiario(est.d);
+    // o mesmo diário mudou em outro aparelho enquanto este editava: ficam as duas mudanças
+    const r = B.store.get('diarios', est.d.id);
+    if (r && est.baseD && est.baseD.id === r.id && r.atualizado_em !== est.verD) { const meu = copia(est.d), oid = est.d.obraId; delete meu.id; delete meu.obraId; trocarDiario(Object.assign({ id: r.id, obraId: oid }, copia(Sis.util.mesclar(est.baseD.dados, meu, r.dados)))); }
+    gravarDiario(est.d); apoiarDiario();
     const s = $('#rdo-salvo'); if (s) { s.textContent = 'Salvo'; s.className = 'o-salvo ok'; }
   }
+  /** Guarda a versão em que a edição se apoia. */
+  function apoiarDiario() { const r = est.d && B.store.get('diarios', est.d.id); est.verD = r ? r.atualizado_em : null; est.baseD = r ? { id: r.id, dados: copia(r.dados) } : null; }
+  /** Troca o conteúdo mantendo o mesmo objeto, que os campos da tela já usam. */
+  function trocarDiario(novo) { if (!est.d || est.d.id !== novo.id) { est.d = novo; return; } Object.keys(est.d).forEach((k) => { delete est.d[k]; }); Object.assign(est.d, novo); }
   /** Grava já a alteração feita por botão (clima, adicionar, tirar). */
   function salvarJa() { est.sujo = true; salvarAgora(); }
   window.addEventListener('beforeunload', salvarAgora);
@@ -451,8 +464,8 @@
     const r = B.store.get('diarios', id);
     if (!r) return null;
     const fresco = Object.assign({ id: r.id, obraId: r.grupo }, copia(r.dados));
-    if (est.dId !== id) { salvarAgora(); est.dId = id; est.d = fresco; est.servFoto = null; }
-    else if (!est.sujo) est.d = fresco;
+    if (est.dId !== id) { salvarAgora(); est.dId = id; est.d = fresco; est.servFoto = null; apoiarDiario(); }
+    else if (!est.sujo) { est.d = fresco; apoiarDiario(); }
     else {
       const rem = new Map((fresco.fotos || []).map((f) => [f.id, f]));
       est.d.fotos = (est.d.fotos || []).map((f) => { const x = rem.get(f.id); return x && x.drive && !f.drive ? Object.assign({}, f, { drive: x.drive }) : f; });

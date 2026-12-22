@@ -314,7 +314,7 @@
 
   /* ---------------- estado da tela ---------------- */
   const est = {
-    id: null, orc: null, ver: null, sujo: false, timer: null, salvo: 'ok',
+    id: null, orc: null, ver: null, base: null, sujo: false, timer: null, salvo: 'ok',
     desfazer: [], refazer: [], antes: null, recolhidas: new Set(),
     filtro: 'elaboracao', busca: '', abcTodos: false, cel: false, pintando: false,
   };
@@ -330,11 +330,11 @@
     const r = registro(id);
     if (!r) return null;
     if (est.id === id && est.orc) {
-      if (r.atualizado_em !== est.ver && !est.sujo) { est.orc = normalizar(Object.assign({ id }, copia(r.dados))); est.ver = r.atualizado_em; }
+      if (r.atualizado_em !== est.ver && !est.sujo) { est.orc = normalizar(Object.assign({ id }, copia(r.dados))); est.ver = r.atualizado_em; est.base = r.dados; }
       return est.orc;
     }
     salvarAgora();
-    est.id = id; est.orc = normalizar(Object.assign({ id }, copia(r.dados))); est.ver = r.atualizado_em;
+    est.id = id; est.orc = normalizar(Object.assign({ id }, copia(r.dados))); est.ver = r.atualizado_em; est.base = r.dados;
     est.desfazer = []; est.refazer = []; est.recolhidas = new Set(); est.abcTodos = false;
     return est.orc;
   }
@@ -350,14 +350,24 @@
   function salvarAgora() {
     clearTimeout(est.timer); est.timer = null;
     if (!est.sujo || !est.orc) return;
-    const o = est.orc;
-    if (!registro(o.id)) { est.sujo = false; return; }
-    const d = copia(o); delete d.id;
+    const o = est.orc, r = registro(o.id);
+    if (!r) { est.sujo = false; return; }
+    let d = copia(o); delete d.id;
+    // o mesmo orçamento mudou em outro aparelho enquanto você digitava: ficam as duas mudanças
+    if (r.atualizado_em !== est.ver && est.base) { d = copia(Sis.util.mesclar(est.base, d, r.dados)); est.orc = normalizar(Object.assign({ id: o.id }, copia(d))); }
     d.atualizadoEm = new Date().toISOString();
     store.salvar(T, o.id, 'orcamento', d, o.clienteId || null);
-    est.ver = store.mapa(T).get(o.id).atualizado_em;
+    const novo = store.mapa(T).get(o.id); est.ver = novo.atualizado_em; est.base = novo.dados;
     est.sujo = false; marcarSalvo('ok');
   }
+  // chegou uma versão nova do orçamento aberto: a próxima tecla já parte dela, mesmo com o cursor num campo
+  store.ouvir(({ origem }) => {
+    if (origem !== 'remoto' || !est.orc || est.sujo || !est.id) return;
+    const r = registro(est.id);
+    if (!r || r.atualizado_em === est.ver) return;
+    est.orc = normalizar(Object.assign({ id: est.id }, copia(r.dados))); est.ver = r.atualizado_em; est.base = r.dados;
+    est.desfazer = []; est.refazer = []; atualizarBotoesHist(); // desfazer voltaria também o que veio do outro aparelho
+  });
   window.addEventListener('pagehide', salvarAgora);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') salvarAgora(); });
 

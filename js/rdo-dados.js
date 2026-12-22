@@ -55,8 +55,23 @@ window.RDOB = (function () {
   const mapas = {};
   TAB.forEach((t) => { mapas[t] = new Map(); });
   const pend = new Map();
+  const bases = new Map(); // "tabela|id" -> { em, dados, ex }: a versão do servidor em que a edição daqui se apoiou
   const ouvintes = new Set();
   let fila = Promise.resolve();
+  /** Grava no aparelho na ordem em que as coisas aconteceram. */
+  const naFila = (fn) => { const p = fila.then(fn); fila = p.catch(() => {}); return p; };
+  /** Antes de gravar por cima: a versão que está no aparelho é a última em comum com o servidor (ou a que outra janela já guardou). */
+  async function guardarBases(ks) {
+    if (!ks.length) return;
+    try {
+      const db = await idb();
+      const ler = (loja) => new Promise((ok, erro) => { const tx = db.transaction(loja, 'readonly'), st = tx.objectStore(loja), out = []; ks.forEach((k) => { const r = st.get(k); r.onsuccess = () => { if (r.result) out.push(r.result); }; }); tx.oncomplete = () => ok(out); tx.onerror = () => erro(tx.error); });
+      const [ps, rs] = await Promise.all([ler('pend'), ler('reg')]);
+      ps.forEach((p) => { if (p.base && pend.has(p.k) && !bases.has(p.k)) bases.set(p.k, p.base); });
+      const jaNaFila = new Set(ps.map((p) => p.k));
+      rs.forEach((r) => { if (pend.has(r.k) && !bases.has(r.k) && !jaNaFila.has(r.k)) bases.set(r.k, { em: r.atualizado_em, dados: r.dados, ex: !!r.excluido }); });
+    } catch (e) { /* sem a versão em comum, vale a mais nova */ }
+  }
   let versao = 0;
   const avisar = (origem) => { versao++; ouvintes.forEach((fn) => { try { fn(origem); } catch (e) { console.error(e); } }); };
   const cursores = {}; // até onde ESTA janela já baixou de cada tabela
@@ -92,15 +107,17 @@ window.RDOB = (function () {
     gravar(t, linhas, { silencioso = false } = {}) {
       if (!linhas.length) return;
       const agora = new Date().toISOString();
-      const regs = [];
+      const regs = [], novos = [];
       for (const l of linhas) {
-        const row = { id: String(l.id), tipo: l.tipo, grupo: l.grupo ?? null, dados: l.dados || {}, atualizado_em: l.atualizado_em || agora, excluido: !!l.excluido };
+        const row = { id: String(l.id), tipo: l.tipo, grupo: l.grupo ?? null, dados: l.dados || {}, atualizado_em: Sis.util.depoisDe(mapas[t].get(String(l.id)), l.atualizado_em || agora), excluido: !!l.excluido };
+        const k = t + '|' + row.id;
+        if (!pend.has(k)) { bases.delete(k); novos.push(k); }
         mapas[t].set(row.id, row);
-        pend.set(t + '|' + row.id, row.atualizado_em);
-        regs.push(Object.assign({ k: t + '|' + row.id, t }, row));
+        pend.set(k, row.atualizado_em);
+        regs.push(Object.assign({ k, t }, row));
       }
-      fila = fila.then(() => op('reg', 'readwrite', (s) => { regs.forEach((r) => s.put(r)); }))
-        .then(() => op('pend', 'readwrite', (s) => { regs.forEach((r) => s.put({ k: r.k, em: r.atualizado_em })); }))
+      fila = fila.then(() => guardarBases(novos)).then(() => op('reg', 'readwrite', (s) => { regs.forEach((r) => s.put(r)); }))
+        .then(() => op('pend', 'readwrite', (s) => { regs.forEach((r) => s.put({ k: r.k, em: r.atualizado_em, base: bases.get(r.k) || null })); }))
         .catch((e) => Sis.ui.toast('Não foi possível gravar no aparelho: ' + e.message, 'erro'));
       repassar(t, linhas.map((l) => mapas[t].get(String(l.id))));
       if (!silencioso) avisar('local'); else versao++;
@@ -125,7 +142,8 @@ window.RDOB = (function () {
       TAB.forEach((t) => mapas[t].clear());
       (regs || []).forEach((r) => { if (mapas[r.t]) mapas[r.t].set(r.id, { id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: r.excluido }); });
       pend.clear();
-      (pends || []).forEach((p) => pend.set(p.k, p.em));
+      bases.clear();
+      (pends || []).forEach((p) => { pend.set(p.k, p.em); if (p.base) bases.set(p.k, p.base); });
       carregado = true; versao++;
     },
     /** Todos os registros, para o backup (a senha da ponte do Drive não vai junto). */
@@ -150,11 +168,11 @@ window.RDOB = (function () {
     async adotarFila() {
       if (!carregado) return;
       const ps = (await op('pend', 'readonly', (s) => s.getAll()).catch(() => null)) || [];
-      ps.forEach((p) => { const i = p.k.indexOf('|'), t = p.k.slice(0, i), r = mapas[t] && mapas[t].get(p.k.slice(i + 1)); if (r && !pend.has(p.k) && r.atualizado_em === p.em) pend.set(p.k, p.em); });
+      ps.forEach((p) => { const i = p.k.indexOf('|'), t = p.k.slice(0, i), r = mapas[t] && mapas[t].get(p.k.slice(i + 1)); if (r && !pend.has(p.k) && r.atualizado_em === p.em) { pend.set(p.k, p.em); if (p.base) bases.set(p.k, p.base); } });
     },
     async limpar() {
       TAB.forEach((t) => { mapas[t].clear(); cursores[t] = null; });
-      pend.clear();
+      pend.clear(); bases.clear();
       await op('reg', 'readwrite', (s) => { s.clear(); });
       await op('pend', 'readwrite', (s) => { s.clear(); });
       for (const t of TAB) await kv.del('cursor:' + t);
@@ -370,13 +388,13 @@ window.RDOB = (function () {
       S.sincronizando = true; avisarEstado();
       try {
         await fila;
-        // um problema no envio não impede de receber o que os outros aparelhos mandaram
-        let recusa = null;
-        try { const l = await enviar(); if (l.length) recusa = `O banco recusou ${l.length === 1 ? 'um registro' : l.length + ' registros'}. O resto sincronizou. Motivo: ${String(l[0].motivo || '').split('\n')[0]}`; }
-        catch (e) { if (semConexao(e) || S.expirada || e.status === 404) throw e; recusa = e.message || String(e); }
+        // primeiro recebe (e junta o que mudou nos dois lados), depois envia. Um problema num lado não impede o outro
         const mudouEu = await atualizarEu();
         if (!perfil()) { S.erro = null; S.online = true; return; }
-        const mudou = (await baixar()) || mudouEu;
+        let recusa = null, mudou = mudouEu;
+        try { mudou = (await baixar()) || mudouEu; } catch (e) { if (semConexao(e) || S.expirada || e.status === 404 || !pend.size) throw e; recusa = e.message || String(e); }
+        try { const l = await enviar(); if (l.length) recusa = `O banco recusou ${l.length === 1 ? 'um registro' : l.length + ' registros'}. O resto sincronizou. Motivo: ${String(l[0].motivo || '').split('\n')[0]}`; }
+        catch (e) { if (semConexao(e) || S.expirada || e.status === 404) { if (mudou) avisar('remoto'); throw e; } recusa = e.message || String(e); }
         S.ultima = new Date(); S.erro = recusa; S.online = true; S.ausente = false;
         if (mudou) avisar('remoto');
       } catch (e) {
@@ -391,6 +409,7 @@ window.RDOB = (function () {
       fotos.processar();
     },
   };
+  const conflitos = new Map(); // quantas vezes seguidas a versão do banco mudou antes de a edição chegar
   /** Envia a fila. Devolve os registros que o banco recusou (continuam no aparelho e na fila). */
   async function enviar() {
     const recusados = [];
@@ -404,12 +423,23 @@ window.RDOB = (function () {
       const daFila = ids.map((id) => mapas[t].get(id)).filter(Boolean).map((r) => ({ id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: !!r.excluido }));
       for (const lote of Sis.util.emLotes(daFila, 100)) {
         let r;
-        try { r = await Sis.util.enviarLote(lote, (l) => req('/rest/v1/rpc/sincronizar_lote', { method: 'POST', json: { p_tabela: t, p_lote: l } })); S.falta.delete(t); }
-        catch (e) { if (faltaNoBanco(t, e)) { S.falta.add(t); break; } throw e; }
+        try {
+          // master: cada edição confere a versão do banco. Equipe (e muitas de uma vez): pela função do banco, que confere as permissões
+          const c = perfil() === 'master' && lote.length <= 20 ? await Sis.util.enviarConferindo(lote, (x) => ((conflitos.get(t + '|' + x.id) || 0) < 5 ? bases.get(t + '|' + x.id) : null), (q, corpo) => req(`/rest/v1/${t}?${q}`, { method: 'PATCH', json: corpo, headers: { Prefer: 'return=representation' } })) : { foi: [], resto: lote, mudou: [] };
+          r = c.resto.length ? await Sis.util.enviarLote(c.resto, (l) => req('/rest/v1/rpc/sincronizar_lote', { method: 'POST', json: { p_tabela: t, p_lote: l } })) : { foi: [], recusados: [] };
+          r.foi = c.foi.concat(r.foi); r.foi.forEach((x) => conflitos.delete(t + '|' + x.id));
+          c.mudou.forEach((x) => { const k = t + '|' + x.id; conflitos.set(k, (conflitos.get(k) || 0) + 1); S.deNovo = true; });
+          S.falta.delete(t);
+        } catch (e) { if (faltaNoBanco(t, e)) { S.falta.add(t); break; } throw e; }
         r.recusados.forEach((y) => recusados.push(y));
-        const ok = [];
-        for (const x of r.foi) { const k = t + '|' + x.id; if (pend.get(k) === x.atualizado_em) { pend.delete(k); ok.push(k); } }
-        await op('pend', 'readwrite', (s) => { ok.forEach((k) => s.delete(k)); });
+        const ok = [], seguem = [];
+        for (const x of r.foi) {
+          const k = t + '|' + x.id;
+          if (pend.get(k) === x.atualizado_em) { pend.delete(k); bases.delete(k); ok.push(k); }
+          // mudou de novo durante o envio: a edição nova se apoia na versão que acabou de subir
+          else if (pend.has(k)) { const bs = { em: x.atualizado_em, dados: JSON.parse(JSON.stringify(x.dados)), ex: x.excluido }; bases.set(k, bs); seguem.push({ k, base: bs }); }
+        }
+        await naFila(() => op('pend', 'readwrite', (s) => { ok.forEach((k) => { if (!pend.has(k)) s.delete(k); }); seguem.forEach((p) => { if (pend.has(p.k)) s.put(Object.assign({}, p, { em: pend.get(p.k) })); }); }));
       }
     }
     return recusados;
@@ -425,26 +455,46 @@ window.RDOB = (function () {
         let lista;
         try { lista = await req(`/rest/v1/${t}?select=id,tipo,grupo,dados,atualizado_em,excluido,servidor_em&servidor_em=gt.${encodeURIComponent(desde)}&order=servidor_em.asc,id.asc&limit=1000`); S.falta.delete(t); }
         catch (e) { if (faltaNoBanco(t, e)) { S.falta.add(t); break; } throw e; }
-        const salvar = [], limpos = [];
+        const salvar = [], limpos = [], juntos = [];
         for (const rem of lista) {
           if (!maior || Date.parse(rem.servidor_em) > Date.parse(maior)) maior = rem.servidor_em;
           const k = t + '|' + rem.id;
           const loc = mapas[t].get(rem.id);
           const tRem = Date.parse(rem.atualizado_em);
-          if (loc && pend.has(k) && Date.parse(loc.atualizado_em) > tRem) continue;
-          if (loc && Date.parse(loc.atualizado_em) === tRem && !!loc.excluido === !!rem.excluido && JSON.stringify(loc.dados) === JSON.stringify(rem.dados || {})) {
-            if (pend.has(k)) { pend.delete(k); limpos.push(k); }
+          if (loc && Date.parse(loc.atualizado_em) === tRem && !!loc.excluido === !!rem.excluido && Sis.util.igual(loc.dados, rem.dados || {})) {
+            if (pend.has(k)) { pend.delete(k); bases.delete(k); limpos.push(k); }
             continue;
+          }
+          if (loc && pend.has(k)) {
+            if (!bases.has(k)) await fila; // editado agora mesmo: espera a versão em comum
+            const bs = bases.get(k);
+            if (bs && Date.parse(bs.em) === tRem) continue; // lá não mudou nada: a edição daqui sobe em seguida
+            const fechado = t === 'diarios' && perfil() !== 'master' && (rem.dados || {}).status === 'aprovado'; // aprovado não aceita mais edição da equipe: vale o que está lá
+            if (bs && !bs.ex && !loc.excluido && !rem.excluido && !fechado) {
+              // o mesmo registro mudou aqui e em outro aparelho: junta as duas mudanças
+              const dados = Sis.util.mesclar(bs.dados, loc.dados, rem.dados || {});
+              if (!Sis.util.igual(dados, rem.dados || {})) {
+                const em = new Date(Math.max(Date.now(), tRem + 1, Date.parse(loc.atualizado_em) + 1)).toISOString(), base = { em: new Date(tRem).toISOString(), dados: JSON.parse(JSON.stringify(rem.dados || {})), ex: false };
+                const junto = { id: rem.id, tipo: loc.tipo, grupo: loc.grupo, dados, atualizado_em: em, excluido: false };
+                mapas[t].set(junto.id, junto); pend.set(k, em); bases.set(k, base);
+                salvar.push(Object.assign({ k, t }, junto)); juntos.push({ k, base }); mudou = true;
+                continue;
+              }
+            } else if (Date.parse(loc.atualizado_em) > tRem && !fechado) {
+              const base = { em: new Date(tRem).toISOString(), dados: JSON.parse(JSON.stringify(rem.dados || {})), ex: !!rem.excluido };
+              bases.set(k, base); juntos.push({ k, base });
+              continue;
+            }
           }
           const row = { id: rem.id, tipo: rem.tipo, grupo: rem.grupo, dados: rem.dados || {}, atualizado_em: new Date(tRem).toISOString(), excluido: !!rem.excluido };
           if (t === 'obras' && row.excluido && row.dados.apagada) apagadas.push(row.id);
           mapas[t].set(row.id, row);
           salvar.push(Object.assign({ k, t }, row));
-          if (pend.has(k)) { pend.delete(k); limpos.push(k); }
+          if (pend.has(k)) { pend.delete(k); bases.delete(k); limpos.push(k); }
           mudou = true;
         }
-        if (salvar.length) { await op('reg', 'readwrite', (s) => { salvar.forEach((r) => s.put(r)); }); repassar(t, salvar.map((r) => mapas[t].get(r.id)).filter(Boolean)); }
-        if (limpos.length) await op('pend', 'readwrite', (s) => { limpos.forEach((k) => s.delete(k)); });
+        if (salvar.length) { await naFila(() => op('reg', 'readwrite', (s) => { salvar.forEach((r) => { const m = mapas[t].get(r.id); if (m && m.atualizado_em === r.atualizado_em) s.put(r); }); })); repassar(t, salvar.map((r) => mapas[t].get(r.id)).filter(Boolean)); }
+        if (limpos.length || juntos.length) await naFila(() => op('pend', 'readwrite', (s) => { limpos.forEach((k) => { if (!pend.has(k)) s.delete(k); }); juntos.forEach((p) => { if (pend.has(p.k)) s.put(Object.assign({}, p, { em: pend.get(p.k) })); }); }));
         if (lista.length < 1000) break;
         desde = lista[lista.length - 1].servidor_em;
       }
