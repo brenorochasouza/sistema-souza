@@ -5,8 +5,9 @@
   base = "ponte"
   publish = "publico"
   command = "echo ponte"
-  # só publica de novo quando a ponte muda (o resto do repositório é o sistema, no GitHub Pages)
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../netlify.toml"
+  # Só publica de novo quando a ponte muda (o resto do repositório é o sistema, no GitHub Pages).
+  # Na primeira publicação as duas referências vêm iguais: nesse caso publica sempre.
+  ignore = "[ -n \"$CACHED_COMMIT_REF\" ] && [ \"$CACHED_COMMIT_REF\" != \"$COMMIT_REF\" ] && git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../netlify.toml"
 
 [functions]
   directory = "funcoes"

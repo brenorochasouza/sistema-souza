@@ -1,5 +1,5 @@
 // Notas e boletos da Souza Engenharia.
-// NFS-e pelo Emissor Nacional (Sefin Nacional, DPS v1.01 assinada com o e-CNPJ A1) e
+// NFS-e pelo Emissor Nacional (Sefin Nacional, DPS 1.02 assinada com o e-CNPJ A1) e
 // boleto com Pix pelo Banco Inter (API Cobrança v3).
 //
 // Roda como Edge Function "cobranca" no Supabase do sistema principal. Só o responsável usa:
@@ -14,8 +14,8 @@
 //   INTER_KEY            conteúdo do arquivo .key da aplicação
 //   INTER_CONTA          número da conta corrente (opcional se a aplicação tem uma só conta)
 //   INTER_AMBIENTE       producao ou sandbox (padrão: producao)
-//   PONTE_URL            endereço da ponte da NFS-e na Netlify (ex.: https://souza-ponte.netlify.app/sefin)
-//   PONTE_CHAVE          a mesma chave do segredo PONTE_CHAVE da Netlify (32 letras ou mais)
+//   PONTE_URL            endereço do projeto da ponte na Netlify (ex.: https://souza-ponte.netlify.app)
+//   PONTE_CHAVE          (opcional) a mesma chave do segredo PONTE_CHAVE da Netlify; sem ela, a ponte confere o certificado
 //   NFSE_LEIAUTE         (opcional) "1.01" para emitir em produção no leiaute antigo; o padrão é 1.02 (NT 009)
 //   TLS_CA               (opcional) cadeia PEM extra para confiar no servidor, se algum usar AC própria
 
@@ -23,7 +23,7 @@
 import forge from "npm:node-forge@1.4.5";
 import { SignedXml } from "npm:xml-crypto@6.1.2";
 
-const VERSAO = "1.0.0";
+const VERSAO = "1.1.0"; // o sistema compara com esta para avisar que há código novo
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
 
 /* ------------------------------------------------------------------ respostas */
@@ -363,25 +363,38 @@ function errosSefin(j: unknown, status: number): string[] {
   return out;
 }
 
+/** Aceita o endereço da ponte do jeito que for colado: com ou sem https://, com ou sem /sefin. */
+function ponteUrl(): string {
+  const t = env("PONTE_URL").replace(/\s+/g, "");
+  if (!t) return "";
+  let u: URL;
+  try { u = new URL(/^https?:\/\//i.test(t) ? t : "https://" + t); } catch { throw new Falha("O segredo PONTE_URL não é um endereço válido. Cole o endereço do projeto da Netlify.", 500); }
+  if (u.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(u.hostname)) throw new Falha("O PONTE_URL precisa começar com https://", 500);
+  if (/(^|\.)app\.netlify\.com$/.test(u.hostname)) throw new Falha("O PONTE_URL está com o endereço do painel da Netlify. Use o endereço do projeto, que termina em .netlify.app.", 500);
+  return u.origin + "/sefin";
+}
+
 /** A conexão com a Sefin vai pela ponte da Netlify (Node), porque a Sefin renegocia o TLS para pedir o certificado. */
-async function pelaPonte(url: string, c: Cert, init: Init): Promise<Resp> {
-  const ponte = env("PONTE_URL"), chave = env("PONTE_CHAVE");
-  if (chave.length < 32) throw new Falha("Falta o segredo PONTE_CHAVE na função do Supabase (32 letras ou mais).", 500, { falta: ["PONTE_CHAVE"] });
+async function pelaPonte(ponte: string, url: string, c: Cert, init: Init): Promise<Resp> {
+  const chave = env("PONTE_CHAVE");
   let r: Response;
   try {
     r = await fetch(ponte, {
-      method: "POST", headers: { Authorization: `Bearer ${chave}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ url, method: init.method || "GET", headers: init.headers || {}, body: init.body || null, cert: c.cert, key: c.key, tempo: 9000 }),
-      signal: AbortSignal.timeout(25000),
+      method: "POST", redirect: "manual",
+      headers: { "Content-Type": "application/json", ...(chave ? { Authorization: `Bearer ${chave}` } : {}) },
+      body: JSON.stringify({ url, method: init.method || "GET", headers: init.headers || {}, body: init.body || null, cert: c.cert, key: c.key, tempo: 40000 }),
+      signal: AbortSignal.timeout(58000),
     });
   } catch (e) {
     throw new Falha(`A ponte da NFS-e não respondeu (${(e as Error).message}). Confira o PONTE_URL.`, 502);
   }
   const t = await r.text(), j = lerJson(t);
   if (r.ok && j && typeof j.status === "number") return { status: j.status, texto: String(j.texto ?? "") };
-  if (r.status === 502 && j && j.erro) throw new Falha(`Sem resposta da Sefin Nacional (pela ponte): ${j.erro}`, 502);
-  if (r.status === 404) throw new Falha("A ponte da NFS-e não foi encontrada: confira o PONTE_URL (termina em /sefin) e se o site da Netlify está publicado.", 502);
-  throw new Falha(`A ponte da NFS-e recusou: ${(j && j.erro) || `erro ${r.status}`}`, 502);
+  if (j && j.erro) throw new Falha(r.status === 502 ? `Sem resposta da Sefin Nacional: ${j.erro}` : `A ponte da NFS-e recusou: ${j.erro}`, 502);
+  if (r.status === 404) throw new Falha("A ponte não foi encontrada nesse endereço. Confira o PONTE_URL e se o projeto foi publicado na Netlify.", 502);
+  // sem JSON: página de login da Netlify na frente da ponte
+  if ([301, 302, 303, 307, 308, 401, 403].includes(r.status) || (r.ok && /<html/i.test(t))) throw new Falha('O projeto da ponte está privado na Netlify. Abra o projeto lá e clique em "Make public".', 502);
+  throw new Falha(`A ponte da NFS-e falhou (erro ${r.status}). Veja na Netlify se o projeto está publicado.`, 502);
 }
 
 async function sefin(amb: string, metodo: string, caminho: string, corpo?: unknown) {
@@ -389,13 +402,14 @@ async function sefin(amb: string, metodo: string, caminho: string, corpo?: unkno
   const url = sefinBase(amb) + caminho;
   const init: Init = { method: metodo, body: corpo ? JSON.stringify(corpo) : undefined, headers: { "Content-Type": "application/json", Accept: "application/json" } };
   let r: Resp;
-  if (env("PONTE_URL")) r = await pelaPonte(url, c, init);
+  const ponte = ponteUrl();
+  if (ponte) r = await pelaPonte(ponte, url, c, init);
   else {
     try {
       r = await https(url, c, init);
     } catch (e) {
       const m = (e as Error).message;
-      const dica = /reset|close_notify|closed/i.test(m) ? " A Sefin pede o certificado de um jeito que o Supabase não faz: configure a ponte da Netlify (PONTE_URL e PONTE_CHAVE)." : "";
+      const dica = /reset|close_notify|closed|HTTP\/1\.1/i.test(m) ? " Falta a ponte: publique o projeto na Netlify e ponha o endereço no segredo PONTE_URL." : "";
       throw new Falha(`Sem resposta da Sefin Nacional: ${m}.${dica}`, 502);
     }
   }
@@ -598,9 +612,8 @@ const ACOES: Record<string, (c: Corpo) => Promise<unknown>> = {
       try { await interToken(); out.inter = { ok: true, ambiente: env("INTER_AMBIENTE") || "producao" }; }
       catch (e) { out.interErro = (e as Error).message; falta.push(...(((e as Falha).extra || {}).falta as string[] || [])); }
     }
-    if (!env("PONTE_URL")) falta.push("PONTE_URL");
-    if (env("PONTE_CHAVE").length < 32) falta.push("PONTE_CHAVE");
-    if (out.certificado && c.sefin !== false) {
+    if (!env("PONTE_URL")) { falta.push("PONTE_URL"); out.sefinErro = "Falta a ponte da nota fiscal: publique o projeto na Netlify e ponha o endereço no segredo PONTE_URL."; }
+    else if (out.certificado && c.sefin !== false) {
       try { out.sefin = await sefinTeste(String(c.ambiente || "homologacao")); }
       catch (e) { out.sefinErro = (e as Error).message; }
     }

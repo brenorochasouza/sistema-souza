@@ -1,1 +1,33 @@
-<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Ponte</title><p>Ponte da NFS-e da Souza Engenharia.</p>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Ponte da NFS-e</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;color:#2a241c;background:#f6f5f3;margin:0;padding:32px 16px}
+main{max-width:520px;margin:0 auto;background:#fff;border:1px solid #e6e2dc;border-radius:14px;padding:22px}
+h1{font-size:20px;margin:0 0 6px}p{margin:0 0 14px}
+code{display:block;padding:12px;border-radius:10px;background:#f1efeb;font-size:14px;word-break:break-all}
+button{margin-top:12px;min-height:44px;padding:10px 18px;border:0;border-radius:10px;background:#c43e50;color:#fff;font:inherit;font-weight:600}
+.ok{color:#1f7a4d;font-weight:600}.erro{color:#b3261e;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Ponte da NFS-e</h1>
+<p id="st">Conferindo…</p>
+<p>Endereço para o segredo PONTE_URL do Supabase:</p>
+<code id="url"></code>
+<button id="b" type="button">Copiar endereço</button>
+</main>
+<script>
+var u = location.origin + '/sefin', st = document.getElementById('st'), b = document.getElementById('b');
+document.getElementById('url').textContent = u;
+b.onclick = function () { navigator.clipboard.writeText(u).then(function () { b.textContent = 'Copiado'; }); };
+fetch('/sefin').then(function (r) { return r.json(); }).then(function (j) { st.className = 'ok'; st.textContent = j.ok ? 'No ar e pronta para usar.' : 'Resposta inesperada.'; })
+  .catch(function () { st.className = 'erro'; st.textContent = 'A página abriu, mas a função não respondeu. Publique de novo na Netlify.'; });
+</script>
+</body>
+</html>
