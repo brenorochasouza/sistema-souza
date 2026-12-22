@@ -2529,6 +2529,8 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
 .cb-teste .ic{width:18px;height:18px;flex:none;margin-top:1px}
 .cb-teste .bom{color:var(--ok)}
 .cb-teste .ruim{color:var(--over)}
+.cb-passo{margin:0 0 12px;padding:12px 14px;border:1px solid var(--brand-soft,#f3d3d8);border-left:4px solid var(--brand);border-radius:10px;background:var(--card,#fff)}
+.cb-passo p{margin:4px 0 10px;font-size:14px}
 .cb-prep{margin-top:6px}
 .cb-prep summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
 .cb-parc{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0}

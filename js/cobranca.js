@@ -706,7 +706,13 @@
     const srv = (s, i) => `<div class="cb-srv" data-i="${i}"><input class="inp" data-k="nome" value="${esc(s.nome)}" placeholder="Nome do serviço"><input class="inp" data-k="cTribNac" value="${esc(s.cTribNac)}" placeholder="Cód. nacional (6 números)" inputmode="numeric" maxlength="6">
       <input class="inp" data-k="cNBS" value="${esc(s.cNBS || '')}" placeholder="NBS (9 números, opcional)" inputmode="numeric" maxlength="9"><input class="inp cb-srv-d" data-k="descricao" value="${esc(s.descricao || '')}" placeholder="Início da descrição na nota">
       <label class="chk"><input type="checkbox" data-k="obra" ${s.obra ? 'checked' : ''}><span>Pede o endereço da obra</span></label>${bti('cb-srv-tirar', 'lixo', 'Tirar este serviço', `data-i="${i}"`)}</div>`;
-    return `<section class="card"><div class="hd"><div><h3>Emissor da nota</h3><p>Simples Nacional, NFS-e pelo Emissor Nacional (Salvador obriga desde 01/11/2026).</p></div></div><div class="bd" data-q="emissor">
+    return `<section class="card"><div class="hd"><div><h3>Certificado e conexão</h3><p>O certificado e as chaves do banco ficam só nos segredos da função do Supabase.</p></div><div class="actions"><button class="btn sm" data-a="cb-testar">${icone('atualizar')}Testar conexão</button></div></div>
+        <div class="bd"><div data-q="conexao">${t ? htmlTeste(t) + htmlProximo(t) : CONFERINDO}</div>
+          <details class="cb-prep" ${est.prepAberto ? 'open' : ''}><summary>Preparar o certificado e-CNPJ A1 para o Supabase</summary>
+            <p class="small">Escolha o arquivo .pfx e digite a senha. O arquivo é lido só neste aparelho: nada vai para o servidor. Sai o texto para colar no segredo <b>NFSE_PFX_B64</b>; a senha vai no segredo <b>NFSE_PFX_SENHA</b>.</p>
+            <div class="grid2"><label class="f"><span>Arquivo .pfx${est.pfxArq ? `: ${esc(est.pfxArq.name)}` : ''}</span><input class="inp" type="file" accept=".pfx,.p12" data-q="pfx"></label><label class="f"><span>Senha do certificado</span><input class="inp" type="password" data-q="pfxsenha" autocomplete="off"></label></div>
+            <div class="actions"><button class="btn sm" data-a="cb-pfx">Conferir e preparar</button></div><div data-q="pfxres">${est.pfxHtml || ''}</div></details></div></section>
+      <section class="card"><div class="hd"><div><h3>Emissor da nota</h3><p>Simples Nacional, NFS-e pelo Emissor Nacional (Salvador obriga desde 01/11/2026).</p></div></div><div class="bd" data-q="emissor">
         <div class="cb-amb"><label class="chk"><input type="radio" name="amb" value="homologacao" ${producao(c) ? '' : 'checked'}><span><b>Homologação</b> (teste, sem valor fiscal)</span></label>
           <label class="chk"><input type="radio" name="amb" value="producao" ${producao(c) ? 'checked' : ''}><span><b>Produção</b> (nota de verdade)</span></label></div>
         <div class="grid2"><label class="f req"><span>CNPJ</span><input class="inp" name="cnpj" inputmode="numeric" value="${esc(docFmt(e.cnpj))}"></label><label class="f"><span>Razão social</span><input class="inp" name="razao" value="${esc(e.razao)}"></label>
@@ -728,16 +734,7 @@
           <label class="f"><span>Vencimento padrão (dias)</span><input class="inp" name="prazo" inputmode="numeric" value="${esc(String(c.boleto.prazo))}"></label>
           <label class="f"><span>Baixa automática após vencer (dias)</span><input class="inp" name="diasAgenda" inputmode="numeric" value="${esc(String(c.boleto.diasAgenda))}"></label>
           <label class="f span2"><span>Mensagem no boleto</span><input class="inp" name="mensagem" maxlength="78" value="${esc(c.boleto.mensagem)}"></label></div></div></section>
-      <div class="actions cb-salvar"><button class="btn primary" data-a="cb-cfg-salvar">${icone('check')}Salvar configuração</button></div>
-      <section class="card"><div class="hd"><div><h3>Certificado e conexão</h3><p>O certificado e as chaves do banco ficam só nos segredos da função do Supabase.</p></div><div class="actions"><button class="btn sm" data-a="cb-testar">${icone('atualizar')}Testar conexão</button></div></div>
-        <div class="bd">${t ? htmlTeste(t) : ''}
-          <details class="cb-prep"><summary>Gerar a chave da ponte da NFS-e (PONTE_CHAVE)</summary>
-            <p class="small">A mesma chave vai em dois lugares: no segredo <b>PONTE_CHAVE</b> da Netlify e no segredo <b>PONTE_CHAVE</b> do Supabase. Ela não fica guardada aqui.</p>
-            <div class="actions"><button class="btn sm" data-a="cb-ponte-gerar">Gerar chave</button></div><div data-q="ponteres"></div></details>
-          <details class="cb-prep" ${est.prepAberto ? 'open' : ''}><summary>Preparar o certificado e-CNPJ A1 para o Supabase</summary>
-            <p class="small">Escolha o arquivo .pfx e digite a senha. O arquivo é lido só neste aparelho: nada vai para o servidor. Sai o texto para colar no segredo <b>NFSE_PFX_B64</b>; a senha vai no segredo <b>NFSE_PFX_SENHA</b>.</p>
-            <div class="grid2"><label class="f"><span>Arquivo .pfx${est.pfxArq ? `: ${esc(est.pfxArq.name)}` : ''}</span><input class="inp" type="file" accept=".pfx,.p12" data-q="pfx"></label><label class="f"><span>Senha do certificado</span><input class="inp" type="password" data-q="pfxsenha" autocomplete="off"></label></div>
-            <div class="actions"><button class="btn sm" data-a="cb-pfx">Conferir e preparar</button></div><div data-q="pfxres">${est.pfxHtml || ''}</div></details></div></section>`;
+      <div class="actions cb-salvar"><button class="btn primary" data-a="cb-cfg-salvar">${icone('check')}Salvar configuração</button></div>`;
   }
   function htmlTeste(t) {
     if (t.erro) return `<p class="cb-teste ruim">${icone('alerta')}${esc(t.erro)}</p>`;
@@ -745,7 +742,7 @@
       ${t.inter ? `<li class="bom">${icone('check')}Banco Inter conectado (${t.inter.ambiente === 'sandbox' ? 'sandbox, para teste' : 'produção'})</li>` : `<li class="ruim">${icone('alerta')}${esc(t.interErro || 'Banco Inter não configurado.')}</li>`}
       ${t.sefin ? `<li class="bom">${icone('check')}Sefin Nacional respondeu (${t.sefin.ambiente === 'producao' ? 'produção' : 'homologação'}, leiaute ${esc(t.sefin.leiaute)}): conexão e certificado aceitos</li>`
         : t.certificado ? `<li class="ruim">${icone('alerta')}${esc(t.sefinErro || 'Sefin Nacional sem resposta.')}</li>` : ''}
-      ${(t.falta || []).length ? `<li class="ruim">${icone('info')}Faltam os segredos: ${esc(t.falta.join(', '))}</li>` : ''}</ul>`;
+      </ul>`;
   }
 
   function render(el, partes, params = {}) {
@@ -768,6 +765,7 @@
     const m = $('[data-q=mes]', el);
     if (m) m.addEventListener('change', () => { if (m.value) { est.mes = m.value; render(el, partes, {}); } });
     if (est.aba === 'boletos' || est.aba === 'receber') sincronizarBoletos();
+    if (est.aba === 'config' && (!est.teste || est.testouEm < Date.now() - 4000 && pendente(est.teste))) testar();
   }
 
   /* ---------------- ações ---------------- */
@@ -822,19 +820,41 @@
     if (antes !== 'producao' && c.emissor.ambiente === 'producao' && !(await ui.confirmar({ titulo: 'Passar para produção?', msg: 'A partir daqui as notas valem de verdade. Faça isso depois de emitir e conferir uma nota de teste.', ok: 'Passar para produção' }))) return;
     salvarCfg(c); ui.toast('Configuração salva.'); Sis.desenhar(true);
   };
-  A['cb-ponte-gerar'] = () => {
-    const u = crypto.getRandomValues(new Uint8Array(36));
-    const k = btoa(String.fromCharCode(...u)).replace(/\+/g, '-').replace(/\//g, '_');
-    const o = $('[data-q=ponteres]'); if (!o) return;
-    o.innerHTML = `<label class="f"><span>Chave da ponte</span><input class="inp cb-cod" readonly data-q="pontechave" value="${esc(k)}"></label>
-      <div class="actions"><button class="btn sm primary" data-a="cb-ponte-copiar">${icone('copiar')}Copiar a chave</button></div>`;
-  };
-  A['cb-ponte-copiar'] = async () => { const t = $('[data-q=pontechave]'); try { await navigator.clipboard.writeText(t.value); ui.toast('Chave copiada. Cole na Netlify e no Supabase.'); } catch { t.select(); ui.toast('Selecionado: copie com Ctrl+C.'); } };
-  A['cb-testar'] = async (b) => {
-    b.disabled = true;
-    try { est.teste = await chamar('ping', { ambiente: cfg().emissor.ambiente }); } catch (e) { est.teste = { erro: e.message }; }
-    b.disabled = false; Sis.desenhar(true);
-  };
+  /** Confere a função, o certificado, o banco e a Sefin, e mostra o próximo passo. */
+  async function testar() {
+    if (est.testando) return;
+    est.testando = true;
+    try { est.teste = await chamar('ping', { ambiente: cfg().emissor.ambiente }); } catch (e) { est.teste = { erro: e.message, status: e.status }; }
+    est.testando = false; est.testouEm = Date.now();
+    const o = $('[data-q=conexao]'); if (o) o.innerHTML = htmlTeste(est.teste) + htmlProximo(est.teste); // só este bloco: o que estiver digitado continua na tela
+  }
+  A['cb-testar'] = async (b) => { b.disabled = true; const o = $('[data-q=conexao]'); if (o) o.innerHTML = CONFERINDO; await testar(); b.disabled = false; };
+  const pendente = (t) => !!t.erro || t.versao !== FUNCAO || !t.sefin || !t.inter || !!(t.falta || []).length;
+  // voltou do Supabase ou da Netlify: confere de novo sozinho
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || est.aba !== 'config' || !est.teste || !pendente(est.teste) || est.testouEm > Date.now() - 4000) return;
+    if (Sis.rota().mod === 'cobranca') testar();
+  });
+  /* Os passos de configuração ficam aqui na tela: o sistema mostra só o próximo, com o botão que leva até lá. */
+  const FUNCAO = '1.1.0'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
+  const CONFERINDO = '<p class="small muted">Conferindo a função, o certificado, o banco e a Sefin…</p>';
+  const painelSb = (c) => { const r = /^https:\/\/([a-z0-9]+)\.supabase\./.exec((window.SOUZA_CONFIG || {}).supabaseUrl || ''); return r ? `https://supabase.com/dashboard/project/${r[1]}/${c}` : 'https://supabase.com/dashboard'; };
+  let codigoFn = '';
+  async function lerCodigo() { if (!codigoFn) { const r = await fetch(`supabase/functions/cobranca/index.ts?t=${Date.now()}`, { cache: 'no-store' }); if (!r.ok) throw new Error('Não deu para ler o código agora.'); codigoFn = await r.text(); } return codigoFn; }
+  A['cb-fn-copiar'] = async () => { try { await navigator.clipboard.writeText(await lerCodigo()); ui.toast('Código copiado. No Supabase, apague o que estiver lá, cole e clique em Deploy.'); } catch (e) { ui.toast('Não deu para copiar aqui. Tente pelo computador.', 'erro'); } };
+  const ext = (u, r, pri) => `<a class="btn sm${pri ? ' primary' : ''}" href="${esc(u)}" target="_blank" rel="noopener">${icone('link')}${r}</a>`;
+  function htmlProximo(t) {
+    const falta = t.falta || [], passo = (tit, txt, bts) => `<div class="cb-passo"><b>Próximo passo: ${tit}</b><p>${txt}</p><div class="actions">${bts}</div></div>`;
+    const copiar = `<button class="btn sm primary" data-a="cb-fn-copiar">${icone('copiar')}Copiar o código</button>`;
+    if (t.erro && t.status === 404) { lerCodigo().catch(() => {}); return passo('publicar a função', 'No Supabase, crie uma função pelo editor com o nome exato <b>cobranca</b>, cole o código e clique em Deploy.', copiar + ext(painelSb('functions'), 'Abrir o Supabase')); }
+    if (t.erro) return '';
+    if (t.versao !== FUNCAO) { lerCodigo().catch(() => {}); return passo('atualizar a função no Supabase', 'Copie o código, abra a função, apague o que estiver lá, cole e clique em <b>Deploy</b>. Quando voltar para cá, o sistema confere sozinho.', copiar + ext(painelSb('functions/cobranca/code'), 'Abrir a função')); }
+    const outros = falta.filter((x) => x !== 'PONTE_URL');
+    if (outros.length) return passo('completar os segredos', `Cadastre no Supabase: <b>${esc(outros.join(', '))}</b>.`, ext(painelSb('functions/secrets'), 'Abrir os segredos', true));
+    if (falta.includes('PONTE_URL')) return passo('pôr o endereço da ponte', 'Abra o projeto da ponte na Netlify, copie o endereço que termina em .netlify.app e cadastre no Supabase com o nome <b>PONTE_URL</b>.', ext(painelSb('functions/secrets'), 'Abrir os segredos', true) + ext('https://app.netlify.com', 'Abrir a Netlify'));
+    if (t.sefin && !producao(cfg())) return passo('emitir uma nota de teste', 'Tudo ligado. Emita uma nota em homologação, confira, e só então mude para Produção aqui em cima.', `<button class="btn sm primary" data-a="cb-nova-nota">${icone('nota')}Nova nota</button>`);
+    return '';
+  }
   A['cb-pfx'] = async () => {
     const arq = (($('[data-q=pfx]') || {}).files || [])[0] || est.pfxArq, senha = ($('[data-q=pfxsenha]') || {}).value || '';
     const mostrar = (h) => { est.pfxHtml = h; const o = $('[data-q=pfxres]'); if (o) o.innerHTML = h; };
