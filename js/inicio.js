@@ -251,8 +251,11 @@
       a.nivel = 'info'; a.titulo = 'Sem internet'; a.detalhe = `${pl(i.pendentes, 'alteração guardada', 'alterações guardadas')} no aparelho. Sobem quando a conexão voltar`;
       a.corpo = `<div class="ini-fotos">${icone('nuvem')}<div class="ini-tx"><b>${pl(i.pendentes, 'alteração guardada', 'alterações guardadas')} neste aparelho</b><small>Sobem sozinhas quando a internet voltar.</small></div></div>`;
     } else {
-      const k = window.SisBackup ? SisBackup.situacao() : null;
-      if (k && k.tem && k.status !== 'ok' && (k.dias === null || k.dias >= 3)) {
+      const k = window.SisBackup ? SisBackup.situacao() : null, dif = Sis.verificador ? Sis.verificador.dinheiro() : 0;
+      if (dif) {
+        a.nivel = 'media'; a.titulo = pl(dif, 'diferença entre boletos e parcelas', 'diferenças entre boletos e parcelas'); a.detalhe = 'Boleto pago sem baixa, parcela recebida com boleto aberto e parecidos';
+        a.corpo = `<div class="ini-fotos">${icone('info')}<div class="ini-tx"><b>${esc(a.titulo)}</b><small>A verificação mostra cada uma, com o botão para acertar.</small></div><a class="btn sm" href="#/configuracoes/verificar">Ver</a></div>`;
+      } else if (k && k.tem && k.status !== 'ok' && (k.dias === null || k.dias >= 3)) {
         a.nivel = 'media'; a.titulo = k.dias === null ? 'O backup deste computador ainda não rodou' : `Backup parado há ${k.dias} dias`; a.detalhe = 'O navegador pede a sua permissão para gravar na pasta';
         a.corpo = `<div class="ini-fotos">${icone('pasta')}<div class="ini-tx"><b>${esc(a.titulo)}</b><small>Um clique libera a pasta e grava a cópia de hoje.</small></div><button class="btn sm" data-a="cfg-bkp">Fazer backup agora</button></div>`;
       }

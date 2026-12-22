@@ -129,6 +129,7 @@ window.RDOB = (function () {
       carregado = true; versao++;
     },
     /** Todos os registros, para o backup (a senha da ponte do Drive não vai junto). */
+    tamanhos: () => TAB.map((t) => { let bytes = 0, n = 0; mapas[t].forEach((r) => { bytes += JSON.stringify(r.dados || {}).length + 160; if (!r.excluido) n++; }); return { t, n, bytes }; }),
     exportar() {
       const tabelas = {};
       TAB.forEach((t) => { tabelas[t] = Array.from(mapas[t].values()).filter((r) => !r.excluido).map((r) => (r.id === ID_CONFIG && r.dados.ponte ? Object.assign({}, r, { dados: Object.assign({}, r.dados, { ponte: Object.assign({}, r.dados.ponte, { senha: '' }) }) }) : r)); });

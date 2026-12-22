@@ -846,7 +846,9 @@
   // na primeira sincronização completa da sessão, confere os pagamentos e as renovações uma vez
   let _primeira = false;
   B.ouvirEstado(() => { if (!_primeira && B.ultima() && Sis.sync.info().ultima) { _primeira = true; agendarFin(); } });
-  Sis.areaCliente = { sincronizarFinanceiro, sincronizarRenovacoes, servicosArea, artPendentes, oferecerDoContrato, servico, salvarServico, cliente, obrasRdo, htmlFinanceiro, htmlArvore, nomeTipo };
+  /** Liga um serviço da Área do cliente ao contrato da carteira e já copia os pagamentos. */
+  function ligarContrato(id, sid) { const s = servico(id), cs = Sis.comercial.servico(sid); if (!s || !cs) return; s.contratoId = sid; s.financeiro = finDe(cs); salvarServico(s); }
+  Sis.areaCliente = { ligarContrato, sincronizarFinanceiro, sincronizarRenovacoes, servicosArea, artPendentes, oferecerDoContrato, servico, salvarServico, cliente, obrasRdo, htmlFinanceiro, htmlArvore, nomeTipo };
   Sis.modulo({
     id: 'area', nome: 'Área do cliente', desc: 'Documentos e serviços dos clientes', icone: 'pasta', sistema: true,
     render,

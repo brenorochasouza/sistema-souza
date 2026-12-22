@@ -323,6 +323,37 @@ mark{background:none;color:var(--brand-700);font-weight:600}
 .sel-novo .actions{justify-content:flex-end}
 
 /* ---------- busca geral ---------- */
+/* verificar o sistema */
+.vs-intro{margin:0 0 14px}
+.vs{display:grid;gap:16px;max-width:980px}
+.vs-g .hd h3{display:flex;align-items:center;gap:9px}
+.vs-g .hd h3 .ic{width:18px;height:18px;color:var(--muted)}
+.vs-c{padding:12px 0 4px;border-top:1px solid var(--line-3)}
+.vs-c:first-child{border-top:0;padding-top:0}
+.vs-c>p{margin:3px 0 4px}
+.vs-ch{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.vs-ch b{font-weight:500}
+.vs-ch .btn{margin-left:auto}
+.vs-ac{display:flex;gap:6px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.vs-ok{display:flex;gap:9px;margin:12px 0 2px;font-size:13px;color:var(--muted)}
+.vs-ok .ic{flex:none;width:16px;height:16px;color:var(--ok,#2E7D5B);margin-top:2px}
+.vs-ok:first-child{margin-top:0}
+.vs-esp h4{display:flex;justify-content:space-between;margin:14px 0 6px;font-size:14px;font-weight:500}
+.vs-esp:first-child h4{margin-top:0}
+.vs-e{display:grid;grid-template-columns:1fr auto 74px;gap:3px 14px;align-items:baseline;padding:6px 0;font-size:13.5px}
+.vs-e small{color:var(--muted)}
+.vs-e b{text-align:right;font-weight:500}
+.vs-e i{grid-column:1/-1;height:3px;border-radius:3px;background:var(--brand);opacity:.55}
+.vs-limpa{display:flex;align-items:center;gap:14px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line-3)}
+.vs-limpa p{margin:0;flex:1}
+.vs-varios{display:grid}
+.vs-varios .chk{display:flex;align-items:flex-start;gap:10px;padding:9px 2px;margin:0;border-top:1px solid var(--line-3)}
+.vs-varios .chk:first-child{border-top:0}
+.vs-varios span{flex:1;min-width:0}
+.vs-varios b{display:block;font-weight:500}
+.vs-varios small{color:var(--muted);font-size:12.5px}
+.vs-varios em{font-style:normal;font-size:13px;color:var(--ink-2);text-align:right;max-width:42%}
+@media (max-width:640px){.vs-l{flex-wrap:wrap}.vs-l .ini-tx{flex-basis:100%}.vs-ac{justify-content:flex-start}.vs-limpa{flex-direction:column;align-items:flex-start}}
 /* busca em qualquer tela */
 .busca{width:300px}
 .busca button{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:8px 12px;border:1px solid var(--line-2);border-radius:10px;background:#fff;color:var(--muted);font:inherit;font-size:14px;text-align:left;cursor:pointer}

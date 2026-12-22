@@ -41,6 +41,7 @@
   const IR = [
     ['Cadastro de clientes', 'clientes', 'lista', '#/clientes/cadastro'],
     ['Tarefas', 'check', 'a fazer pendencias', '#/agenda/tarefas'],
+    ['Verificar o sistema', 'check', 'conferir integracao repetidos duplicados espaco supabase', '#/configuracoes/verificar'],
     ['Configurações', 'config', 'backup conta senha ia chave sincronizacao', '#/configuracoes'],
   ];
   const destinos = () => Sis.modulos.filter((m) => m.sistema).map((m) => [m.nome, m.icone, m.desc || '', '#/' + m.id]).concat(IR);

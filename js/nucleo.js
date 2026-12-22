@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.41';
+  const VERSAO = '1.4.42';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -247,6 +247,21 @@ window.Sis = (function () {
       for (const t of TABELAS) await kv.del('cursor:' + t);
     },
     /** Todos os registros, para backup. */
+    /** Quanto cada tabela ocupa, aproximadamente (com os excluídos). */
+    tamanhos: () => TABELAS.map((t) => { let bytes = 0, n = 0; mapas[t].forEach((r) => { bytes += JSON.stringify(r.dados || {}).length + 160; if (!r.excluido) n++; }); return { t, n, bytes }; }),
+    /** Registros excluídos há mais de `dias` que ainda guardam o conteúdo no Supabase. */
+    excluidosAntigos(dias) {
+      const lim = Date.now() - dias * 86400000, ids = []; let bytes = 0;
+      TABELAS.forEach((t) => mapas[t].forEach((r) => { if (r.excluido && r.atualizado_em && Date.parse(r.atualizado_em) < lim && r.dados && Object.keys(r.dados).length) { ids.push([t, r.id]); bytes += JSON.stringify(r.dados).length; } }));
+      return { n: ids.length, bytes, ids };
+    },
+    /** Apaga o conteúdo desses excluídos. A marca de excluído fica, para os outros aparelhos saberem. */
+    esvaziar(ids) {
+      TABELAS.forEach((t) => {
+        const l = ids.filter((x) => x[0] === t).map((x) => mapas[t].get(x[1])).filter((r) => r && r.excluido);
+        if (l.length) store.gravar(t, l.map((r) => ({ id: r.id, tipo: r.tipo, grupo: r.grupo, dados: {}, excluido: true })));
+      });
+    },
     exportar() {
       const tabelas = {};
       TABELAS.forEach((t) => { tabelas[t] = Array.from(mapas[t].values()).filter((r) => !r.excluido); });

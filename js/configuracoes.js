@@ -108,6 +108,7 @@
     el.innerHTML = `<div class="pagehead"><div><h1>Sistemas</h1><p>Todos os sistemas integrados da Souza Engenharia</p></div></div>
       <div class="tiles">
         ${mods.map((m) => `<a class="tile" href="#/${m.id}"><span class="moldura">${icone(m.icone)}</span><span><b>${esc(m.nome)}</b><small>${esc(m.desc || '')}</small></span></a>`).join('')}
+        <a class="tile" href="#/configuracoes/verificar"><span class="moldura">${icone('check')}</span><span><b>Verificar o sistema</b><small>Confere os módulos entre si</small></span></a>
         <a class="tile" href="#/configuracoes"><span class="moldura">${icone('config')}</span><span><b>Configurações</b><small>Conta, backup e dados</small></span></a>
         <div class="tile vago"><span class="moldura">${icone('mais')}</span><span><b class="muted">Próximo sistema</b><small>Entra aqui quando for criado</small></span></div>
       </div>
@@ -150,6 +151,7 @@
           <p class="small muted">Tudo fica guardado no aparelho e no Supabase. Sem internet, o que você lança fica na fila e sobe sozinho quando a conexão volta.</p>
           <div class="actions"><button class="btn primary" data-a="cfg-sync">${icone('nuvem')}Sincronizar agora</button><button class="btn" data-a="cfg-sair">${icone('sair')}Sair da conta</button></div>
         </div></div>
+        ${Sis.verificador ? `<div class="card"><div class="hd"><div><h3>Verificar o sistema</h3><p>Compara os módulos uns com os outros: boletos e parcelas, orçamentos e contratos, obras, Área do cliente e clientes repetidos. Você decide o que acertar.</p></div></div><div class="bd"><div class="actions"><a class="btn" href="#/configuracoes/verificar">${icone('check')}Abrir a verificação</a></div></div></div>` : ''}
         <div class="card"><div class="hd"><div><h3>Backup</h3><p>Dois arquivos: o sistema (agenda, clientes, orçamentos, contratos, notas e obras) e o Diário de obra (diários, Área do cliente e Fiscalização). As fotos já ficam no seu Drive.</p></div></div><div class="bd">
           ${FS_OK && !celular ? `<dl class="kv"><dt>Pasta</dt><dd>${B.pasta ? `<b>${esc(B.pasta.name)}</b>` : 'Não escolhida'}</dd><dt>Último backup</dt><dd>${B.ultimo ? B.ultimo.toLocaleString('pt-BR') : '-'}</dd>
             ${B.status === 'permissao' ? '<dt>Situação</dt><dd>Aguardando você liberar a pasta nesta sessão</dd>' : ''}</dl>
@@ -187,5 +189,5 @@
   A['cfg-ia-remover'] = () => { kvLocal.set('ia-chave', ''); ui.toast('Chave removida.'); Sis.desenhar(true); };
 
   Sis.modulo({ id: 'sistemas', nome: 'Sistemas', icone: 'sistemas', sistema: false, render: renderSistemas });
-  Sis.modulo({ id: 'configuracoes', nome: 'Configurações', icone: 'config', sistema: false, render: (el) => { renderConfig(el); if (FS_OK && !B.pasta) carregarBackup().then(() => { if (B.pasta && Sis.rota().mod === 'configuracoes') renderConfig(el); }); } });
+  Sis.modulo({ id: 'configuracoes', nome: 'Configurações', icone: 'config', sistema: false, render: (el, partes) => { if (partes && partes[0] === 'verificar' && Sis.verificador) { Sis.verificador.render(el); return; } renderConfig(el); if (FS_OK && !B.pasta) carregarBackup().then(() => { if (B.pasta && Sis.rota().mod === 'configuracoes') renderConfig(el); }); } });
 })();
