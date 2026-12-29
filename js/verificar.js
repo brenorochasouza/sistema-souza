@@ -10,7 +10,7 @@
   const cfg = window.SOUZA_CONFIG || {};
   const BASE = String(cfg.rdoUrl || '').replace(/\/+$/, '');
   const CHAVE = cfg.rdoChave || '';
-  const LOGO = '../img/logo.png?v=1.4.48';
+  const LOGO = '../img/logo.png?v=1.4.49';
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ic = (p) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -60,6 +60,7 @@
       <section class="card"><div class="bd"><dl class="kv vf-kv">
         <dt>Documento</dt><dd>${esc(r.nome)}</dd>
         <dt>Páginas</dt><dd>${esc(r.paginas)} mais a folha de assinatura</dd>
+        ${r.pagAssin && r.paginas > 1 ? `<dt>Assinatura</dt><dd>Na página ${esc(r.pagAssin)}</dd>` : ''}
         <dt>Signatário</dt><dd>${esc([r.signatario, r.cargo].filter(Boolean).join(', '))}</dd>
         <dt>Registro</dt><dd>${esc(r.registro || '')}</dd>
         <dt>Data e hora</dt><dd>${esc(dataHora(r.em))}</dd>

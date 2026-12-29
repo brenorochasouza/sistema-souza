@@ -1,11 +1,12 @@
 'use strict';
 /* =========================================================
    Assinar PDF (só o master). Tudo acontece no aparelho:
-   rubrica em cada página, a assinatura na última (você arrasta
-   para o lugar), uma folha de assinatura no final com o código
-   de verificação, o QR code e o SHA-256 do original. O PDF
-   assinado vai para o seu Drive pela ponte; no banco fica só o
-   registro (tabela "portal", tipo "assinatura"), que a página
+   rubrica em cada página, a assinatura na página escolhida (a
+   última já vem marcada; quando ela é anexo, você troca) e uma
+   folha de assinatura no final com o código de verificação, o QR
+   code e o SHA-256 do original. O PDF assinado vai para o seu
+   Drive pela ponte; no banco fica só o registro (tabela
+   "portal", tipo "assinatura"), que a página
    pública /verificar mostra a partir do código.
    As imagens da assinatura e da rubrica ficam nas Configurações
    (as mesmas do Diário de obra).
@@ -27,7 +28,7 @@
     externo: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   });
   const CANTOS = [['id', 'Inferior direito'], ['ie', 'Inferior esquerdo'], ['sd', 'Superior direito']];
-  const est = { arq: null, bytes: null, nPag: 0, pos: null, larg: 50, rub: { todas: true, ultima: false, canto: 'id', larg: 16 }, ultimo: null, processando: false, dims: null };
+  const est = { arq: null, bytes: null, nPag: 0, pag: 0, pos: null, moveu: false, larg: 50, rub: { todas: true, naAssinada: false, canto: 'id', larg: 16 }, ultimo: null, processando: false, dims: null };
 
   /* ---------- bibliotecas (só quando o módulo abre) ---------- */
   let _libs = null;
@@ -137,6 +138,9 @@
     const [x, y] = r === 90 ? [W - dy, dx] : r === 180 ? [W - dx, H - dy] : r === 270 ? [dy, H - dx] : [dx, dy];
     return { x: cb.x + x, y: cb.y + y, rotate: PDFLib.degrees(r) };
   }
+  const dentro = (v, max) => Math.max(0, Math.min(max, v));
+  /** Onde a assinatura aparece antes de você arrastar: no meio, a dois terços da página. */
+  const posPadrao = (wPt) => ({ fx: (1 - est.larg * MM / wPt) / 2, fy: 0.68 });
   const imagem = (pg, emb, dx, dy, w, h) => pg.drawImage(emb, Object.assign(ponto(pg, dx, dy), { width: w, height: h }));
   const texto = (pg, t, dx, dy, o) => pg.drawText(t, Object.assign(ponto(pg, dx, dy), o));
 
@@ -166,7 +170,7 @@
     }
   }
 
-  /** Assina: rubricas, assinatura na última página e a folha de assinatura no final. */
+  /** Assina: rubricas, assinatura na página escolhida e a folha de assinatura no final. */
   async function assinar() {
     const { PDFDocument, rgb, StandardFonts } = window.PDFLib;
     const c = cfg(), r = c.responsavel;
@@ -182,10 +186,11 @@
     const f = await doc.embedFont(StandardFonts.Helvetica), fb = await doc.embedFont(StandardFonts.HelveticaBold), fm = await doc.embedFont(StandardFonts.Courier);
     const cinza = rgb(0.43, 0.41, 0.37), tinta = rgb(0.16, 0.14, 0.09), marca = rgb(0.77, 0.24, 0.31);
     const pags = doc.getPages(), n = pags.length;
+    const pagAssin = Math.min(Math.max(1, est.pag || n), n);
     const rotCod = `Cód. ${cod}`;
     pags.forEach((pg, i) => {
-      const v = vista(pg), ultima = i === n - 1, mg = 10 * MM;
-      const comRub = rub && est.rub.todas && (!ultima || est.rub.ultima);
+      const v = vista(pg), assinada = i === pagAssin - 1, mg = 10 * MM;
+      const comRub = rub && est.rub.todas && (!assinada || est.rub.naAssinada);
       const w = est.rub.larg * MM, h = rub ? w * rub.height / rub.width : 0;
       const dir = est.rub.canto !== 'ie', topo = est.rub.canto === 'sd';
       const x = dir ? v.Wd - mg - w : mg, y = topo ? v.Hd - mg - h : mg + 6;
@@ -194,10 +199,11 @@
       const tw = f.widthOfTextAtSize(rotCod, 6);
       texto(pg, rotCod, dir ? (comRub ? x + w : v.Wd - mg) - tw : x, comRub ? (topo ? y - 9 : y - 8) : (topo ? v.Hd - mg : mg), { size: 6, font: f, color: cinza });
     });
-    // assinatura na última página, onde você posicionou
-    const ul = pags[n - 1], vu = vista(ul);
-    const aw = est.larg * MM, ah = aw * ass.height / ass.width;
-    imagem(ul, ass, est.pos.fx * vu.Wd, vu.Hd - est.pos.fy * vu.Hd - ah, aw, ah);
+    // assinatura na página escolhida, onde você posicionou
+    const pa = pags[pagAssin - 1], va = vista(pa);
+    const aw = est.larg * MM, ah = aw * ass.height / ass.width, pos = est.pos || posPadrao(va.Wd);
+    const ax = dentro(pos.fx * va.Wd, va.Wd - aw), ay = dentro(pos.fy * va.Hd, va.Hd - ah);
+    imagem(pa, ass, ax, va.Hd - ay - ah, aw, ah);
 
     // folha de assinatura
     const fl = doc.addPage([595.28, 841.89]);
@@ -206,7 +212,7 @@
     try { const lg = await doc.embedPng(await baixarBytes(`${RAIZ}img/logo.png?v=${Sis.VERSAO}`)); const lw = 118, lh = lw * lg.height / lg.width; fl.drawImage(lg, { x: L, y: y - lh, width: lw, height: lh }); y -= lh + 26; }
     catch { y -= 10; }
     fl.drawText('Folha de assinatura', { x: L, y: y - 20, size: 20, font: fb, color: marca }); y -= 36;
-    linhas('Este documento foi assinado pelo responsável técnico indicado abaixo. Todas as páginas do documento trazem o código de verificação, e a última página traz a assinatura.', f, 10, larg)
+    linhas(`Este documento foi assinado pelo responsável técnico indicado abaixo. ${n === 1 ? 'A página traz a assinatura e o código de verificação.' : `Todas as páginas do documento trazem o código de verificação. A assinatura está na página ${pagAssin}.`}`, f, 10, larg)
       .forEach((t) => { fl.drawText(t, { x: L, y: y - 10, size: 10, font: f, color: cinza }); y -= 14; });
     y -= 14;
     fl.drawLine({ start: { x: L, y }, end: { x: Rx, y }, thickness: 0.6, color: rgb(0.85, 0.84, 0.81) }); y -= 18;
@@ -243,7 +249,7 @@
     doc.setProducer('Souza Engenharia · Assinatura de PDF');
     const saida = await doc.save();
     const hashAss = await sha256(saida);
-    return { saida, codigo, cod, hashOrig, hashAss, agora, n };
+    return { saida, codigo, cod, hashOrig, hashAss, agora, n, pagAssin };
   }
 
   /* ---------- telas ---------- */
@@ -252,11 +258,11 @@
   function telaInicial(el) {
     const c = cfg(), falta = [!c.assinatura && 'a imagem da sua assinatura', !c.rubrica && 'a imagem da rubrica'].filter(Boolean);
     const l = assinaturas();
-    el.innerHTML = `<div class="pagehead"><div><h1>Assinar PDF</h1><p>Rubrica em cada página, assinatura na última e a folha de assinatura com o código de verificação</p></div></div>
+    el.innerHTML = `<div class="pagehead"><div><h1>Assinar PDF</h1><p>Rubrica em cada página, assinatura na página que você escolher e a folha de assinatura com o código de verificação</p></div></div>
       ${falta.length ? `<a class="r-aviso" href="#/configuracoes">${icone('info')}<span>Falta ${falta.join(' e ')}. Envie em Configurações, no quadro "Assinatura e rubrica".</span></a>` : ''}
       <label class="card as-drop ${c.assinatura ? '' : 'off'}" data-q="as-drop">${icone('caneta')}<b>Escolher o PDF</b><span>ou arraste o arquivo para cá</span><input type="file" accept="application/pdf,.pdf" data-q="as-arq" hidden ${c.assinatura ? '' : 'disabled'}></label>
       <section class="card"><div class="hd"><div><h3>Documentos assinados</h3><p>O código de cada um abre a página de verificação, com o documento.</p></div></div><div class="bd">
-        ${l.length ? `<div class="as-lista">${l.map((d) => `<div class="as-it"><span class="as-it-ic">${icone('nota')}</span><span class="as-it-t"><b>${esc(d.nome)}</b><small>${esc(dataHora(new Date(d.em)))} · ${d.paginas} ${d.paginas === 1 ? 'página' : 'páginas'} · código ${esc(codigoFmt(d.codigo))}${d.drive ? '' : ' · sem cópia no Drive'}</small></span>
+        ${l.length ? `<div class="as-lista">${l.map((d) => `<div class="as-it"><span class="as-it-ic">${icone('nota')}</span><span class="as-it-t"><b>${esc(d.nome)}</b><small>${esc(dataHora(new Date(d.em)))} · ${d.paginas} ${d.paginas === 1 ? 'página' : 'páginas'}${d.pagAssin && d.pagAssin !== d.paginas ? `, assinatura na página ${d.pagAssin}` : ''} · código ${esc(codigoFmt(d.codigo))}${d.drive ? '' : ' · sem cópia no Drive'}</small></span>
             <span class="as-it-a">${d.drive ? `<a class="btn sm ghost" href="${esc(d.drive.url)}" target="_blank" rel="noopener">${icone('externo')}Abrir</a>` : ''}<button class="btn sm ghost" data-a="as-copiar" data-c="${esc(d.codigo)}">${icone('copiar2')}Link de verificação</button></span></div>`).join('')}</div>`
           : '<p class="small muted">Nenhum documento assinado ainda.</p>'}</div></section>`;
     const drop = $('[data-q=as-drop]', el), inp = $('[data-q=as-arq]', el);
@@ -272,8 +278,8 @@
       await libs();
       const bytes = await file.arrayBuffer();
       const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(bytes.slice(0)) }).promise;
-      est.arq = file; est.bytes = bytes; est.nPag = pdf.numPages; est.pdf = pdf; est.ultimo = null;
-      est.pos = null;
+      est.arq = file; est.bytes = bytes; est.nPag = pdf.numPages; est.pag = pdf.numPages; est.pdf = pdf; est.ultimo = null;
+      est.pos = null; est.moveu = false;
       location.hash = '#/assinar/documento';
     } catch (e) { ui.alerta({ titulo: 'Não consegui abrir este PDF', msg: /password/i.test(e.message || '') ? 'O PDF é protegido por senha. Tire a proteção e tente de novo.' : e.message }); }
   }
@@ -282,58 +288,134 @@
     if (!est.arq) { location.replace('#/assinar'); return; }
     const c = cfg();
     el.innerHTML = `<div class="ob-topo"><a class="btn icon" href="#/assinar" data-a="as-cancelar" aria-label="Voltar">${icone('esq')}</a>
-        <div class="tit"><b>${esc(est.arq.name)}</b><span>${est.nPag} ${est.nPag === 1 ? 'página' : 'páginas'} · arraste a assinatura para o lugar dela na última página</span></div></div>
+        <div class="tit"><b>${esc(est.arq.name)}</b><span>${est.nPag} ${est.nPag === 1 ? 'página' : 'páginas'} · ${est.nPag > 1 ? 'escolha a página e ' : ''}arraste a assinatura para o lugar dela</span></div></div>
       <div class="as-ed">
-        <section class="card as-folha-c"><div class="bd"><div class="as-folha" data-q="folha"><canvas data-q="cv"></canvas>
+        <section class="card as-folha-c"><div class="bd">
+          ${est.nPag > 1 ? `<div class="as-pag"><button class="btn icon" data-a="as-pag" data-p="-1" aria-label="Página anterior">${icone('esq')}</button>
+            <label>Página <input class="inp" data-q="pag" inputmode="numeric" autocomplete="off" aria-label="Página da assinatura"> de ${est.nPag}</label>
+            <button class="btn icon" data-a="as-pag" data-p="1" aria-label="Próxima página">${icone('dir')}</button></div>
+          <div class="as-nomes" data-q="nomes" hidden></div>` : ''}
+          <div class="as-folha" data-q="folha"><canvas data-q="cv"></canvas>
           <div class="as-box" data-q="box" role="slider" tabindex="0" aria-label="Posição da assinatura"><img src="${esc(c.assinatura)}" alt="Assinatura" draggable="false"></div>
           ${c.rubrica ? `<img class="as-rub-prev" data-q="rub" src="${esc(c.rubrica)}" alt="" hidden>` : ''}</div>
-          <p class="small muted" style="margin-top:8px">Última página (${est.nPag}). Arraste com o mouse ou com o dedo; no teclado, use as setas.</p></div></section>
+          <p class="small muted" style="margin-top:8px">Arraste a assinatura com o mouse ou com o dedo; no teclado, use as setas.</p></div></section>
         <section class="card as-op"><div class="hd"><h3>Assinatura</h3></div><div class="bd">
           <label class="f"><span>Largura da assinatura: <b data-q="larg-v">${est.larg} mm</b></span><input type="range" min="30" max="90" step="1" value="${est.larg}" data-q="larg"></label>
           <h4 class="as-sub">Rubrica</h4>
           ${c.rubrica ? `<label class="chk"><input type="checkbox" data-q="rub-todas" ${est.rub.todas ? 'checked' : ''}> <span>Rubricar todas as páginas</span></label>
-          <label class="chk"><input type="checkbox" data-q="rub-ultima" ${est.rub.ultima ? 'checked' : ''}> <span>Rubricar também a última (onde vai a assinatura)</span></label>
+          <label class="chk"><input type="checkbox" data-q="rub-assinada" ${est.rub.naAssinada ? 'checked' : ''}> <span>Rubricar também a página da assinatura</span></label>
           <label class="f" style="margin-top:8px"><span>Posição</span><select class="inp" data-q="rub-canto">${CANTOS.map(([k, n]) => `<option value="${k}" ${est.rub.canto === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
           <label class="f"><span>Largura da rubrica: <b data-q="rlarg-v">${est.rub.larg} mm</b></span><input type="range" min="10" max="30" step="1" value="${est.rub.larg}" data-q="rlarg"></label>`
           : '<p class="small muted">Sem imagem de rubrica. Envie em <a href="#/configuracoes">Configurações</a>.</p>'}
           <p class="as-nota">${icone('info')}<span>No final entra a folha de assinatura com o código de verificação, o QR code e a impressão digital do original. O código também vai em todas as páginas.</span></p>
+          ${est.nPag > 1 ? '<p class="as-onde" data-q="onde"></p>' : ''}
           <button class="btn primary grande" data-a="as-assinar" style="width:100%">${icone('caneta')}Assinar e baixar</button></div></section>
       </div>`;
-    desenharFolha(el);
+    mostrarPagina(el);
+    procurarNome(el);
+    const pag = $('[data-q=pag]', el);
+    if (pag) {
+      let espera = null;
+      pag.addEventListener('focus', () => pag.select());
+      pag.addEventListener('input', () => { clearTimeout(espera); const v = parseInt(pag.value, 10); if (v >= 1 && v <= est.nPag) espera = setTimeout(() => irPara(v), 450); });
+      pag.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pag.blur(); } });
+      pag.addEventListener('change', () => { clearTimeout(espera); irPara(parseInt(pag.value.replace(/\D/g, ''), 10) || est.pag); });
+    }
     const ligar = (q, fn, ev = 'input') => { const i = $(`[data-q=${q}]`, el); if (i) i.addEventListener(ev, () => { fn(i); posicionar(el); }); };
     ligar('larg', (i) => { est.larg = +i.value; $('[data-q=larg-v]', el).textContent = est.larg + ' mm'; });
     ligar('rlarg', (i) => { est.rub.larg = +i.value; $('[data-q=rlarg-v]', el).textContent = est.rub.larg + ' mm'; });
     ligar('rub-todas', (i) => { est.rub.todas = i.checked; }, 'change');
-    ligar('rub-ultima', (i) => { est.rub.ultima = i.checked; }, 'change');
+    ligar('rub-assinada', (i) => { est.rub.naAssinada = i.checked; }, 'change');
     ligar('rub-canto', (i) => { est.rub.canto = i.value; }, 'change');
     arrastar(el);
   }
-  /** Desenha a última página (pdf.js) do tamanho do quadro. */
-  async function desenharFolha(el) {
-    const pg = await est.pdf.getPage(est.nPag);
-    const folha = $('[data-q=folha]', el), cv = $('[data-q=cv]', el);
-    if (!folha || !cv) return;
-    const v1 = pg.getViewport({ scale: 1 });
-    const larg = Math.min(folha.clientWidth || 520, 620), esc1 = larg / v1.width, dpr = Math.min(2, window.devicePixelRatio || 1);
-    const vp = pg.getViewport({ scale: esc1 * dpr });
-    cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
-    cv.style.width = larg + 'px'; cv.style.height = Math.round(v1.height * esc1) + 'px';
-    folha.style.width = larg + 'px';
-    est.dims = { wPt: v1.width, hPt: v1.height, wPx: larg, hPx: v1.height * esc1 };
-    if (!est.pos) { const w = est.larg * MM / v1.width; est.pos = { fx: (1 - w) / 2, fy: 0.68 }; }
-    posicionar(el);
-    await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+  /** Troca a página que recebe a assinatura. */
+  function irPara(n) {
+    const el = document.querySelector('.as-ed'); if (!el || !est.pdf) return;
+    n = Math.min(Math.max(1, n), est.nPag);
+    const mudou = n !== est.pag;
+    est.pag = n;
+    mostrarPagina(el, mudou);
   }
+  function mostrarPagina(el, desenhar = true) {
+    const pag = $('[data-q=pag]', el);
+    if (pag) {
+      pag.value = est.pag;
+      $$('[data-a=as-pag][data-p]', el).forEach((b) => { b.disabled = +b.dataset.p < 0 ? est.pag <= 1 : est.pag >= est.nPag; });
+      $$('[data-a=as-pag][data-n]', el).forEach((b) => b.classList.toggle('on', +b.dataset.n === est.pag));
+      $('[data-q=onde]', el).innerHTML = `A assinatura vai na página <b>${est.pag}</b> de ${est.nPag}.`;
+    }
+    if (desenhar) desenharFolha(el);
+  }
+  /** Páginas em que o seu nome aparece: atalho para achar a da assinatura quando há anexos no final. */
+  async function procurarNome(el) {
+    const so = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const pdf = est.pdf, nome = so(String(cfg().responsavel.nome || '').replace(/^\s*(eng|arq|dr)\S*\s+/i, '')), achou = [];
+    if (nome.length < 6 || est.nPag < 2) return;
+    try {
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const t = await (await pdf.getPage(i)).getTextContent();
+        if (est.pdf !== pdf) return;
+        if (so(t.items.map((x) => x.str).join('')).includes(nome)) achou.push(i);
+        if (achou.length > 5) return; // está no cabeçalho ou no rodapé de todas: não ajuda
+      }
+    } catch { return; }
+    const q = $('[data-q=nomes]', el);
+    if (!q || !achou.length || (achou.length === 1 && achou[0] === est.nPag)) return;
+    q.innerHTML = `<span>Seu nome está ${achou.length === 1 ? 'na página' : 'nas páginas'}</span>${achou.map((n) => `<button class="btn sm" data-a="as-pag" data-n="${n}">${n}</button>`).join('')}`;
+    q.hidden = false;
+    mostrarPagina(el, false);
+  }
+  /** Desenha a página escolhida (pdf.js) do tamanho do quadro. A página de antes fica, apagada, até a nova estar pronta. */
+  let _vez = 0, _tarefa = null;
+  const cabe = (folha) => { const w = folha.style.width; folha.style.width = ''; const c = folha.clientWidth || 520; folha.style.width = w; return Math.min(c, 620); };
+  async function desenharFolha(el) {
+    const vez = ++_vez, folha = $('[data-q=folha]', el), cv = $('[data-q=cv]', el);
+    if (!folha || !cv) return;
+    folha.classList.add('trocando');
+    if (_tarefa) { _tarefa.cancel(); _tarefa = null; }
+    const pg = await est.pdf.getPage(est.pag);
+    if (vez !== _vez) return;
+    const v1 = pg.getViewport({ scale: 1 });
+    const larg = cabe(folha), esc1 = larg / v1.width, dpr = Math.min(2, window.devicePixelRatio || 1);
+    const vp = pg.getViewport({ scale: esc1 * dpr });
+    const ajustar = () => {
+      cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+      cv.style.width = larg + 'px'; cv.style.height = Math.round(v1.height * esc1) + 'px';
+      folha.style.width = larg + 'px';
+      est.dims = { wPt: v1.width, hPt: v1.height, wPx: larg, hPx: v1.height * esc1 };
+      if (!est.pos || !est.moveu) est.pos = posPadrao(v1.width); // depois de arrastar, o lugar vale também na outra página
+      posicionar(el);
+    };
+    if (!folha.dataset.pag) ajustar();
+    const tela = document.createElement('canvas'); tela.width = Math.round(vp.width); tela.height = Math.round(vp.height);
+    try { _tarefa = pg.render({ canvasContext: tela.getContext('2d'), viewport: vp }); await _tarefa.promise; } catch { /* trocou de página no meio, ou parte dela não desenha: fica o que deu */ }
+    if (vez !== _vez) return;
+    _tarefa = null;
+    ajustar();
+    cv.getContext('2d').drawImage(tela, 0, 0);
+    folha.dataset.pag = est.pag;
+    folha.classList.remove('trocando');
+  }
+  // girou o celular ou mudou a janela: a prévia acompanha, para a assinatura cair onde você está vendo
+  let _girou = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(_girou);
+    _girou = setTimeout(() => {
+      const el = document.querySelector('.as-ed'), folha = el && $('[data-q=folha]', el);
+      if (folha && est.pdf && est.dims && Math.abs(cabe(folha) - est.dims.wPx) > 4) desenharFolha(el);
+    }, 200);
+  });
   const alturaAss = () => { const img = $('[data-q=box] img'); const k = img && img.naturalWidth ? img.naturalHeight / img.naturalWidth : 0.4; return est.larg * MM * k; };
   function posicionar(el) {
-    const d = est.dims; if (!d) return;
+    const d = est.dims; if (!d || !est.pos) return;
     const box = $('[data-q=box]', el), w = est.larg * MM, h = alturaAss();
-    est.pos.fx = Math.max(0, Math.min(1 - w / d.wPt, est.pos.fx));
-    est.pos.fy = Math.max(0, Math.min(1 - h / d.hPt, est.pos.fy));
+    est.pos.fx = dentro(est.pos.fx, 1 - w / d.wPt);
+    est.pos.fy = dentro(est.pos.fy, 1 - h / d.hPt);
     Object.assign(box.style, { left: est.pos.fx * d.wPx + 'px', top: est.pos.fy * d.hPx + 'px', width: (w / d.wPt) * d.wPx + 'px', height: (h / d.hPt) * d.hPx + 'px' });
     const rub = $('[data-q=rub]', el);
     if (rub) {
-      rub.hidden = !(est.rub.todas && est.rub.ultima);
+      rub.hidden = !(est.rub.todas && est.rub.naAssinada);
       const rw = est.rub.larg * MM, rh = rub.naturalWidth ? rw * rub.naturalHeight / rub.naturalWidth : rw * 0.6, mg = 10 * MM;
       const dir = est.rub.canto !== 'ie', topo = est.rub.canto === 'sd';
       const x = dir ? d.wPt - mg - rw : mg, yTop = topo ? mg : d.hPt - mg - 6 - rh;
@@ -343,9 +425,10 @@
   function arrastar(el) {
     const box = $('[data-q=box]', el), folha = $('[data-q=folha]', el);
     let ini = null;
-    box.addEventListener('pointerdown', (e) => { e.preventDefault(); box.setPointerCapture(e.pointerId); ini = { x: e.clientX, y: e.clientY, fx: est.pos.fx, fy: est.pos.fy }; box.classList.add('movendo'); });
+    box.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!est.pos) return; box.setPointerCapture(e.pointerId); ini = { x: e.clientX, y: e.clientY, fx: est.pos.fx, fy: est.pos.fy }; box.classList.add('movendo'); });
     box.addEventListener('pointermove', (e) => {
       if (!ini || !est.dims) return;
+      est.moveu = true;
       est.pos.fx = ini.fx + (e.clientX - ini.x) / est.dims.wPx; est.pos.fy = ini.fy + (e.clientY - ini.y) / est.dims.hPx;
       posicionar(el);
     });
@@ -353,13 +436,14 @@
     box.addEventListener('pointerup', fim); box.addEventListener('pointercancel', fim);
     box.addEventListener('keydown', (e) => {
       const p = e.shiftKey ? 0.05 : 0.01, mv = { ArrowLeft: [-p, 0], ArrowRight: [p, 0], ArrowUp: [0, -p], ArrowDown: [0, p] }[e.key];
-      if (!mv) return; e.preventDefault(); est.pos.fx += mv[0]; est.pos.fy += mv[1]; posicionar(el);
+      if (!mv || !est.pos) return; e.preventDefault(); est.moveu = true; est.pos.fx += mv[0]; est.pos.fy += mv[1]; posicionar(el);
     });
     const img = $('img', box); if (img && !img.complete) img.addEventListener('load', () => posicionar(el));
     const rub = $('[data-q=rub]', el); if (rub && !rub.complete) rub.addEventListener('load', () => posicionar(el));
     void folha;
   }
 
+  A['as-pag'] = (b) => irPara(b.dataset.n ? +b.dataset.n : est.pag + +b.dataset.p);
   A['as-cancelar'] = () => { est.arq = null; est.bytes = null; est.pdf = null; };
   A['as-copiar'] = async (b) => {
     const url = linkVerif(b.dataset.c);
@@ -378,7 +462,7 @@
     const blob = new Blob([res.saida], { type: 'application/pdf' });
     ui.baixarArquivo(nome, blob);
     // registro (só texto) e a cópia no Drive, para a verificação mostrar o documento
-    const reg = { nome: est.arq.name, arquivo: nome, paginas: res.n, signatario: c.responsavel.nome, registro: c.responsavel.registro, cargo: c.responsavel.cargo, em: res.agora.toISOString(), hashOriginal: res.hashOrig, hashAssinado: res.hashAss, tamanho: res.saida.length };
+    const reg = { nome: est.arq.name, arquivo: nome, paginas: res.n, pagAssin: res.pagAssin, signatario: c.responsavel.nome, registro: c.responsavel.registro, cargo: c.responsavel.cargo, em: res.agora.toISOString(), hashOriginal: res.hashOrig, hashAssinado: res.hashAss, tamanho: res.saida.length };
     let aviso = '';
     if (!c.ponte.url) aviso = 'A ponte do Google Drive não está configurada: a página de verificação vai mostrar os dados, mas não o documento.';
     else if (!navigator.onLine) aviso = 'Sem internet: a cópia no Drive não foi enviada. A página de verificação vai mostrar os dados, mas não o documento.';
@@ -397,7 +481,7 @@
     location.hash = '#/assinar';
     ui.abrirModal({
       titulo: 'Documento assinado', sub: esc(nome),
-      corpo: `<div class="r-codbox"><div><span>Código de verificação</span><b class="r-cod-v">${esc(res.cod)}</b></div><div><span>Páginas</span><b>${res.n} + folha de assinatura</b></div></div>
+      corpo: `<div class="r-codbox"><div><span>Código de verificação</span><b class="r-cod-v">${esc(res.cod)}</b></div><div><span>Páginas</span><b>${res.n} + folha de assinatura</b></div>${res.n > 1 ? `<div><span>Assinatura</span><b>Página ${res.pagAssin}</b></div>` : ''}</div>
         <p class="small muted" style="margin-top:10px">O arquivo foi baixado. Quem receber pode conferir em ${esc(URL_VERIF.replace(/^https?:\/\//, ''))} com o código ou pelo QR code da última folha.</p>
         ${aviso ? `<p class="fs-quando">${icone('alerta')}${esc(aviso)}</p>` : ''}`,
       botoes: [{ rot: 'Fechar' }, { rot: 'Copiar link de verificação', classe: 'primary', acao: async () => { try { await navigator.clipboard.writeText(linkVerif(res.codigo)); ui.toast('Link copiado.'); } catch { ui.alerta({ titulo: 'Link de verificação', msg: linkVerif(res.codigo) }); } } }],

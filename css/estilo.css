@@ -2361,7 +2361,14 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
 .as-it-a{display:flex;gap:6px;flex-wrap:wrap}
 .as-ed{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
 .as-folha-c .bd{display:flex;flex-direction:column;align-items:center}
-.as-folha{position:relative;max-width:100%;width:100%;box-shadow:0 1px 3px rgba(42,36,24,.18),0 0 0 1px var(--line);background:#fff;touch-action:none;user-select:none}
+.as-pag{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:10px}
+.as-pag label{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2)}
+.as-pag .inp{width:64px;text-align:center;font-weight:600}
+.as-nomes{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;margin:0 0 12px;font-size:13px;color:var(--muted)}
+.as-nomes .btn.on{border-color:var(--brand);color:var(--brand-700);background:var(--brand-50)}
+.as-onde{font-size:14px;margin:2px 0 8px;color:var(--ink-2)}
+.as-folha.trocando canvas{opacity:.35}
+.as-folha{position:relative;max-width:100%;width:100%;box-shadow:0 1px 3px rgba(42,36,24,.18),0 0 0 1px var(--line);background:#fff;user-select:none}
 .as-folha canvas{display:block;max-width:100%}
 .as-box{position:absolute;border:1.5px dashed var(--brand);border-radius:4px;background:rgba(196,62,80,.06);cursor:grab;touch-action:none}
 .as-box.movendo{cursor:grabbing;background:rgba(196,62,80,.12)}
