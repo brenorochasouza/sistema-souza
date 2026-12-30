@@ -79,23 +79,87 @@
     if (D) setTimeout(() => ui.baixarArquivo(`souza-diario_${hojeISO()}.json`, JSON.stringify(D.exportar(), null, 1)), 600);
     ui.toast(D ? 'Dois arquivos de backup: o sistema e o Diário de obra.' : 'Arquivo de backup gerado. O Diário de obra não está conectado neste aparelho e ficou de fora.');
   }
+  /* ---------------- restaurar ----------------
+     Três casos: o que falta aqui entra; o que foi excluído depois do backup volta se for marcado; o que mudou
+     depois do backup só troca de versão se for marcado. Nada some: o que foi criado depois do backup fica. */
+  const NOME_TIPO = { 'agenda|evento': 'Compromisso', 'agenda|tarefa': 'Tarefa', 'agenda|categoria': 'Categoria da agenda', 'clientes|cliente': 'Cliente',
+    'comercial|servico': 'Serviço', 'comercial|contrato': 'Contrato', 'comercial|laudo': 'Laudo ou renovação', 'comercial|boleto': 'Boleto', 'comercial|nfse': 'Nota fiscal',
+    'obras|obra': 'Obra', 'obras|etapa': 'Etapa da obra', 'obras|nota': 'Despesa da obra', 'obras|receita': 'Receita da obra', 'obras|historico': 'Histórico da obra',
+    'orcamentos|orcamento': 'Orçamento', 'diarios|diario': 'Diário de obra', 'portal|cliente': 'Área do cliente', 'portal|servico': 'Serviço da Área do cliente',
+    'portal|modelo': 'Modelo de pastas', 'portal|assinatura': 'Assinatura', 'ocorrencias|obra': 'Obra da Fiscalização', 'ocorrencias|ocorrencia': 'Ocorrência', 'ocorrencias|mov': 'Andamento de ocorrência' };
+  /** Registros que são prova ou que espelham o banco e a prefeitura: trazer de volta, sim; trocar por versão antiga, não. */
+  const SEM_VOLTAR = /^(comercial\|(boleto|nfse|config-cobranca)|obras\|historico|portal\|assinatura|ocorrencias\|mov)$/;
+  const chaveTipo = (x) => `${x.t}|${x.r.tipo}`;
+  const semVersaoAntiga = (x) => SEM_VOLTAR.test(chaveTipo(x)) || (x.t === 'diarios' && x.atual && x.atual.dados.status === 'aprovado');
+  function rotulo(x, obj) {
+    const d = x.r.dados || {}, reg = (t, id) => { const r = id && (obj.tabelas[t] || []).find((y) => y.id === id); return r ? r.dados || {} : null; };
+    const cli = d.clienteId ? (reg('clientes', d.clienteId) || {}).nome || Sis.clientes.nome(d.clienteId) : '';
+    const og = x.t === 'diarios' || x.t === 'obras' ? reg('obras', x.r.grupo) : null, obra = og ? og.nome || (og.obra && og.obra.nome) || '' : '';
+    const nome = d.nome || d.titulo || (d.obra && d.obra.nome) || d.descricao || d.texto || d.objeto || d.codigo || d.tipoNome || d.tipo || (d.numero ? `nº ${d.numero}` : '') || 'Sem nome';
+    return { nome: String(nome).slice(0, 90), sub: [NOME_TIPO[chaveTipo(x)] || x.r.tipo || x.t, cli, obra].filter((v) => v && v !== nome).join(', ') };
+  }
+  const quando = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   function restaurar() {
     ui.escolherArquivo('.json,application/json', async (f) => {
       let obj;
       try { obj = JSON.parse(await f.text()); } catch { ui.alerta({ titulo: 'Arquivo inválido', msg: 'Não consegui ler esse arquivo.' }); return; }
+      const doDiario = !!obj && obj.app === 'sistema-souza-diario', D = diario();
+      if (doDiario && !D) { ui.alerta({ titulo: 'Conecte o Diário de obra', msg: 'Este backup é do Diário de obra. Entre no Diário neste aparelho e restaure de novo.' }); return; }
+      const st = doDiario ? D : store;
+      let c;
       try {
-        const ok = await ui.confirmar({ titulo: 'Restaurar backup?', msg: `Os registros do arquivo "${f.name}" que forem mais novos que os deste aparelho vão substituir os atuais. O resto não muda.`, ok: 'Restaurar' });
-        if (!ok) return;
-        const D = diario(), doDiario = obj && obj.app === 'sistema-souza-diario';
-        if (doDiario && !D) { ui.alerta({ titulo: 'Conecte o Diário de obra', msg: 'Este backup é do Diário de obra. Entre no Diário neste aparelho e restaure de novo.' }); return; }
-        const n = doDiario ? D.importar(obj) : store.importar(obj);
-        ui.toast(n ? `${n} registros restaurados.` : 'Nada a restaurar: os dados do aparelho já são iguais ou mais novos.');
-        Sis.desenhar(true);
-      } catch (e) { ui.alerta({ titulo: 'Arquivo inválido', msg: e.message }); }
+        // compara com o que está no servidor agora, não com uma cópia velha deste aparelho
+        if (navigator.onLine) await (doDiario ? window.RDOB.sync : sync).agora();
+        c = st.comparar(obj);
+      } catch (e) { ui.alerta({ titulo: 'Arquivo inválido', msg: e.message }); return; }
+      janelaRestaurar(f.name, obj, st, c);
     });
   }
+  function janelaRestaurar(arquivo, obj, st, c) {
+    const recentes = (l) => l.slice().sort((a, b) => Date.parse(b.atual.atualizado_em) - Date.parse(a.atual.atualizado_em));
+    const exc = recentes(c.excluidos), alt = recentes(c.alterados.filter((x) => !semVersaoAntiga(x))), fixos = c.alterados.length - alt.length;
+    if (!c.novos.length && !exc.length && !alt.length) { ui.alerta({ titulo: 'Nada a restaurar', msg: 'O sistema já tem tudo o que está neste backup.' }); return; }
+    const linha = (x, g, i, verbo) => { const r = rotulo(x, obj); return `<label class="chk" data-busca="${esc(Sis.util.norm(r.nome + ' ' + r.sub))}"><input type="checkbox" data-g="${g}" value="${i}"><span><b>${esc(r.nome)}</b><small>${esc(r.sub)}. ${verbo} em ${quando(x.atual.atualizado_em)}</small></span></label>`; };
+    const grupo = (l, g, tit, txt, verbo) => (l.length ? `<div class="subt" style="margin-top:16px"><span>${tit} (${l.length})</span><button class="link" type="button" data-todos="${g}">Marcar todos</button></div><p class="small muted">${txt}</p><div class="vs-varios">${l.map((x, i) => linha(x, g, i, verbo)).join('')}</div>` : '');
+    ui.abrirModal({
+      titulo: 'Restaurar backup', largo: true,
+      sub: `${esc(arquivo)}${obj.geradoEm ? `, feito em ${quando(obj.geradoEm)}` : ''}`,
+      corpo: `${c.novos.length ? `<label class="chk"><input type="checkbox" data-novos checked><span>Trazer ${c.novos.length === 1 ? 'um registro que falta aqui ou está mais novo no arquivo' : c.novos.length + ' registros que faltam aqui ou estão mais novos no arquivo'}</span></label>` : ''}
+        ${exc.length + alt.length > 8 ? '<input class="inp" type="search" data-filtro placeholder="Buscar por nome ou cliente" aria-label="Buscar por nome ou cliente" style="margin-top:12px">' : ''}
+        ${grupo(exc, 'exc', 'Excluídos depois do backup', 'Marque o que deve voltar. O que estiver ligado ao registro, como os serviços de um cliente, precisa ser marcado também. Fotos e arquivos já apagados não voltam.', 'Excluído')}
+        ${grupo(alt, 'alt', 'Alterados depois do backup', 'Marque só o que deve voltar a ser como era. O registro inteiro é trocado pela versão do backup.', 'Alterado')}
+        ${fixos ? `<p class="small muted" style="margin-top:14px">${fixos === 1 ? 'Um registro mudou e não pode voltar no tempo' : fixos + ' registros mudaram e não podem voltar no tempo'}: boletos, notas fiscais, assinaturas, históricos, configuração de cobrança e diários aprovados.</p>` : ''}`,
+      botoes: [{ rot: 'Cancelar' }, { rot: 'Restaurar marcados', classe: 'primary', acao: (m) => {
+        const marc = (g, l) => $$(`[data-g="${g}"]:checked`, m.el).map((i) => l[+i.value]);
+        const novos = $('[data-novos]:checked', m.el) ? c.novos : [], itens = novos.concat(marc('exc', exc), marc('alt', alt));
+        if (!itens.length) { ui.toast('Marque o que você quer restaurar.'); return; }
+        m.fechar();
+        aplicar(st, itens);
+      } }],
+      aoAbrir: (el) => {
+        $$('[data-todos]', el).forEach((b) => b.addEventListener('click', () => { const l = $$(`[data-g="${b.dataset.todos}"]`, el).filter((i) => !i.closest('label').hidden), liga = l.some((i) => !i.checked); l.forEach((i) => { i.checked = liga; }); }));
+        const q = $('[data-filtro]', el);
+        if (q) q.addEventListener('input', () => { const t = Sis.util.norm(q.value.trim()); $$('[data-busca]', el).forEach((l) => { l.hidden = !!t && !l.dataset.busca.includes(t); }); });
+      },
+    });
+  }
+  /** Grava os escolhidos como edição de agora (senão o banco recusa por serem antigos) e deixa desfazer. */
+  function aplicar(st, itens) {
+    const por = (l) => l.reduce((o, [t, r]) => { (o[t] = o[t] || []).push(r); return o; }, {});
+    const gravar = (l) => { const o = por(l); Object.keys(o).forEach((t) => st.gravar(t, o[t])); Sis.desenhar(true); };
+    const volta = itens.map((x) => [x.t, x.atual ? Object.assign({}, x.atual, { atualizado_em: null }) : Object.assign({}, x.r, { excluido: true, atualizado_em: null })]);
+    gravar(itens.map((x) => [x.t, Object.assign({}, x.r, { excluido: false, atualizado_em: null })]));
+    ui.toast(itens.length === 1 ? 'Um registro restaurado.' : `${itens.length} registros restaurados.`, '', { rot: 'Desfazer', fn: () => { gravar(volta); ui.toast('Pronto, voltou como estava.'); } });
+  }
   window.SisBackup = {
-    async automatico() { await carregarBackup(); await backupPasta(false); },
+    async automatico() {
+      await carregarBackup(); B.lido = true; await backupPasta(false);
+      // o Início abre antes de o sistema saber da pasta: mostra o aviso agora, se houver
+      const a = document.activeElement;
+      if (Sis.rota().mod === 'inicio' && !ui.modalAberto() && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) && window.SisBackup.avisoPasta()) Sis.desenhar(true);
+    },
+    /** Computador sem pasta de backup escolhida, a não ser que ele tenha sido dispensado do aviso. */
+    avisoPasta: () => FS_OK && !!B.lido && !B.pasta && !matchMedia('(max-width: 899px)').matches && !kvLocal.get('sem-backup', false),
     /** Backup automático deste computador: dias sem gravar e se o navegador está pedindo a permissão da pasta de novo. */
     situacao: () => ({ tem: !!B.pasta, disponivel: FS_OK && !matchMedia('(max-width: 899px)').matches, dias: B.ultimo ? Math.floor((Date.now() - B.ultimo) / 86400000) : null, status: B.status }),
   };
@@ -183,6 +247,7 @@
   A['cfg-sair'] = () => Sis.sair();
   A['cfg-bkp'] = async () => { await backupPasta(true); Sis.desenhar(true); };
   A['cfg-pasta'] = () => escolherPasta();
+  A['cfg-sem-backup'] = () => { kvLocal.set('sem-backup', true); Sis.desenhar(true); ui.toast('Certo, não aviso mais neste computador.', '', { rot: 'Desfazer', fn: () => { kvLocal.set('sem-backup', false); Sis.desenhar(true); } }); };
   A['cfg-exportar'] = exportarTudo;
   A['cfg-restaurar'] = restaurar;
   A['cfg-ia-salvar'] = () => { const v = $('#cfg-ia').value.trim(); kvLocal.set('ia-chave', v); ui.toast(v ? 'Chave salva neste aparelho.' : 'Chave removida.'); Sis.desenhar(true); };
