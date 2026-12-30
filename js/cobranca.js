@@ -234,6 +234,14 @@
   const seuNumero = () => ('S' + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 36).toString(36).toUpperCase()).slice(0, 15);
   const vencPadrao = () => { const c = cfg(); return diasDeHoje(Number(c.boleto.prazo) || 7); };
 
+  /** Parcelas em aberto do cliente que ainda não têm boleto valendo. */
+  const parcelasSemBoleto = (cid) => (cid ? parcelasTodas() : []).filter((x) => { const b = x.p.boletoId && boleto(x.p.boletoId); return x.s.clienteId === cid && !x.p.pago && !(b && !FIM.includes(b.situacao)); });
+  /** Quanto cobrar da parcela: com a nota já emitida e o ISS retido, vai sem o imposto. */
+  function valorCobrar(p) {
+    const nf = p.nfseId && nota(p.nfseId);
+    return nf && nf.situacao !== 'cancelada' && nf.issRetido && nf.iss > 0 && r2(nf.valor) === r2(p.valor) ? liquido(nf) : p.valor;
+  }
+
   /** O erro deixa dúvida se o banco criou o boleto? Sem internet, dado recusado ou segredo faltando: não criou. */
   const semCerteza = (e) => !e.antes && (!e.status || e.status >= 500) && !(e.dados && (e.dados.falta || e.dados.detalhe));
   const avisoIncerto = (num) => `\nO boleto pode ter sido criado mesmo assim. Antes de tentar de novo, confira no app do Inter se a cobrança ${num} já existe, para não emitir duas vezes.`;
@@ -244,11 +252,12 @@
     let cli = clienteId;
     const f = fiscalDe(cli);
     const num = seuNumero(); // o mesmo nas novas tentativas, para achar no banco se a rede cair no meio
+    let escolha = false; // sem `ref`: { sid, i } da parcela escolhida, false = avulso, null = falta escolher
     let incerto = false; // um envio anterior ficou sem resposta: o boleto pode já existir no banco
     const m = ui.abrirModal({
       titulo: 'Emitir boleto com Pix', largo: true,
       sub: ref ? esc(descricao) : 'Banco Inter: boleto e Pix no mesmo documento',
-      corpo: `${ref ? '' : '<div data-q="cli"></div>'}
+      corpo: `${ref ? '' : '<div data-q="cli"></div><div data-q="parc"></div>'}
         <div class="grid2"><label class="f req"><span>Valor (R$)</span><input class="inp money" name="valor" inputmode="decimal" value="${valor > 0 ? esc(r2(valor).toFixed(2).replace('.', ',')) : ''}"></label>
           <label class="f req"><span>Vencimento</span><input class="inp" type="date" name="venc" value="${esc(vencimento && vencimento >= hojeISO() ? vencimento : vencPadrao())}" min="${hojeISO()}"></label>
           <label class="f span2"><span>Referente a (sai no boleto)</span><input class="inp" name="desc" maxlength="78" value="${esc(descricao)}"></label>
@@ -258,7 +267,24 @@
         ${c.boleto.mensagem ? `<p class="small muted">Mensagem no boleto: ${esc(c.boleto.mensagem)}</p>` : ''}`,
       aoAbrir: (el) => {
         ligarCep(el);
-        if (!ref) Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Pagador'); ligarCep(el); } });
+        if (ref) return;
+        // boleto pela parcela: é o que faz o pagamento dar baixa sozinho no contrato
+        const perguntarParcela = () => {
+          const l = parcelasSemBoleto(cli), o = $('[data-q=parc]', el);
+          escolha = l.length ? null : false;
+          o.innerHTML = l.length ? `<label class="f req"><span>De qual parcela?</span><select class="inp" name="parc"><option value="">Escolha</option>${l.map((x, k) => `<option value="${k}">${esc([x.p.desc, x.s.tipo].filter(Boolean).join(' · '))}: ${brl(x.p.valor)}${x.p.venc ? `, vence ${dataBR(x.p.venc)}` : ''}</option>`).join('')}<option value="avulso">Nenhuma: boleto avulso, sem baixa em contrato</option></select></label>` : '';
+          if (l.length) $('[name=parc]', o).addEventListener('change', (ev) => {
+            const k = ev.target.value, x = l[+k];
+            escolha = k === '' ? null : k === 'avulso' ? false : { sid: x.s.id, i: x.i };
+            if (!escolha) return;
+            const val = valorCobrar(x.p);
+            if (val > 0) $('[name=valor]', el).value = r2(val).toFixed(2).replace('.', ',');
+            if (x.p.venc && x.p.venc >= hojeISO()) $('[name=venc]', el).value = x.p.venc;
+            $('[name=desc]', el).value = `${x.p.desc}${x.s.tipo ? ' - ' + x.s.tipo : ''}`.slice(0, 78);
+          });
+        };
+        Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Pagador'); ligarCep(el); perguntarParcela(); } });
+        perguntarParcela();
       },
       botoes: [{ rot: 'Cancelar' }, { rot: 'Emitir boleto', classe: 'primary', acao: async (mm) => {
         const el = mm.el;
@@ -268,6 +294,7 @@
         const p = lerPessoa(el);
         let erro = checarPessoa(el, p);
         if (!cli && !ref) erro = 'Escolha o cliente.';
+        else if (!ref && escolha === null) { $('[name=parc]', el).classList.add('erro'); erro = erro || 'Escolha a parcela, ou marque boleto avulso.'; }
         if (!(val >= 2.5)) { $('[name=valor]', el).classList.add('erro'); erro = erro || 'O Banco Inter só emite boleto a partir de R$ 2,50.'; }
         if (!v('venc') || v('venc') < hojeISO()) { $('[name=venc]', el).classList.add('erro'); erro = erro || 'O vencimento não pode ser no passado.'; }
         if (erro) { ui.toast(erro); return; }
@@ -290,7 +317,8 @@
         if ($('[name=guardar]', el).checked) guardarFiscal(cid, p);
         const id = 'bol' + uid().slice(0, 10);
         let refOk = null;
-        if (ref) { const pid = ligarParcela(ref.sid, ref.i, { boletoId: id }); if (pid) refOk = { sid: ref.sid, pid }; }
+        const alvo = ref || escolha;
+        if (alvo) { const pid = ligarParcela(alvo.sid, alvo.i, { boletoId: id }); if (pid) refOk = { sid: alvo.sid, pid }; }
         salvarBoleto({ id, codigo: r.codigo, seuNumero: corpo.seuNumero, valor: corpo.valor, vencimento: corpo.vencimento, descricao: v('desc'), clienteId: cid,
           pagador: { nome: p.nome, doc: p.doc }, situacao: r.situacao || 'EM_PROCESSAMENTO', dataSituacao: r.dataSituacao || '', nossoNumero: r.nossoNumero || '', ambiente: r.ambiente || 'producao',
           linha: r.linha || '', pix: r.pix || '', emitidoEm: new Date().toISOString(), ref: refOk, multa: corpo.multa, juros: corpo.juros });
@@ -869,6 +897,13 @@
       <section class="card cb-rec">${corpo || `<div class="empty">${mes ? `Nada a receber em ${esc(mesNome(m))}.` : 'Nada aqui.'} As parcelas vêm dos contratos registrados em Clientes.</div>`}</section>`;
   }
   A['cb-rec'] = (b) => { est.rec = b.dataset.v; Sis.desenhar(true); };
+  /** Última conferência automática (a função do Supabase roda de hora em hora, mesmo com o portal fechado). */
+  function txtRotina() {
+    const r = store.get(T, 'baixa-auto'), d = r && r.dados; if (!d || !d.em) return '';
+    const q = new Date(d.em), parada = Date.now() - q > 3 * 3600000, erro = (d.erros || [])[0];
+    const quando = `${dataBR(isoData(q))} às ${String(q.getHours()).padStart(2, '0')}:${String(q.getMinutes()).padStart(2, '0')}`;
+    return `<p class="small ${parada || erro ? 'cb-teste ruim' : 'muted'}">${parada ? `A conferência automática não roda desde ${quando}.` : `Conferido no banco em ${quando}.`}${erro ? ` ${esc(erro)}` : ''}</p>`;
+  }
   function telaBoletos() {
     const bs = boletos(), hoje = hojeISO(), mes = hoje.slice(0, 7);
     const aRec = bs.filter((b) => abertoB(b) && !vencidoB(b)), venc = bs.filter(vencidoB), pagosMes = bs.filter((b) => pagoB(b) && String(b.dataSituacao).slice(0, 7) === mes);
@@ -878,7 +913,7 @@
         <div class="${venc.length ? 'cb-ruim' : ''}"><span>Vencidos</span><b>${brl(soma(venc))}</b><small>${venc.length} ${venc.length === 1 ? 'boleto' : 'boletos'}</small></div>
         <div><span>Recebido no mês</span><b>${brl(soma(pagosMes, 'valorRecebido'))}</b><small>${pagosMes.length} ${pagosMes.length === 1 ? 'boleto pago' : 'boletos pagos'}</small></div></div>
       <section class="card"><div class="hd"><div class="seg">${[['abertos', 'Em aberto'], ['pagos', 'Pagos'], ['todos', 'Todos']].map(([k, r]) => `<button class="${est.filtro === k ? 'on' : ''}" data-a="cb-filtro" data-v="${k}">${r}</button>`).join('')}</div>
-        <div class="actions">${bs.some(abertoB) ? `<button class="btn sm ghost" data-a="cb-sinc">${icone('atualizar')}Conferir pagamentos</button>` : ''}</div></div>
+        ${txtRotina()}<div class="actions">${bs.some(abertoB) ? `<button class="btn sm ghost" data-a="cb-sinc">${icone('atualizar')}Conferir pagamentos</button>` : ''}</div></div>
         ${lista.length ? `<ul class="cb-lista">${lista.map(linhaBoleto).join('')}</ul>` : `<div class="empty">${est.filtro === 'abertos' ? 'Nenhum boleto em aberto.' : 'Nenhum boleto aqui.'} Emita pelo botão Novo boleto ou pela parcela do contrato, em Clientes.</div>`}</section>`;
   }
   function telaNotas() {
@@ -1031,7 +1066,7 @@
     if (Sis.rota().mod === 'cobranca') testar();
   });
   /* Os passos de configuração ficam aqui na tela: o sistema mostra só o próximo, com o botão que leva até lá. */
-  const FUNCAO = '1.2.2'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
+  const FUNCAO = '1.3.0'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
   const CONFERINDO = '<p class="small muted">Conferindo a função, o certificado, o banco e a Sefin…</p>';
   const painelSb = (c) => { const r = /^https:\/\/([a-z0-9]+)\.supabase\./.exec((window.SOUZA_CONFIG || {}).supabaseUrl || ''); return r ? `https://supabase.com/dashboard/project/${r[1]}/${c}` : 'https://supabase.com/dashboard'; };
   let codigoFn = '';
