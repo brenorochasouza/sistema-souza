@@ -88,9 +88,11 @@
     'orcamentos|orcamento': 'Orçamento', 'diarios|diario': 'Diário de obra', 'portal|cliente': 'Área do cliente', 'portal|servico': 'Serviço da Área do cliente',
     'portal|modelo': 'Modelo de pastas', 'portal|assinatura': 'Assinatura', 'ocorrencias|obra': 'Obra da Fiscalização', 'ocorrencias|ocorrencia': 'Ocorrência', 'ocorrencias|mov': 'Andamento de ocorrência' };
   /** Registros que são prova ou que espelham o banco e a prefeitura: trazer de volta, sim; trocar por versão antiga, não. */
-  const SEM_VOLTAR = /^(comercial\|(boleto|nfse|config-cobranca)|obras\|historico|portal\|assinatura|ocorrencias\|mov)$/;
+  const SEM_VOLTAR = /^(comercial\|(boleto|nfse|config-cobranca|baixa-auto)|obras\|historico|portal\|assinatura|ocorrencias\|mov)$/;
   const chaveTipo = (x) => `${x.t}|${x.r.tipo}`;
-  const semVersaoAntiga = (x) => SEM_VOLTAR.test(chaveTipo(x)) || (x.t === 'diarios' && x.atual && x.atual.dados.status === 'aprovado');
+  /** Parcelas recebidas depois do backup: a versão antiga do serviço apagaria a baixa. */
+  const perderiaBaixa = (x) => { const ps = (d) => (d && d.contrato && d.contrato.parcelas) || [], pagas = new Set(ps(x.r.dados).filter((p) => p.pago).map((p) => p.id)); return x.atual ? ps(x.atual.dados).some((p) => p.pago && !pagas.has(p.id)) : false; };
+  const semVersaoAntiga = (x) => SEM_VOLTAR.test(chaveTipo(x)) || perderiaBaixa(x) || (x.t === 'diarios' && x.atual && x.atual.dados.status === 'aprovado');
   function rotulo(x, obj) {
     const d = x.r.dados || {}, reg = (t, id) => { const r = id && (obj.tabelas[t] || []).find((y) => y.id === id); return r ? r.dados || {} : null; };
     const cli = d.clienteId ? (reg('clientes', d.clienteId) || {}).nome || Sis.clientes.nome(d.clienteId) : '';
@@ -128,7 +130,7 @@
         ${exc.length + alt.length > 8 ? '<input class="inp" type="search" data-filtro placeholder="Buscar por nome ou cliente" aria-label="Buscar por nome ou cliente" style="margin-top:12px">' : ''}
         ${grupo(exc, 'exc', 'Excluídos depois do backup', 'Marque o que deve voltar. O que estiver ligado ao registro, como os serviços de um cliente, precisa ser marcado também. Fotos e arquivos já apagados não voltam.', 'Excluído')}
         ${grupo(alt, 'alt', 'Alterados depois do backup', 'Marque só o que deve voltar a ser como era. O registro inteiro é trocado pela versão do backup.', 'Alterado')}
-        ${fixos ? `<p class="small muted" style="margin-top:14px">${fixos === 1 ? 'Um registro mudou e não pode voltar no tempo' : fixos + ' registros mudaram e não podem voltar no tempo'}: boletos, notas fiscais, assinaturas, históricos, configuração de cobrança e diários aprovados.</p>` : ''}`,
+        ${fixos ? `<p class="small muted" style="margin-top:14px">${fixos === 1 ? 'Um registro mudou e não pode voltar no tempo' : fixos + ' registros mudaram e não podem voltar no tempo'}: boletos, notas fiscais, assinaturas, históricos, configuração de cobrança, diários aprovados e serviços com pagamento recebido depois do backup.</p>` : ''}`,
       botoes: [{ rot: 'Cancelar' }, { rot: 'Restaurar marcados', classe: 'primary', acao: (m) => {
         const marc = (g, l) => $$(`[data-g="${g}"]:checked`, m.el).map((i) => l[+i.value]);
         const novos = $('[data-novos]:checked', m.el) ? c.novos : [], itens = novos.concat(marc('exc', exc), marc('alt', alt));
