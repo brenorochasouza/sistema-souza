@@ -2527,7 +2527,7 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
 .cb-qr svg{width:100%;height:100%}
 .cb-pix .f{flex:1 1 220px}
 .cb-amb{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px}
-.cb-srv{display:grid;grid-template-columns:1.3fr .8fr .8fr 1.6fr auto auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line-3)}
+.cb-srv{display:grid;grid-template-columns:1.3fr .8fr .6fr .8fr 1.6fr auto auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line-3)}
 .cb-srv:first-child{border-top:0}
 .cb-srv .chk{margin:0;white-space:nowrap}
 .cb-salvar{justify-content:flex-end;margin:0 0 16px}

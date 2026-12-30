@@ -1,15 +1,15 @@
 /* Guarda uma cópia do sistema no aparelho para abrir rápido e sem internet.
    Os arquivos têm a versão no endereço (?v=): nunca mudam, então abrem direto da cópia.
    Só a página vai à internet, para saber se saiu versão nova. */
-const CACHE = 'souza-1.4.49';
+const CACHE = 'souza-1.4.50';
 const LIBS = 'souza-libs'; // bibliotecas grandes (PDF, certificado): não mudam entre as versões
 const ARQUIVOS = [
   './', 'index.html', 'manifest.webmanifest',
-  'css/estilo.css?v=1.4.49',
-  'js/config.js?v=1.4.49', 'js/nucleo.js?v=1.4.49', 'js/inicio.js?v=1.4.49', 'js/agenda.js?v=1.4.49',
-  'js/clientes.js?v=1.4.49', 'js/orcamentos.js?v=1.4.49', 'js/renovacoes.js?v=1.4.49', 'js/obras.js?v=1.4.49', 'js/rdo-relatorio.js?v=1.4.49', 'js/obra-painel.js?v=1.4.49', 'js/rdo-dados.js?v=1.4.49', 'js/rdo.js?v=1.4.49', 'js/area-cliente.js?v=1.4.49', 'js/area-obra.js?v=1.4.49', 'js/fiscal-base.js?v=1.4.49', 'js/fiscalizacao.js?v=1.4.49', 'js/fiscal-portal.js?v=1.4.49', 'js/assinatura.js?v=1.4.49', 'js/cobranca.js?v=1.4.49', 'js/contratos-modelos.js?v=1.4.49', 'js/contratos.js?v=1.4.49', 'js/ligacoes.js?v=1.4.49', 'js/ficha.js?v=1.4.49', 'js/acessos.js?v=1.4.49', 'js/configuracoes.js?v=1.4.49', 'js/verificador.js?v=1.4.49', 'js/busca.js?v=1.4.49',
-  'rdo/', 'rdo/app.js?v=1.4.49', 'rdo/manifest.webmanifest', 'clientesobras/portal.js?v=1.4.49',
-  'img/logo.png?v=1.4.49', 'img/favicon.png', 'img/icone-192.png', 'img/icone-512.png', 'img/apple-touch-icon.png',
+  'css/estilo.css?v=1.4.50',
+  'js/config.js?v=1.4.50', 'js/nucleo.js?v=1.4.50', 'js/inicio.js?v=1.4.50', 'js/agenda.js?v=1.4.50',
+  'js/clientes.js?v=1.4.50', 'js/orcamentos.js?v=1.4.50', 'js/renovacoes.js?v=1.4.50', 'js/obras.js?v=1.4.50', 'js/rdo-relatorio.js?v=1.4.50', 'js/obra-painel.js?v=1.4.50', 'js/rdo-dados.js?v=1.4.50', 'js/rdo.js?v=1.4.50', 'js/area-cliente.js?v=1.4.50', 'js/area-obra.js?v=1.4.50', 'js/fiscal-base.js?v=1.4.50', 'js/fiscalizacao.js?v=1.4.50', 'js/fiscal-portal.js?v=1.4.50', 'js/assinatura.js?v=1.4.50', 'js/cobranca.js?v=1.4.50', 'js/contratos-modelos.js?v=1.4.50', 'js/contratos.js?v=1.4.50', 'js/ligacoes.js?v=1.4.50', 'js/ficha.js?v=1.4.50', 'js/acessos.js?v=1.4.50', 'js/configuracoes.js?v=1.4.50', 'js/verificador.js?v=1.4.50', 'js/busca.js?v=1.4.50',
+  'rdo/', 'rdo/app.js?v=1.4.50', 'rdo/manifest.webmanifest', 'clientesobras/portal.js?v=1.4.50',
+  'img/logo.png?v=1.4.50', 'img/favicon.png', 'img/icone-192.png', 'img/icone-512.png', 'img/apple-touch-icon.png',
   'fonts/instrument-sans-latin-400-normal.woff2', 'fonts/instrument-sans-latin-500-normal.woff2', 'fonts/instrument-sans-latin-600-normal.woff2',
   'fonts/instrument-sans-latin-ext-400-normal.woff2', 'fonts/instrument-sans-latin-ext-500-normal.woff2', 'fonts/instrument-sans-latin-ext-600-normal.woff2',
 ];

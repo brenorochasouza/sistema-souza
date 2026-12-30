@@ -443,9 +443,9 @@
     const numero = Number(e.proxDps) || 1;
     const dps = {
       ambiente: e.ambiente, serie: String(e.serie || '70'), numero, competencia,
-      prestador: { cnpj: e.cnpj, im: e.im, fone: e.fone, email: e.email, cMun: e.cMun, regApTribSN: e.regApTribSN, pTotTribSN: Number(String(e.pTotTribSN).replace(',', '.')) || 0 },
+      prestador: { cnpj: e.cnpj, fone: e.fone, email: e.email, cMun: e.cMun, regApTribSN: e.regApTribSN, pTotTribSN: Number(String(e.pTotTribSN).replace(',', '.')) || 0 },
       tomador: { doc: tomador.doc, nome: tomador.nome, email: tomador.email, fone: tomador.fone, end: tomador.end },
-      servico: { cTribNac: dig(servico.cTribNac), cNBS: dig(servico.cNBS), descricao, obra },
+      servico: { cTribNac: dig(servico.cTribNac), cTribMun: dig(servico.cTribMun), cNBS: dig(servico.cNBS), descricao, obra },
       valor, issRetido, pAliqIss: issRetido ? pIss : 0,
       ibscbs: c.ibscbs.ativo ? { cIndOp: c.ibscbs.cIndOp, cst: c.ibscbs.cst, cClassTrib: c.ibscbs.cClassTrib } : null,
     };
@@ -734,7 +734,7 @@
 
   function telaConfig() {
     const c = cfg(), e = c.emissor, t = est.teste;
-    const srv = (s, i) => `<div class="cb-srv" data-i="${i}"><input class="inp" data-k="nome" value="${esc(s.nome)}" placeholder="Nome do serviço"><input class="inp" data-k="cTribNac" value="${esc(s.cTribNac)}" placeholder="Cód. nacional (6 números)" inputmode="numeric" maxlength="6">
+    const srv = (s, i) => `<div class="cb-srv" data-i="${i}"><input class="inp" data-k="nome" value="${esc(s.nome)}" placeholder="Nome do serviço"><input class="inp" data-k="cTribNac" value="${esc(s.cTribNac)}" placeholder="Cód. nacional (6 números)" inputmode="numeric" maxlength="6"><input class="inp" data-k="cTribMun" value="${esc(s.cTribMun || '')}" placeholder="Cód. municipal (ex.: 178)" inputmode="numeric" maxlength="3">
       <input class="inp" data-k="cNBS" value="${esc(s.cNBS || '')}" placeholder="NBS (9 números, opcional)" inputmode="numeric" maxlength="9"><input class="inp cb-srv-d" data-k="descricao" value="${esc(s.descricao || '')}" placeholder="Início da descrição na nota">
       <label class="chk"><input type="checkbox" data-k="obra" ${s.obra ? 'checked' : ''}><span>Pede o endereço da obra</span></label>${bti('cb-srv-tirar', 'lixo', 'Tirar este serviço', `data-i="${i}"`)}</div>`;
     return `<section class="card"><div class="hd"><div><h3>Certificado e conexão</h3><p>O certificado e as chaves do banco ficam só nos segredos da função do Supabase.</p></div><div class="actions"><button class="btn sm" data-a="cb-testar">${icone('atualizar')}Testar conexão</button></div></div>
@@ -747,7 +747,7 @@
         <div class="cb-amb"><label class="chk"><input type="radio" name="amb" value="homologacao" ${producao(c) ? '' : 'checked'}><span><b>Homologação</b> (teste, sem valor fiscal)</span></label>
           <label class="chk"><input type="radio" name="amb" value="producao" ${producao(c) ? 'checked' : ''}><span><b>Produção</b> (nota de verdade)</span></label></div>
         <div class="grid2"><label class="f req"><span>CNPJ</span><input class="inp" name="cnpj" inputmode="numeric" value="${esc(docFmt(e.cnpj))}"></label><label class="f"><span>Razão social</span><input class="inp" name="razao" value="${esc(e.razao)}"></label>
-          <label class="f"><span>Inscrição municipal (opcional)</span><input class="inp" name="im" value="${esc(e.im)}"></label><label class="f req"><span>Código IBGE do município</span><input class="inp" name="cMun" inputmode="numeric" maxlength="7" value="${esc(e.cMun)}"></label>
+          <label class="f req"><span>Código IBGE do município</span><input class="inp" name="cMun" inputmode="numeric" maxlength="7" value="${esc(e.cMun)}"></label>
           <label class="f"><span>E-mail</span><input class="inp" name="email" value="${esc(e.email)}"></label><label class="f"><span>Telefone</span><input class="inp" name="fone" value="${esc(e.fone)}"></label>
           <label class="f"><span>Regime de apuração</span><select class="inp" name="regApTribSN"><option value="1" ${e.regApTribSN === '1' ? 'selected' : ''}>Federais e ISS pelo Simples</option><option value="2" ${e.regApTribSN === '2' ? 'selected' : ''}>Federais pelo Simples, ISS por fora</option><option value="3" ${e.regApTribSN === '3' ? 'selected' : ''}>Federais e ISS por fora</option></select></label>
           <label class="f req"><span>Alíquota do Simples, total (%)</span><input class="inp" name="pTotTribSN" inputmode="decimal" value="${esc(String(e.pTotTribSN || '').replace('.', ','))}" placeholder="Ex.: 8,05"></label>
@@ -819,7 +819,7 @@
   A['cb-n-xml'] = (b) => baixarXml(b.dataset.id);
   A['cb-n-cancelar'] = (b) => cancelarNota(b.dataset.id);
   A['cb-exportar'] = () => exportarMes(est.mes);
-  A['cb-srv-mais'] = () => { const c = cfg(); lerConfigTela(c); c.servicos.push({ id: 's' + uid().slice(0, 6), nome: '', cTribNac: '', cNBS: '', descricao: '', obra: false }); salvarCfg({ servicos: c.servicos }); Sis.desenhar(true); };
+  A['cb-srv-mais'] = () => { const c = cfg(); lerConfigTela(c); c.servicos.push({ id: 's' + uid().slice(0, 6), nome: '', cTribNac: '', cTribMun: '', cNBS: '', descricao: '', obra: false }); salvarCfg({ servicos: c.servicos }); Sis.desenhar(true); };
   A['cb-srv-tirar'] = (b) => { const c = cfg(); lerConfigTela(c); c.servicos.splice(+b.dataset.i, 1); salvarCfg({ servicos: c.servicos }); Sis.desenhar(true); };
   /** Lê a tela de configuração para o objeto (sem salvar). Devolve o texto do primeiro problema. */
   function lerConfigTela(c) {
@@ -832,7 +832,7 @@
     });
     c.servicos = $$('[data-q=srvs] .cb-srv').map((d, i) => {
       const k = (n) => $(`[data-k=${n}]`, d); const ant = c.servicos[i] || {};
-      return { id: ant.id || 's' + uid().slice(0, 6), nome: k('nome').value.trim(), cTribNac: dig(k('cTribNac').value), cNBS: dig(k('cNBS').value), descricao: k('descricao').value, obra: k('obra').checked };
+      return { id: ant.id || 's' + uid().slice(0, 6), nome: k('nome').value.trim(), cTribNac: dig(k('cTribNac').value), cTribMun: dig((k('cTribMun') || {}).value), cNBS: dig(k('cNBS').value), descricao: k('descricao').value, obra: k('obra').checked };
     });
     c.ibscbs = { ativo: v('[name=ibsAtivo]'), cIndOp: dig(v('[name=cIndOp]')), cst: dig(v('[name=cst]')), cClassTrib: dig(v('[name=cClassTrib]')) };
     const num = (s, d) => { const n = Number(String(s).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : d; };
@@ -869,7 +869,7 @@
     if (Sis.rota().mod === 'cobranca') testar();
   });
   /* Os passos de configuração ficam aqui na tela: o sistema mostra só o próximo, com o botão que leva até lá. */
-  const FUNCAO = '1.2.0'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
+  const FUNCAO = '1.2.1'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
   const CONFERINDO = '<p class="small muted">Conferindo a função, o certificado, o banco e a Sefin…</p>';
   const painelSb = (c) => { const r = /^https:\/\/([a-z0-9]+)\.supabase\./.exec((window.SOUZA_CONFIG || {}).supabaseUrl || ''); return r ? `https://supabase.com/dashboard/project/${r[1]}/${c}` : 'https://supabase.com/dashboard'; };
   let codigoFn = '';
