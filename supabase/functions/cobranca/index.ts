@@ -23,7 +23,7 @@
 import forge from "npm:node-forge@1.4.5";
 import { SignedXml } from "npm:xml-crypto@6.1.2";
 
-const VERSAO = "1.2.1"; // o sistema compara com esta para avisar que há código novo
+const VERSAO = "1.2.2"; // o sistema compara com esta para avisar que há código novo
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
 
 /* ------------------------------------------------------------------ respostas */
@@ -540,6 +540,13 @@ async function inter(metodo: string, caminho: string, corpo?: unknown, tentativa
   return { status: r.status, json: lerJson(r.texto) };
 }
 
+/** DDD e número, aceitando +55 ou zero na frente. Fixo tem 10 números; celular, 11. */
+function telefoneBR(v: unknown) {
+  let f = dig(v).replace(/^0+/, "");
+  if (f.length > 11 && f.startsWith("55")) f = f.slice(2);
+  return f.length === 10 || f.length === 11 ? { ddd: f.slice(0, 2), telefone: f.slice(2) } : {};
+}
+
 type Pagador = { doc: string; nome: string; email?: string; fone?: string; end: Endereco & { cidade?: string; uf?: string } };
 
 function corpoBoleto(b: { seuNumero: string; valor: number; vencimento: string; pagador: Pagador; diasAgenda?: number; multa?: number; juros?: number; mensagem?: string[] }) {
@@ -549,7 +556,6 @@ function corpoBoleto(b: { seuNumero: string; valor: number; vencimento: string; 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.vencimento)) throw new Falha("Data de vencimento inválida.");
   const falta = [!texto(b.pagador.nome) && "nome", !texto(e.logradouro) && "endereço", !texto(e.cidade) && "cidade", !/^[A-Z]{2}$/.test(String(e.uf || "").toUpperCase()) && "UF", dig(e.cep).length !== 8 && "CEP"].filter(Boolean);
   if (falta.length) throw new Falha(`Faltam dados do pagador: ${falta.join(", ")}.`);
-  const fone = dig(b.pagador.fone);
   const corpo: Record<string, unknown> = {
     seuNumero: texto(b.seuNumero, 15) || "1",
     valorNominal: Number(dec2(b.valor)),
@@ -560,8 +566,7 @@ function corpoBoleto(b: { seuNumero: string; valor: number; vencimento: string; 
       endereco: texto(e.logradouro, 100), numero: texto(e.numero, 10) || undefined, complemento: texto(e.complemento, 30) || undefined,
       bairro: texto(e.bairro, 60) || undefined, cidade: texto(e.cidade, 60), uf: String(e.uf).toUpperCase(), cep: dig(e.cep),
       email: texto(b.pagador.email, 50) || undefined,
-      ddd: fone.length >= 10 ? fone.slice(-11, -9) || fone.slice(0, 2) : undefined,
-      telefone: fone.length >= 10 ? fone.slice(2).slice(-9) : undefined,
+      ...telefoneBR(b.pagador.fone),
     },
     formasRecebimento: ["BOLETO", "PIX"],
   };
@@ -597,7 +602,8 @@ async function boletoEmitir(b: Parameters<typeof corpoBoleto>[0]) {
   let c: Record<string, unknown> = { ok: true, codigo, situacao: "EM_PROCESSAMENTO" };
   for (let i = 0; i < 5; i++) {
     await new Promise((ok) => setTimeout(ok, i ? 1500 : 600));
-    const x = await boletoConsultar(codigo);
+    // o boleto já existe: se a consulta cair, devolve o código mesmo assim, para não parecer que falhou
+    const x = await boletoConsultar(codigo).catch(() => ({ ok: false as const }));
     if (x.ok) { c = x; if (x.linha || x.situacao === "FALHA_EMISSAO") break; }
   }
   return { ...c, ambiente: env("INTER_AMBIENTE").toLowerCase() === "sandbox" ? "sandbox" : "producao" };
