@@ -144,6 +144,15 @@
   const imagem = (pg, emb, dx, dy, w, h) => pg.drawImage(emb, Object.assign(ponto(pg, dx, dy), { width: w, height: h }));
   const texto = (pg, t, dx, dy, o) => pg.drawText(t, Object.assign(ponto(pg, dx, dy), o));
 
+  // as letras do PDF só têm os caracteres do português e afins: acento gravado em duas partes (Mac) vira uma letra só; emoji sai
+  const EXTRAS = '\u20AC\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u017D\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A\u0153\u017E\u0178';
+  const cabeNoPdf = (ch) => (ch >= ' ' && ch <= '~') || (ch >= '\u00A0' && ch <= '\u00FF') || EXTRAS.includes(ch);
+  function imprimivel(t) {
+    return Array.from(String(t == null ? '' : t).normalize('NFC')).map((ch) => (cabeNoPdf(ch) ? ch : /\s/.test(ch) ? ' ' : Array.from(ch.normalize('NFKD')).filter(cabeNoPdf).join(''))).join('').replace(/ {2,}/g, ' ').trim();
+  }
+  /** O PDF já traz assinatura digital (certificado)? Mexer no arquivo a invalida. */
+  const temAssinaturaDigital = (bytes) => /\/ByteRange\s*\[/.test(new TextDecoder('latin1').decode(bytes));
+
   /** Quebra um texto em linhas que cabem na largura. */
   function linhas(t, font, tam, larg) {
     const out = []; let cur = '';
@@ -173,7 +182,8 @@
   /** Assina: rubricas, assinatura na página escolhida e a folha de assinatura no final. */
   async function assinar() {
     const { PDFDocument, rgb, StandardFonts } = window.PDFLib;
-    const c = cfg(), r = c.responsavel;
+    const c = cfg(), rs = c.responsavel;
+    const r = { nome: imprimivel(rs.nome), registro: imprimivel(rs.registro), cargo: imprimivel(rs.cargo) };
     const orig = new Uint8Array(est.bytes);
     const hashOrig = await sha256(orig);
     const codigo = gerarCodigo(), cod = codigoFmt(codigo);
@@ -223,7 +233,7 @@
       return k;
     };
     const meia = (larg - 20) / 2, x2 = L + meia + 20;
-    y = Math.min(campo('Documento', est.arq.name, L, y, meia), campo('Páginas', `${n} ${n === 1 ? 'página' : 'páginas'}, mais esta folha`, x2, y, meia)) - 10;
+    y = Math.min(campo('Documento', imprimivel(est.arq.name) || 'documento.pdf', L, y, meia), campo('Páginas', `${n} ${n === 1 ? 'página' : 'páginas'}, mais esta folha`, x2, y, meia)) - 10;
     y = Math.min(campo('Signatário', r.nome || '', L, y, meia), campo('Registro', r.registro || '', x2, y, meia)) - 10;
     y = Math.min(campo('Data e hora', `${dataHora(agora)} (${fuso(agora)})`, L, y, meia), campo('Código de verificação', cod, x2, y, meia, fb, 13)) - 10;
     fl.drawText('Impressão digital do documento original (SHA-256)', { x: L, y: y - 9, size: 8.5, font: f, color: cinza });
@@ -244,12 +254,44 @@
     const legenda = ['Confira a autenticidade', 'apontando a câmera para o', 'QR code ou em', URL_VERIF.replace(/^https?:\/\//, '').replace(/\/$/, ''), `com o código ${cod}.`];
     legenda.forEach((t, i) => { const tf = i === 0 ? fb : f; fl.drawText(t, { x: qx - 14 - tf.widthOfTextAtSize(t, 8.5), y: qy + lado - 10 - i * 12, size: 8.5, font: tf, color: i === 0 ? tinta : cinza }); });
     const emp = c.empresa || {};
-    const rod = [emp.nome || 'Souza Engenharia', emp.site, emp.email].filter(Boolean).join(' · ');
+    const rod = [emp.nome || 'Souza Engenharia', emp.site, emp.email].map(imprimivel).filter(Boolean).join(' · ');
     fl.drawText(rod, { x: L, y: 40, size: 8, font: f, color: cinza });
     doc.setProducer('Souza Engenharia · Assinatura de PDF');
     const saida = await doc.save();
     const hashAss = await sha256(saida);
     return { saida, codigo, cod, hashOrig, hashAss, agora, n, pagAssin };
+  }
+
+  /* ---------- registro: cópia no Drive, envio e cancelamento ---------- */
+  const LIMITE_DRIVE = 35 * 1024 * 1024;
+  const naMemoria = new Map(); // código -> PDF assinado que ainda não chegou ao Drive (até fechar o sistema)
+  const registro = (codigo) => { const x = B.store.get(T, codigo); return x && x.tipo === 'assinatura' && !x.excluido ? x.dados : null; };
+  /** Guarda o PDF assinado no Drive e anota o endereço no registro. */
+  async function enviarDrive(codigo, blob) {
+    const d = registro(codigo); if (!d) throw new Error('Não encontrei o registro deste documento.');
+    if (!cfg().ponte.url) throw new Error('A ponte do Google Drive não está configurada.');
+    if (!navigator.onLine) throw new Error('Sem internet.');
+    if (blob.size > LIMITE_DRIVE) throw new Error('O PDF é grande demais para a ponte do Drive (mais de 35 MB).');
+    const em = new Date(d.em), base = String(d.nome || 'documento').replace(/\.pdf$/i, '');
+    const r = await B.ponte({ acao: 'foto', obra: 'Documentos assinados', dia: `${em.getFullYear()}-${p2(em.getMonth() + 1)}`, nome: B.nomePasta(`${base}_assinado - ${codigoFmt(codigo)}.pdf`), base64: await B.blobBase64(blob), tipo: 'application/pdf' });
+    B.store.salvar(T, codigo, 'assinatura', Object.assign({}, registro(codigo) || d, { drive: { id: r.id, url: r.url } }), null);
+    naMemoria.delete(codigo);
+  }
+  async function reenviar(codigo, blob) {
+    ui.toast('Guardando no Drive…');
+    try { await enviarDrive(codigo, blob); ui.toast('Cópia guardada no Drive.'); Sis.desenhar(true); }
+    catch (e) { ui.toast('A cópia no Drive não foi enviada: ' + e.message, 'erro'); }
+  }
+  /** Situação do código na página pública: só abre para os outros depois que o registro sobe. */
+  function pintarEnvio(box, codigo, vez = 0) {
+    if (!document.body.contains(box)) return;
+    const falta = B.pendente(T, codigo);
+    box.className = `fs-rel-st ${falta ? 'aviso' : 'ok'}`;
+    box.innerHTML = falta ? `${icone('alerta')}<span>O código ainda não funciona para quem recebe: o registro está só neste aparelho e sobe na próxima sincronização. Espere esta linha ficar verde para mandar o documento.</span>`
+      : `${icone('check')}<span>Registro enviado: o código já funciona para quem recebe.</span>`;
+    if (!falta) return;
+    if (navigator.onLine && vez % 5 === 0) B.sync.agora();
+    setTimeout(() => pintarEnvio(box, codigo, vez + 1), 2000);
   }
 
   /* ---------- telas ---------- */
@@ -262,8 +304,8 @@
       ${falta.length ? `<a class="r-aviso" href="#/configuracoes">${icone('info')}<span>Falta ${falta.join(' e ')}. Envie em Configurações, no quadro "Assinatura e rubrica".</span></a>` : ''}
       <label class="card as-drop ${c.assinatura ? '' : 'off'}" data-q="as-drop">${icone('caneta')}<b>Escolher o PDF</b><span>ou arraste o arquivo para cá</span><input type="file" accept="application/pdf,.pdf" data-q="as-arq" hidden ${c.assinatura ? '' : 'disabled'}></label>
       <section class="card"><div class="hd"><div><h3>Documentos assinados</h3><p>O código de cada um abre a página de verificação, com o documento.</p></div></div><div class="bd">
-        ${l.length ? `<div class="as-lista">${l.map((d) => `<div class="as-it"><span class="as-it-ic">${icone('nota')}</span><span class="as-it-t"><b>${esc(d.nome)}</b><small>${esc(dataHora(new Date(d.em)))} · ${d.paginas} ${d.paginas === 1 ? 'página' : 'páginas'}${d.pagAssin && d.pagAssin !== d.paginas ? `, assinatura na página ${d.pagAssin}` : ''} · código ${esc(codigoFmt(d.codigo))}${d.drive ? '' : ' · sem cópia no Drive'}</small></span>
-            <span class="as-it-a">${d.drive ? `<a class="btn sm ghost" href="${esc(d.drive.url)}" target="_blank" rel="noopener">${icone('externo')}Abrir</a>` : ''}<button class="btn sm ghost" data-a="as-copiar" data-c="${esc(d.codigo)}">${icone('copiar2')}Link de verificação</button></span></div>`).join('')}</div>`
+        ${l.length ? `<div class="as-lista">${l.map((d) => `<div class="as-it"><span class="as-it-ic">${icone('nota')}</span><span class="as-it-t"><b>${esc(d.nome)}</b><small>${esc(dataHora(new Date(d.em)))} · ${d.paginas} ${d.paginas === 1 ? 'página' : 'páginas'}${d.pagAssin && d.pagAssin !== d.paginas ? `, assinatura na página ${d.pagAssin}` : ''} · código ${esc(codigoFmt(d.codigo))}${d.drive ? '' : ' · sem cópia no Drive'}${B.pendente(T, d.codigo) ? ' · código ainda não enviado' : ''}</small>${d.cancelado ? `<small class="as-canc">Cancelado em ${esc(dataHora(new Date(d.cancelado.em)))}${d.cancelado.motivo ? `: ${esc(d.cancelado.motivo)}` : ''}</small>` : ''}</span>
+            <span class="as-it-a">${d.drive ? `<a class="btn sm ghost" href="${esc(d.drive.url)}" target="_blank" rel="noopener">${icone('externo')}Abrir</a>` : `<button class="btn sm ghost" data-a="as-drive" data-c="${esc(d.codigo)}">${icone('enviar')}Enviar ao Drive</button>`}<button class="btn sm ghost" data-a="as-copiar" data-c="${esc(d.codigo)}">${icone('copiar2')}Link de verificação</button>${d.cancelado ? '' : `<button class="btn sm ghost" data-a="as-cancelar-doc" data-c="${esc(d.codigo)}">${icone('fechar')}Cancelar</button>`}</span></div>`).join('')}</div>`
           : '<p class="small muted">Nenhum documento assinado ainda.</p>'}</div></section>`;
     const drop = $('[data-q=as-drop]', el), inp = $('[data-q=as-arq]', el);
     inp.addEventListener('change', () => { if (inp.files[0]) abrirPdf(inp.files[0]); });
@@ -277,6 +319,7 @@
       ui.toast('Abrindo o PDF…');
       await libs();
       const bytes = await file.arrayBuffer();
+      if (temAssinaturaDigital(bytes) && !(await ui.confirmar({ titulo: 'Este PDF já tem assinatura digital', msg: 'Se você assinar aqui, a assinatura digital que já está no arquivo deixa de valer.\nPara manter as duas, assine com o certificado digital no programa dele, sem passar por aqui.', ok: 'Assinar mesmo assim', perigo: true }))) return;
       const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(bytes.slice(0)) }).promise;
       est.arq = file; est.bytes = bytes; est.nPag = pdf.numPages; est.pag = pdf.numPages; est.pdf = pdf; est.ultimo = null;
       est.pos = null; est.moveu = false;
@@ -449,6 +492,34 @@
     const url = linkVerif(b.dataset.c);
     try { await navigator.clipboard.writeText(url); ui.toast('Link de verificação copiado.'); } catch { ui.alerta({ titulo: 'Link de verificação', msg: url }); }
   };
+  A['as-drive'] = (b) => {
+    const codigo = b.dataset.c, blob = naMemoria.get(codigo);
+    if (blob) { reenviar(codigo, blob); return; }
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/pdf,.pdf';
+    inp.addEventListener('change', async () => {
+      const f = inp.files[0], d = registro(codigo); if (!f || !d) return;
+      const h = await sha256(await f.arrayBuffer());
+      if (h !== d.hashAssinado) { ui.alerta({ titulo: 'Não é o arquivo assinado', msg: h === d.hashOriginal ? 'Este é o PDF original, antes da assinatura. Escolha o que foi baixado depois de assinar (termina em "_assinado").' : `Escolha o PDF assinado com o código ${codigoFmt(codigo)}, sem nenhuma alteração. Ele foi baixado com o nome "${d.arquivo || ''}".` }); return; }
+      reenviar(codigo, f);
+    });
+    inp.click();
+  };
+  A['as-cancelar-doc'] = (b) => {
+    const codigo = b.dataset.c, d = registro(codigo); if (!d || d.cancelado) return;
+    ui.abrirModal({
+      titulo: 'Cancelar documento assinado', sub: esc(d.nome),
+      corpo: `<p class="small">A página de verificação passa a dizer que este documento não vale mais. O arquivo continua no Drive e com quem já recebeu.</p>
+        <label class="f req"><span>Motivo (aparece para quem verificar)</span><input class="inp" name="motivo" maxlength="200" placeholder="Ex.: Substituído pela revisão 2"></label>`,
+      botoes: [{ rot: 'Voltar' }, { rot: 'Cancelar documento', classe: 'primary perigo', acao: (m) => {
+        const cx = $('[name=motivo]', m.el), motivo = cx.value.trim();
+        if (!motivo) { cx.classList.add('erro'); cx.focus(); return; }
+        const atual = registro(codigo); if (!atual) { m.fechar(); return; }
+        B.store.salvar(T, codigo, 'assinatura', Object.assign({}, atual, { cancelado: { em: new Date().toISOString(), motivo } }), null);
+        m.fechar(); Sis.desenhar(true);
+        ui.toast('Documento cancelado.', '', { rot: 'Desfazer', fn: () => { const x = Object.assign({}, registro(codigo)); if (!x.cancelado) return; delete x.cancelado; B.store.salvar(T, codigo, 'assinatura', x, null); Sis.desenhar(true); } });
+      } }],
+    });
+  };
   A['as-assinar'] = async (b) => {
     if (est.processando) return;
     const c = cfg();
@@ -457,25 +528,19 @@
     let res;
     try { res = await assinar(); }
     catch (e) { est.processando = false; b.disabled = false; b.innerHTML = rot; ui.alerta({ titulo: 'Não foi possível assinar', msg: e.message }); return; }
-    const base = est.arq.name.replace(/\.pdf$/i, '');
+    const original = est.arq.name.normalize('NFC'), base = original.replace(/\.pdf$/i, '');
     const nome = `${base}_assinado.pdf`;
     const blob = new Blob([res.saida], { type: 'application/pdf' });
     ui.baixarArquivo(nome, blob);
     // registro (só texto) e a cópia no Drive, para a verificação mostrar o documento
-    const reg = { nome: est.arq.name, arquivo: nome, paginas: res.n, pagAssin: res.pagAssin, signatario: c.responsavel.nome, registro: c.responsavel.registro, cargo: c.responsavel.cargo, em: res.agora.toISOString(), hashOriginal: res.hashOrig, hashAssinado: res.hashAss, tamanho: res.saida.length };
-    let aviso = '';
-    if (!c.ponte.url) aviso = 'A ponte do Google Drive não está configurada: a página de verificação vai mostrar os dados, mas não o documento.';
-    else if (!navigator.onLine) aviso = 'Sem internet: a cópia no Drive não foi enviada. A página de verificação vai mostrar os dados, mas não o documento.';
-    else if (res.saida.length > 35 * 1024 * 1024) aviso = 'O PDF é grande demais para a ponte do Drive (mais de 35 MB).';
-    else {
-      b.textContent = 'Guardando no Drive…';
-      try {
-        const d = new Date();
-        const r = await B.ponte({ acao: 'foto', obra: 'Documentos assinados', dia: `${d.getFullYear()}-${p2(d.getMonth() + 1)}`, nome: B.nomePasta(`${base}_assinado - ${res.cod}.pdf`), base64: await B.blobBase64(blob), tipo: 'application/pdf' });
-        reg.drive = { id: r.id, url: r.url };
-      } catch (e) { aviso = 'A cópia no Drive não foi enviada: ' + e.message; }
-    }
+    const reg = { nome: original, arquivo: nome, paginas: res.n, pagAssin: res.pagAssin, signatario: c.responsavel.nome, registro: c.responsavel.registro, cargo: c.responsavel.cargo, em: res.agora.toISOString(), hashOriginal: res.hashOrig, hashAssinado: res.hashAss, tamanho: res.saida.length };
+    // o registro entra antes do Drive: se o envio falhar ou a janela fechar, o código continua valendo
     B.store.salvar(T, res.codigo, 'assinatura', reg, null);
+    naMemoria.set(res.codigo, blob);
+    let aviso = '';
+    b.textContent = 'Guardando no Drive…';
+    try { await enviarDrive(res.codigo, blob); }
+    catch (e) { aviso = `A cópia no Drive não foi enviada: ${e.message} Até lá, a página de verificação mostra os dados, mas não o documento. Na lista de documentos assinados, use "Enviar ao Drive".`; }
     est.processando = false;
     est.arq = null; est.bytes = null; est.pdf = null;
     location.hash = '#/assinar';
@@ -483,7 +548,9 @@
       titulo: 'Documento assinado', sub: esc(nome),
       corpo: `<div class="r-codbox"><div><span>Código de verificação</span><b class="r-cod-v">${esc(res.cod)}</b></div><div><span>Páginas</span><b>${res.n} + folha de assinatura</b></div>${res.n > 1 ? `<div><span>Assinatura</span><b>Página ${res.pagAssin}</b></div>` : ''}</div>
         <p class="small muted" style="margin-top:10px">O arquivo foi baixado. Quem receber pode conferir em ${esc(URL_VERIF.replace(/^https?:\/\//, ''))} com o código ou pelo QR code da última folha.</p>
+        <p class="fs-rel-st" data-q="as-envio"></p>
         ${aviso ? `<p class="fs-quando">${icone('alerta')}${esc(aviso)}</p>` : ''}`,
+      aoAbrir: (el) => pintarEnvio($('[data-q=as-envio]', el), res.codigo),
       botoes: [{ rot: 'Fechar' }, { rot: 'Copiar link de verificação', classe: 'primary', acao: async () => { try { await navigator.clipboard.writeText(linkVerif(res.codigo)); ui.toast('Link copiado.'); } catch { ui.alerta({ titulo: 'Link de verificação', msg: linkVerif(res.codigo) }); } } }],
     });
   };
