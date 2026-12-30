@@ -17,13 +17,16 @@
 //   PONTE_URL            endereço do projeto da ponte na Netlify (ex.: https://souza-ponte.netlify.app)
 //   PONTE_CHAVE          (opcional) a mesma chave do segredo PONTE_CHAVE da Netlify; sem ela, a ponte confere o certificado
 //   NFSE_LEIAUTE         (opcional) "1.01" para emitir em produção no leiaute antigo; o padrão é 1.02 (NT 009)
+//   ROTINA_CHAVE         (baixa automática) chave longa e aleatória, a mesma do cofre do banco e a do SQL da área
+//   AREA_URL             (baixa automática) endereço do projeto Supabase da Área do cliente
+//   AREA_ANON            (baixa automática) chave pública (anon) desse projeto
 //   TLS_CA               (opcional) cadeia PEM extra para confiar no servidor, se algum usar AC própria
 
 // deno-lint-ignore-file no-explicit-any
 import forge from "npm:node-forge@1.4.5";
 import { SignedXml } from "npm:xml-crypto@6.1.2";
 
-const VERSAO = "1.2.1"; // o sistema compara com esta para avisar que há código novo
+const VERSAO = "1.3.0"; // o sistema compara com esta para avisar que há código novo
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
 
 /* ------------------------------------------------------------------ respostas */
@@ -540,6 +543,13 @@ async function inter(metodo: string, caminho: string, corpo?: unknown, tentativa
   return { status: r.status, json: lerJson(r.texto) };
 }
 
+/** DDD e número, aceitando +55 ou zero na frente. Fixo tem 10 números; celular, 11. */
+function telefoneBR(v: unknown) {
+  let f = dig(v).replace(/^0+/, "");
+  if (f.length > 11 && f.startsWith("55")) f = f.slice(2);
+  return f.length === 10 || f.length === 11 ? { ddd: f.slice(0, 2), telefone: f.slice(2) } : {};
+}
+
 type Pagador = { doc: string; nome: string; email?: string; fone?: string; end: Endereco & { cidade?: string; uf?: string } };
 
 function corpoBoleto(b: { seuNumero: string; valor: number; vencimento: string; pagador: Pagador; diasAgenda?: number; multa?: number; juros?: number; mensagem?: string[] }) {
@@ -549,7 +559,6 @@ function corpoBoleto(b: { seuNumero: string; valor: number; vencimento: string; 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.vencimento)) throw new Falha("Data de vencimento inválida.");
   const falta = [!texto(b.pagador.nome) && "nome", !texto(e.logradouro) && "endereço", !texto(e.cidade) && "cidade", !/^[A-Z]{2}$/.test(String(e.uf || "").toUpperCase()) && "UF", dig(e.cep).length !== 8 && "CEP"].filter(Boolean);
   if (falta.length) throw new Falha(`Faltam dados do pagador: ${falta.join(", ")}.`);
-  const fone = dig(b.pagador.fone);
   const corpo: Record<string, unknown> = {
     seuNumero: texto(b.seuNumero, 15) || "1",
     valorNominal: Number(dec2(b.valor)),
@@ -560,8 +569,7 @@ function corpoBoleto(b: { seuNumero: string; valor: number; vencimento: string; 
       endereco: texto(e.logradouro, 100), numero: texto(e.numero, 10) || undefined, complemento: texto(e.complemento, 30) || undefined,
       bairro: texto(e.bairro, 60) || undefined, cidade: texto(e.cidade, 60), uf: String(e.uf).toUpperCase(), cep: dig(e.cep),
       email: texto(b.pagador.email, 50) || undefined,
-      ddd: fone.length >= 10 ? fone.slice(-11, -9) || fone.slice(0, 2) : undefined,
-      telefone: fone.length >= 10 ? fone.slice(2).slice(-9) : undefined,
+      ...telefoneBR(b.pagador.fone),
     },
     formasRecebimento: ["BOLETO", "PIX"],
   };
@@ -597,10 +605,153 @@ async function boletoEmitir(b: Parameters<typeof corpoBoleto>[0]) {
   let c: Record<string, unknown> = { ok: true, codigo, situacao: "EM_PROCESSAMENTO" };
   for (let i = 0; i < 5; i++) {
     await new Promise((ok) => setTimeout(ok, i ? 1500 : 600));
-    const x = await boletoConsultar(codigo);
+    // o boleto já existe: se a consulta cair, devolve o código mesmo assim, para não parecer que falhou
+    const x = await boletoConsultar(codigo).catch(() => ({ ok: false as const }));
     if (x.ok) { c = x; if (x.linha || x.situacao === "FALHA_EMISSAO") break; }
   }
   return { ...c, ambiente: env("INTER_AMBIENTE").toLowerCase() === "sandbox" ? "sandbox" : "producao" };
+}
+
+/* ------------------------------------------------------------------ baixa automática (de hora em hora, pelo agendador do banco) */
+
+type Linha = { id: string; user_id: string; dados: any; atualizado_em: string };
+const PAGO = ["RECEBIDO", "MARCADO_RECEBIDO"], FIM = ["CANCELADO", "EXPIRADO", "FALHA_EMISSAO"];
+const aberto = (s: string) => !PAGO.includes(s) && !FIM.includes(s);
+const CONSULTA_NFSE = "https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave="; // a mesma do js/cobranca.js
+
+async function iguais(a: string, b: string) {
+  const h = async (s: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  const [x, y] = [await h(a), await h(b)];
+  return x.reduce((t, v, i) => t | (v ^ y[i]), 0) === 0;
+}
+
+async function tabela(caminho: string, init: { method?: string; body?: unknown; prefer?: string } = {}) {
+  const k = env("SUPABASE_SERVICE_ROLE_KEY");
+  const r = await fetch(`${env("SUPABASE_URL")}/rest/v1/${caminho}`, {
+    method: init.method || "GET", signal: AbortSignal.timeout(20000), body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    headers: { apikey: k, Authorization: `Bearer ${k}`, "Content-Type": "application/json", ...(init.prefer ? { Prefer: init.prefer } : {}) },
+  });
+  if (!r.ok) throw new Error(`Banco de dados: erro ${r.status}.`);
+  const t = await r.text();
+  return t ? JSON.parse(t) : null;
+}
+async function area(fn: string, corpo: Record<string, unknown>) {
+  const k = env("AREA_ANON");
+  const r = await fetch(`${env("AREA_URL").replace(/\/+$/, "")}/rest/v1/rpc/${fn}`, {
+    method: "POST", signal: AbortSignal.timeout(20000), body: JSON.stringify({ p_chave: env("ROTINA_CHAVE"), ...corpo }),
+    headers: { apikey: k, ...(k.startsWith("eyJ") ? { Authorization: `Bearer ${k}` } : {}), "Content-Type": "application/json" },
+  });
+  if (!r.ok) throw new Error(`Área do cliente: erro ${r.status}.`);
+  return await r.json();
+}
+
+/** Muda um registro sem passar por cima do portal: só grava se ninguém mexeu desde a leitura; se mexeu, lê de novo.
+    `muda` altera os dados e devolve false quando não há o que gravar. */
+async function mudar(id: string, muda: (d: any) => boolean): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    const [l] = await tabela(`comercial?id=eq.${encodeURIComponent(id)}&excluido=is.false&select=id,user_id,dados,atualizado_em`) as Linha[];
+    if (!l || !muda(l.dados)) return;
+    const em = new Date(Math.max(Date.now(), Date.parse(l.atualizado_em) + 2)).toISOString();
+    const r = await tabela(`comercial?id=eq.${encodeURIComponent(id)}&user_id=eq.${l.user_id}&atualizado_em=eq.${encodeURIComponent(l.atualizado_em)}&select=id`,
+      { method: "PATCH", body: { dados: l.dados, atualizado_em: em }, prefer: "return=representation" });
+    if (r.length) return;
+  }
+  throw new Error("O registro está sendo editado agora; fica para a próxima conferência.");
+}
+
+/** A mesma regra do portal (anotarPago, em clientes.js): diferença de juros ou desconto fica em valorPago. */
+function pagarParcela(p: any, data: string, valor: number) {
+  p.pago = true; p.dataPago = data;
+  delete p.valorPago;
+  if (!(valor > 0)) return;
+  if (!(Number(p.valor) > 0)) p.valor = Number(dec2(valor));
+  else if (Math.abs(valor - p.valor) >= 0.005) p.valorPago = Number(dec2(valor));
+}
+
+/** O retrato dos pagamentos que o cliente vê (finDe, em area-cliente.js, e publico, em cobranca.js). */
+function financeiroDe(contrato: any, reg: (id: string) => any) {
+  const ps = (contrato.parcelas || []).map((p: any) => {
+    const x: any = { desc: p.desc || "", valor: Number(p.valor) || 0, venc: p.venc || "", pago: !!p.pago, dataPago: p.pago ? p.dataPago || "" : "" };
+    const b = p.boletoId && reg(p.boletoId), n = p.nfseId && reg(p.nfseId), c: any = {};
+    if (b && aberto(b.situacao) && b.linha && b.ambiente !== "sandbox") c.boleto = { linha: b.linha, pix: b.pix || "", venc: b.vencimento, valor: b.valor };
+    if (n && n.situacao !== "cancelada" && n.ambiente === "producao") c.nota = { numero: n.numero, url: CONSULTA_NFSE + n.chave };
+    if (c.boleto || c.nota) x.cobranca = c;
+    return x;
+  });
+  return { valor: Number(contrato.valor) || ps.reduce((t: number, p: any) => t + p.valor, 0), parcelas: ps };
+}
+/** Trava "só depois do pagamento total" (aplicarPagamento, em rdo-relatorio.js). */
+function aplicarPagamento(lista: any[], pago: boolean): boolean {
+  let mudou = false;
+  for (const n of lista || []) {
+    if (n.bloqueio && n.bloqueio.pagamento && n.bloqueio.ativo !== !pago) { n.bloqueio.ativo = !pago; mudou = true; }
+    if (n.filhos && aplicarPagamento(n.filhos, pago)) mudou = true;
+  }
+  return mudou;
+}
+/** Comparação sem depender da ordem das chaves (o banco reordena o JSON). */
+const canon = (v: any): string => Array.isArray(v) ? `[${v.map(canon).join()}]`
+  : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canon(v[k])).join()}}` : JSON.stringify(v ?? null);
+
+async function rotinaBaixa() {
+  const res = { conferidos: 0, pagos: 0, area: 0, erros: [] as string[] };
+  const boletos = await tabela("comercial?tipo=eq.boleto&excluido=is.false&select=id,user_id,dados,atualizado_em") as Linha[];
+  if (!boletos.length) return res;
+  const abertos = boletos.filter((l) => l.dados.codigo && aberto(l.dados.situacao)).sort((a, b) => String(a.dados.vencimento).localeCompare(String(b.dados.vencimento))).slice(0, 150);
+  const falhou = (onde: string, e: unknown) => { res.erros.push(`${onde}: ${(e as Error).message}`.slice(0, 200)); };
+  const conferir = async (l: Linha) => {
+    const x = await boletoConsultar(l.dados.codigo);
+    if (!x.ok) throw new Error(x.erros.join(" "));
+    res.conferidos++;
+    const pago = PAGO.includes(x.situacao), ref = l.dados.ref;
+    // primeiro a parcela: se ela falhar, o boleto continua "em aberto" e a próxima conferência tenta de novo
+    if (pago && ref && ref.sid && ref.pid) {
+      await mudar(ref.sid, (d) => {
+        const p = ((d.contrato || {}).parcelas || []).find((y: any) => y.id === ref.pid);
+        if (!p || p.pago) return false;
+        pagarParcela(p, x.dataSituacao || agoraBR().slice(0, 10), x.valorRecebido || l.dados.valor);
+        return true;
+      });
+    }
+    let novoPago = false;
+    await mudar(l.id, (d) => {
+      const antes = canon(d);
+      novoPago = pago && aberto(d.situacao);
+      Object.assign(d, { situacao: x.situacao || d.situacao, dataSituacao: x.dataSituacao || d.dataSituacao || "", linha: x.linha || d.linha || "", pix: x.pix || d.pix || "",
+        nossoNumero: x.nossoNumero || d.nossoNumero || "", valorRecebido: x.valorRecebido || d.valorRecebido || 0, origem: x.origem || d.origem || "" });
+      return canon(d) !== antes;
+    });
+    if (novoPago) res.pagos++;
+  };
+  for (let i = 0; i < abertos.length; i += 5) await Promise.all(abertos.slice(i, i + 5).map((l) => conferir(l).catch((e) => falhou(`Boleto ${l.dados.seuNumero || l.id}`, e))));
+
+  // Área do cliente: compara com o que está lá, então uma falha se conserta sozinha na conferência seguinte
+  const sids = [...new Set(boletos.map((l) => l.dados.ref && l.dados.ref.sid).filter(Boolean))] as string[];
+  if (sids.length && env("AREA_URL")) {
+    try {
+      const linhas = await area("baixa_ler", { p_contratos: sids }) as any[];
+      if (linhas.length) {
+        const regs = await tabela("comercial?tipo=in.(servico,boleto,nfse)&excluido=is.false&select=id,dados") as Linha[];
+        const mapa = new Map(regs.map((r) => [r.id, r.dados]));
+        for (const s of linhas) {
+          try {
+            const c = (mapa.get(s.contrato_id) || {}).contrato;
+            if (!c) continue; // contrato saiu da carteira: o cliente continua vendo o último retrato
+            const f = financeiroDe(c, (id) => mapa.get(id));
+            const est = Array.isArray(s.estrutura) ? s.estrutura : null;
+            const trava = !!est && aplicarPagamento(est, f.parcelas.length > 0 && f.parcelas.every((p: any) => p.pago));
+            if (!trava && canon(f) === canon(s.financeiro)) continue;
+            if (await area("baixa_gravar", { p_id: s.id, p_em: s.atualizado_em, p_financeiro: f, p_estrutura: trava ? est : null })) res.area++;
+          } catch (e) { falhou("Área do cliente", e); }
+        }
+      }
+    } catch (e) { falhou("Área do cliente", e); }
+  }
+  // o portal mostra quando foi a última conferência, para uma parada não passar despercebida
+  const agora = new Date().toISOString();
+  await tabela("comercial?on_conflict=id", { method: "POST", prefer: "resolution=merge-duplicates,return=minimal",
+    body: { id: "baixa-auto", user_id: boletos[0].user_id, tipo: "baixa-auto", grupo: null, excluido: false, atualizado_em: agora, dados: { em: agora, ...res, erros: res.erros.slice(0, 5) } } });
+  return res;
 }
 
 /* ------------------------------------------------------------------ ações */
@@ -659,6 +810,11 @@ export async function tratar(req: Request): Promise<Response> {
   const resp = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status, headers: { ...h, "Content-Type": "application/json; charset=utf-8" } });
   try {
     if (req.method !== "POST") throw new Falha("Use POST.", 405);
+    const rotina = req.headers.get("x-rotina");
+    if (rotina) { // o agendador do banco: só faz a conferência, nenhuma outra ação
+      if (env("ROTINA_CHAVE").length < 32 || !(await iguais(rotina, env("ROTINA_CHAVE")))) throw new Falha("Chave da rotina recusada.", 401);
+      return resp({ ok: true, ...(await rotinaBaixa()) });
+    }
     await dono(req);
     const c = (await req.json().catch(() => ({}))) as Corpo;
     const fn = ACOES[String(c.acao || "")];
