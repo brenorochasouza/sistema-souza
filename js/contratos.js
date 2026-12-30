@@ -436,7 +436,7 @@
   }
 
   /* ---------- edição ao vivo ---------- */
-  const valorDe = (s) => { const t = String(s || '').trim(); if (!t) return 0; const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); return Number.isFinite(n) ? r2(n) : 0; };
+  const valorDe = (s) => { const t = String(s || '').trim(); if (!t) return 0; const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t); return Number.isFinite(n) ? r2(n) : 0; };
   function setPath(o, path, v) { const ks = path.split('.'); let x = o; ks.slice(0, -1).forEach((k) => { x[k] = x[k] || {}; x = x[k]; }); x[ks[ks.length - 1]] = v; }
   function atualizarSoma(el) {
     const q = $('[data-q=soma]', el); if (!q || !est.ct) return;

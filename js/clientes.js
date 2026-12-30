@@ -148,9 +148,13 @@
   function valorDe(txt) {
     let t = String(txt || '').replace(/[^\d,.]/g, '');
     if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, ''); // 15.000 é quinze mil
     const n = parseFloat(t);
     return isNaN(n) ? 0 : n;
   }
+  /** Percentual: aqui o ponto é sempre decimal (33.333 é trinta e três). */
+  const pctDe = (txt) => { const n = parseFloat(String(txt || '').replace(/[^\d,.]/g, '').replace(',', '.')); return isNaN(n) ? 0 : n; };
+  const FOLGA_PCT = 0.05; // três marcos de 33,33% fecham o contrato
   function maisMeses(iso, n) {
     const [a, m, d] = iso.split('-').map(Number);
     const alvo = new Date(a, m - 1 + n, 1);
@@ -172,7 +176,7 @@
     if (f.forma === 'entrada') {
       // entrada (em R$ ou %) e o saldo dividido em n parcelas mensais
       const t = String(f.entrada || '').trim();
-      const ent = /%$/.test(t) ? Math.round(total * valorDe(t.replace('%', ''))) / 100 : valorDe(t);
+      const ent = /%$/.test(t) ? Math.round(total * pctDe(t.replace('%', ''))) / 100 : valorDe(t);
       if (!(ent > 0)) return { erro: 'Informe o valor da entrada (em R$ ou em %).' };
       if (ent >= total) return { erro: 'A entrada precisa ser menor que o valor do contrato.' };
       const n = Math.min(60, Math.max(1, parseInt(f.n, 10) || 0));
@@ -184,9 +188,14 @@
     }
     if (f.forma === 'medicao') return { parcelas: [] };
     if (f.forma === 'entrega') {
-      const ms = f.marcos.filter((m) => m.desc.trim() || valorDe(m.pct));
+      const ms = f.marcos.filter((m) => m.desc.trim() || pctDe(m.pct));
       if (!ms.length) return { erro: 'Descreva ao menos um marco de entrega.' };
-      return { parcelas: ms.map((m, i) => { const pct = valorDe(m.pct); return { desc: (m.desc.trim() || `Marco ${i + 1}`) + ` (${pct}%)`, valor: Math.round(total * pct) / 100, venc: '', pago: false, dataPago: '' }; }) };
+      const ps = ms.map((m, i) => { const pct = pctDe(m.pct); return { desc: (m.desc.trim() || `Marco ${i + 1}`) + ` (${pct}%)`, valor: Math.round(total * pct) / 100, venc: '', pago: false, dataPago: '' }; });
+      const falta = r2(100 - ms.reduce((a, m) => a + pctDe(m.pct), 0));
+      if (Math.abs(falta) > FOLGA_PCT) return { parcelas: ps, falta };
+      // o arredondamento fica no último marco: a soma é sempre o valor do contrato
+      const ult = ps[ps.length - 1]; ult.valor = r2(total - somaParc(ps.slice(0, -1)));
+      return { parcelas: ps };
     }
     return { erro: 'Escolha a forma de pagamento.' };
   }
@@ -345,15 +354,18 @@
     const ir = (e) => ({ dataset: { id: s.id, e } });
     const item = (rot, ic, acao, on) => ({ rot, ic: on ? 'check' : ic, on, acao });
     const recebeu = parcelasDe(s).some((p) => p.pago);
+    /** Tirar dos contratos um serviço com parcelas recebidas pede confirmação, para qualquer etapa. */
+    const mover = async (e, nome, aba) => {
+      if (s.etapa === 'aprovado' && recebeu && !(await ui.confirmar({ titulo: 'Tirar dos contratos?', msg: `Este serviço já tem parcelas recebidas. Ele vai para "${nome}" e sai das somas de contratos; as parcelas ficam guardadas.`, ok: `Mudar para ${nome.toLowerCase()}`, perigo: true }))) return;
+      A['cl-etapa'](ir(e));
+      if (aba) { est.aba = aba; Sis.desenhar(true); }
+    };
     Sis.menu(b, [
-      item('Visita a marcar', 'agenda', () => A['cl-etapa'](ir('agendar')), s.etapa === 'agendar' || s.etapa === 'agendada'),
-      item('Orçamento a enviar', 'orcamento', () => A['cl-etapa'](ir('enviar')), s.etapa === 'enviar'),
-      item('Em aberto, aguardando resposta', 'enviar', async () => {
-        if (s.etapa === 'aprovado' && recebeu && !(await ui.confirmar({ titulo: 'Tirar dos contratos?', msg: 'Este serviço já tem parcelas recebidas. Ele volta para "Em aberto" e sai das somas de contratos; as parcelas ficam guardadas.', ok: 'Voltar para em aberto', perigo: true }))) return;
-        A['cl-etapa'](ir('aberto')); est.aba = 'a'; Sis.desenhar(true);
-      }, s.etapa === 'aberto'),
+      item('Visita a marcar', 'agenda', () => mover('agendar', 'Visita a marcar'), s.etapa === 'agendar' || s.etapa === 'agendada'),
+      item('Orçamento a enviar', 'orcamento', () => mover('enviar', 'Orçamento a enviar'), s.etapa === 'enviar'),
+      item('Em aberto, aguardando resposta', 'enviar', () => mover('aberto', 'Em aberto', 'a'), s.etapa === 'aberto'),
       item('Contratado', 'contrato', () => (s.etapa === 'aprovado' ? null : registrarContrato(s.id)), s.etapa === 'aprovado'),
-      item('Recusado', 'fechar', () => A['cl-etapa'](ir('recusado')), s.etapa === 'recusado'),
+      item('Recusado', 'fechar', () => mover('recusado', 'Recusado'), s.etapa === 'recusado'),
       '-',
       { rot: 'Excluir serviço', ic: 'lixo', perigo: true, acao: () => A['cl-excluir'](ir()) },
     ]);
@@ -437,7 +449,7 @@
     // a numeração segue a das que já entraram
     const k = pagas.length, n = r.parcelas.length, num = /^Parcela \d+ de \d+$/;
     const ant = pagas.map((p, i) => (num.test(p.desc) ? Object.assign({}, p, { desc: `Parcela ${i + 1} de ${k + n}` }) : Object.assign({}, p)));
-    return { parcelas: ant.concat(r.parcelas.map((p, i) => (num.test(p.desc) ? Object.assign(p, { desc: `Parcela ${k + i + 1} de ${k + n}` }) : p))), mantidas: k };
+    return { parcelas: ant.concat(r.parcelas.map((p, i) => (num.test(p.desc) ? Object.assign(p, { desc: `Parcela ${k + i + 1} de ${k + n}` }) : p))), mantidas: k, falta: r.falta };
   }
   /** Parcela refeita que é a mesma cobrança (mesmo valor e vencimento, ou mesmo valor e nome) leva o boleto e a nota da antiga.
       Devolve as antigas que tinham boleto ou nota e ficaram sem par. */
@@ -504,10 +516,10 @@
     }
     let txt = r.parcelas.map((p) => `${p.desc}: ${brl(p.valor)}${p.pago ? `, recebida em ${dataBR(p.dataPago)}` : p.venc ? ' em ' + dataBR(p.venc) : ''}`).join('\n');
     if (est.contrato.forma === 'entrega') {
-      const soma = Math.round(est.contrato.marcos.reduce((a, m) => a + valorDe(m.pct), 0) * 100) / 100;
+      const soma = Math.round(est.contrato.marcos.reduce((a, m) => a + pctDe(m.pct), 0) * 100) / 100;
       const falta = Math.round((100 - soma) * 100) / 100;
       txt += `\nSoma dos marcos: ${soma}%`;
-      if (Math.abs(falta) > 0.009) { txt += falta > 0 ? `, faltam ${falta}%` : `, passou ${-falta}%`; el.classList.add('erro'); }
+      if (r.falta) { txt += falta > 0 ? `, faltam ${falta}%` : `, passou ${-falta}%`; el.classList.add('erro'); }
     }
     el.textContent = txt;
   }
@@ -724,6 +736,7 @@
     capturar();
     const f = est.contrato, r = planoDe(f);
     if (r.erro) { atualizarPrevia(); ui.toast(r.erro); return; }
+    if (r.falta) { atualizarPrevia(); ui.toast(`Os marcos precisam somar 100%: ${r.falta > 0 ? 'faltam' : 'passaram'} ${String(Math.abs(r.falta)).replace('.', ',')}%.`); return; }
     const s = servico(f.sid);
     const ant = s.contrato && !s.contrato.pendente ? s.contrato : null;
     const medicao = ant && ant.forma === 'medicao' && f.forma === 'medicao';
@@ -756,7 +769,8 @@
   function aprovar(s) {
     const novo = s.etapa !== 'aprovado';
     s.etapa = 'aprovado';
-    if (!s.aprovadoEm) s.aprovadoEm = new Date().toISOString();
+    // contrato antigo sem a data: vale a última mudança de etapa, e não o dia em que o pagamento foi refeito
+    if (!s.aprovadoEm) s.aprovadoEm = (!novo && (s.mudouEm || s.criadoEm)) || new Date().toISOString();
     return novo;
   }
   /** Contrato novo: renovação contratada sai dos avisos, o sistema oferece gerar o contrato e o serviço pode ir para a Área do cliente. */
@@ -765,9 +779,10 @@
     if (Sis.contratos && Sis.contratos.oferecer) await Sis.contratos.oferecer(sid);
     if (Sis.areaCliente && Sis.areaCliente.oferecerDoContrato) Sis.areaCliente.oferecerDoContrato(sid);
   }
-  A['cl-parcela'] = (b) => {
+  A['cl-parcela'] = async (b) => {
     const s = servico(b.dataset.id), i = +b.dataset.i, p = s && s.contrato && s.contrato.parcelas[i]; if (!p) return;
     if (!p.pago) { modalParcela(s.id, i, { receber: true }); return; }
+    if (!(await ui.confirmar({ titulo: 'Desfazer o recebimento?', msg: `${p.desc}: ${brl(recebidoDe(p))}, recebida em ${dataBR(p.dataPago)}. A data e o valor pagos são apagados, e a parcela volta a ficar em aberto.`, ok: 'Desfazer o recebimento', perigo: true }))) return;
     marcarParcela(s.id, i, false); ui.toast('Recebimento desfeito.'); Sis.desenhar(true);
   };
   A['cl-parc-editar'] = (b) => modalParcela(b.dataset.id, +b.dataset.i);
