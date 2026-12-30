@@ -135,11 +135,29 @@
       return j && !j.erro ? { logradouro: j.logradouro || '', bairro: j.bairro || '', cidade: j.localidade || '', uf: j.uf || '', cMun: j.ibge || '' } : null;
     } catch { return null; }
   }
+  /** Dados públicos do CNPJ (BrasilAPI, base da Receita): razão social e endereço com o código IBGE. */
+  async function buscarCnpj(cnpj) {
+    const c = dig(cnpj);
+    if (c.length !== 14) return null;
+    try {
+      const r = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${c}`);
+      if (!r.ok) return null;
+      const j = await r.json();
+      const tipo = String(j.descricao_tipo_de_logradouro || '').trim(), lgr = String(j.logradouro || '').trim();
+      return {
+        nome: String(j.razao_social || '').trim(),
+        email: String(j.email || '').trim().toLowerCase(),
+        fone: dig(j.ddd_telefone_1 || ''),
+        end: { cep: dig(j.cep), logradouro: tipo && !lgr.toUpperCase().startsWith(tipo.toUpperCase()) ? `${tipo} ${lgr}` : lgr, numero: String(j.numero || '').trim(), complemento: String(j.complemento || '').trim(),
+          bairro: String(j.bairro || '').trim(), cidade: String(j.municipio || '').trim(), uf: String(j.uf || '').trim().toUpperCase(), cMun: String(j.codigo_municipio_ibge || '').trim() },
+      };
+    } catch { return null; }
+  }
   /** Campos de pessoa (tomador ou pagador) para os modais. */
   function htmlPessoa(f, titulo) {
     const e = f.end;
     return `<fieldset class="cb-pes"><legend>${esc(titulo)}</legend><div class="grid2">
-        <label class="f req"><span>CNPJ ou CPF</span><input class="inp" name="doc" inputmode="numeric" value="${esc(docFmt(f.doc))}"></label>
+        <label class="f req"><span>CNPJ ou CPF</span><input class="inp" name="doc" inputmode="numeric" value="${esc(docFmt(f.doc))}" placeholder="Com o CNPJ, o resto se preenche"></label>
         <label class="f req"><span>Nome ou razão social</span><input class="inp" name="pnome" value="${esc(f.nome)}"></label>
         <label class="f"><span>E-mail</span><input class="inp" name="email" type="email" value="${esc(f.email)}"></label>
         <label class="f"><span>Telefone</span><input class="inp" name="fone" inputmode="tel" value="${esc(f.fone)}"></label>
@@ -153,6 +171,17 @@
       </div><label class="chk"><input type="checkbox" name="guardar" checked><span>Guardar no cadastro do cliente (vale para a nota, o boleto e o contrato)</span></label></fieldset>`;
   }
   function ligarCep(el) {
+    const d = $('[name=doc]', el);
+    if (d) d.addEventListener('change', async () => {
+      if (dig(d.value).length !== 14 || !docValido(d.value)) return;
+      d.value = docFmt(d.value);
+      const r = await buscarCnpj(d.value); if (!r) return;
+      const por = (k, val) => { const x = $(`[name=${k}]`, el); if (x && val && !x.value.trim()) x.value = val; };
+      por('pnome', r.nome); por('email', r.email); por('fone', r.fone);
+      const vazio = !dig(($('[name=cep]', el) || {}).value || '');
+      if (vazio) { for (const k of ['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf']) por(k, r.end[k]); const m = $('[name=cMun]', el); if (m) m.value = r.end.cMun; }
+      ui.toast('Dados do CNPJ preenchidos. Confira o endereço.');
+    });
     const i = $('[name=cep]', el); if (!i) return;
     i.addEventListener('change', async () => {
       const r = await buscarCep(i.value); if (!r) return;
@@ -347,7 +376,7 @@
   }
 
   /* ---------------- nota fiscal ---------------- */
-  function modalNota({ clienteId = '', valor = 0, descricao = '', ref = null, boletoId = '' } = {}) {
+  function modalNota({ clienteId = '', valor = 0, descricao = '', ref = null, boletoId = '', depois = null } = {}) {
     const c = cfg();
     if (!emissorPronto(c)) { ui.alerta({ titulo: 'Falta configurar o emissor', msg: 'Preencha o CNPJ e o município em Notas e boletos > Configurar.' }); location.hash = '#/cobranca?aba=config'; return; }
     let cli = clienteId;
@@ -415,7 +444,9 @@
           msg: `${brl(val)} para ${p.nome} (${docFmt(p.doc)}).\n${s.nome}.\nSimples: ${pctBR(v('psn'))}. ${retido ? `ISS retido pelo cliente: ${pctBR(v('piss'))}, ${brl(iss)}.` : 'ISS não retido.'}${producao(c) ? '\nA nota vale na hora. Para desfazer, só cancelando.' : ''}`, ok: 'Emitir' });
         if (!ok) return;
         const bt = $('.mf .primary', el); bt.disabled = true; bt.textContent = 'Emitindo…';
-        const obra = s.obra && dig(v('ocep')).length === 8 ? { end: { cep: dig(v('ocep')), logradouro: v('olgr'), numero: v('onro') || 'S/N', bairro: v('obai') } } : null;
+        // obra em branco: é no endereço do tomador (o Emissor Nacional pede o local da obra nos serviços de construção)
+        const obra = !s.obra ? null : dig(v('ocep')).length === 8 ? { end: { cep: dig(v('ocep')), logradouro: v('olgr'), numero: v('onro') || 'S/N', bairro: v('obai') } }
+          : { end: { cep: p.end.cep, logradouro: p.end.logradouro, numero: p.end.numero || 'S/N', complemento: p.end.complemento, bairro: p.end.bairro } };
         const cid = cli || (ref && Sis.comercial.servico(ref.sid).clienteId) || '';
         if ($('[name=guardar]', el).checked) guardarFiscal(cid, p);
         // as alíquotas digitadas aqui viram as próximas, sem precisar voltar em Configurar
@@ -431,7 +462,7 @@
         if (boletoId) { const b = boleto(boletoId); if (b) salvarBoleto(Object.assign(b, { nfseId: id })); }
         mm.fechar();
         Sis.desenhar(true);
-        modalNotaPronta(id, r.alertas);
+        if (depois) { if (r.alertas && r.alertas.length) ui.toast(r.alertas[0]); depois(id); } else modalNotaPronta(id, r.alertas);
       } }],
     });
     return m;
@@ -918,7 +949,8 @@
     return `<div class="cb-parc">${b && !FIM.includes(b.situacao) ? `<button type="button" class="btn sm" data-a="cb-p-verb" data-id="${esc(b.id)}">${icone('boleto')}Boleto: ${esc(sitBoleto(b).rot.toLowerCase())}</button>`
       : !p.pago ? `<button type="button" class="btn sm" data-a="cb-p-boleto" data-sid="${esc(sid)}" data-i="${i}">${icone('boleto')}Emitir boleto</button>` : ''}
       ${n && n.situacao !== 'cancelada' ? `<button type="button" class="btn sm" data-a="cb-p-vern" data-id="${esc(n.id)}">${icone('nota')}NF nº ${esc(n.numero)}</button>`
-      : `<button type="button" class="btn sm" data-a="cb-p-nota" data-sid="${esc(sid)}" data-i="${i}">${icone('nota')}Emitir nota</button>`}</div>`;
+      : `<button type="button" class="btn sm" data-a="cb-p-nota" data-sid="${esc(sid)}" data-i="${i}">${icone('nota')}Emitir nota</button>`}
+      ${!b && !n && !p.pago ? `<button type="button" class="btn sm primary" data-a="cb-p-ambos" data-sid="${esc(sid)}" data-i="${i}">${icone('nota')}Nota e boleto</button>` : ''}</div>`;
   }
   const fecharModais = () => $$('.modal-bg').forEach((m) => m.remove());
   A['cb-p-boleto'] = (b) => {
@@ -932,6 +964,16 @@
     const s = Sis.comercial.servico(b.dataset.sid), i = +b.dataset.i, p = s.contrato.parcelas[i];
     fecharModais();
     modalNota({ clienteId: s.clienteId, valor: p.valor, descricao: `${p.desc}${s.tipo ? ' - ' + s.tipo : ''}`, ref: { sid: s.id, i }, boletoId: p.boletoId || '' });
+  };
+  /** Nota e boleto de uma vez: emite a nota e abre o boleto já com o valor líquido (sem o ISS retido). */
+  A['cb-p-ambos'] = (b) => {
+    const s = Sis.comercial.servico(b.dataset.sid), i = +b.dataset.i, p = s.contrato.parcelas[i], desc = `${p.desc}${s.tipo ? ' - ' + s.tipo : ''}`;
+    fecharModais();
+    modalNota({ clienteId: s.clienteId, valor: p.valor, descricao: desc, ref: { sid: s.id, i }, depois: (nid) => {
+      const nf = nota(nid), comRet = nf && nf.issRetido && nf.iss > 0;
+      ui.toast(`Nota ${nf && nf.numero ? 'nº ' + nf.numero + ' ' : ''}emitida. Agora o boleto${comRet ? `, sem o ISS retido (${brl(nf.iss)})` : ''}.`);
+      modalBoleto({ clienteId: s.clienteId, valor: comRet ? liquido(nf) : p.valor, vencimento: p.venc, descricao: desc.slice(0, 78), ref: { sid: s.id, i } });
+    } });
   };
   A['cb-p-verb'] = (b) => { fecharModais(); modalBoletoPronto(b.dataset.id); };
   A['cb-p-vern'] = (b) => { fecharModais(); modalNotaPronta(b.dataset.id); };
