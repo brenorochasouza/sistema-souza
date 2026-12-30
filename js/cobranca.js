@@ -28,7 +28,7 @@
       { id: 's3', nome: 'Obra de impermeabilização e reforma', cTribNac: '070201', cNBS: '', descricao: 'Execução de obra de construção civil: ', obra: true },
     ],
     ibscbs: { ativo: false, cIndOp: '', cst: '', cClassTrib: '' },
-    boleto: { multa: 2, juros: 1, diasAgenda: 30, prazo: 7, mensagem: 'Souza Engenharia. Dúvidas: (71) 99723-7168' },
+    boleto: { multa: 2, juros: 1, diasAgenda: 30, prazo: 7, mensagem: 'Souza Engenharia. Dúvidas: (71) 99723-7168', endereco: 'Av. Tancredo Neves, 1189, sala 1603, Caminho das Árvores, Salvador/BA', conta: '0001 / ' },
   };
   function cfg() {
     const r = store.get(T, CFG), d = (r && r.dados) || {};
@@ -281,7 +281,7 @@
         if (ref) { const pid = ligarParcela(ref.sid, ref.i, { boletoId: id }); if (pid) refOk = { sid: ref.sid, pid }; }
         salvarBoleto({ id, codigo: r.codigo, seuNumero: corpo.seuNumero, valor: corpo.valor, vencimento: corpo.vencimento, descricao: v('desc'), clienteId: cid,
           pagador: { nome: p.nome, doc: p.doc }, situacao: r.situacao || 'EM_PROCESSAMENTO', dataSituacao: r.dataSituacao || '', nossoNumero: r.nossoNumero || '', ambiente: r.ambiente || 'producao',
-          linha: r.linha || '', pix: r.pix || '', emitidoEm: new Date().toISOString(), ref: refOk });
+          linha: r.linha || '', pix: r.pix || '', emitidoEm: new Date().toISOString(), ref: refOk, multa: corpo.multa, juros: corpo.juros });
         mm.fechar();
         Sis.desenhar(true);
         modalBoletoPronto(id);
@@ -297,7 +297,7 @@
       corpo: `${b.linha ? `<label class="f"><span>Linha digitável</span><input class="inp cb-cod" readonly value="${esc(linhaFmt(b.linha))}"></label>` : '<p class="small">O banco ainda está registrando. A linha digitável aparece em instantes na lista de boletos.</p>'}
         ${b.pix ? `<div class="cb-pix"><div class="cb-qr" data-q="qr"></div><label class="f"><span>Pix copia e cola</span><textarea class="inp cb-cod" rows="3" readonly>${esc(b.pix)}</textarea></label></div>` : ''}`,
       aoAbrir: (el) => { if (b.pix && window.Fiscal) window.Fiscal.qrSvg(b.pix).then((s) => { const q = $('[data-q=qr]', el); if (q) q.innerHTML = s; }).catch(() => {}); },
-      botoes: [{ rot: 'Fechar' }, { rot: 'PDF', icone: 'baixar', acao: () => baixarPdf(id) }, { rot: 'Enviar pelo WhatsApp', classe: 'primary', icone: 'compartilhar', acao: () => window.open(whatsBoleto(b), '_blank', 'noopener') }],
+      botoes: [{ rot: 'Fechar' }, { rot: 'PDF do banco', icone: 'baixar', acao: () => baixarPdf(id) }, { rot: 'Boleto Souza', icone: 'imprimir', acao: () => imprimirBoleto(id) }, { rot: 'Enviar pelo WhatsApp', classe: 'primary', icone: 'compartilhar', acao: () => window.open(whatsBoleto(b), '_blank', 'noopener') }],
     });
   }
   const linhaFmt = (l) => { const d = dig(l); return d.length === 47 ? `${d.slice(0, 5)}.${d.slice(5, 10)} ${d.slice(10, 15)}.${d.slice(15, 21)} ${d.slice(21, 26)}.${d.slice(26, 32)} ${d.slice(32, 33)} ${d.slice(33)}` : l; };
@@ -308,6 +308,81 @@
       + `${b.linha ? `\n\nLinha digitável:\n${linhaFmt(b.linha)}` : ''}${b.pix ? `\n\nPix copia e cola:\n${b.pix}` : ''}\n\nSouza Engenharia`;
     return clientes.zap(b.clienteId, t);
   }
+  /* ---------------- boleto com a marca da Souza ----------------
+     Em cima o recibo do pagador (logo, resumo, Pix); embaixo a ficha de compensação no padrão FEBRABAN,
+     com o código de barras intercalado 2 de 5 montado a partir da linha digitável que o Inter devolve. */
+  /** Linha digitável (47 números) para o código de barras (44 números). */
+  function barrasDaLinha(l) {
+    const d = dig(l);
+    return d.length === 47 ? d.slice(0, 4) + d[32] + d.slice(33, 47) + d.slice(4, 9) + d.slice(10, 20) + d.slice(21, 31) : '';
+  }
+  /** Código de barras I2/5 em SVG, no tamanho do padrão (cerca de 103 mm por 13 mm). */
+  function svgBarras(cod) {
+    if (!/^\d{44}$/.test(cod)) return '';
+    const P = ['00110', '10001', '01001', '11000', '00101', '10100', '01100', '00011', '10010', '01010'];
+    let x = 0, r = '';
+    const bar = (w, preto) => { if (preto) r += `<rect x="${x}" y="0" width="${w}" height="50"/>`; x += w; };
+    bar(1, 1); bar(1, 0); bar(1, 1); bar(1, 0);
+    for (let i = 0; i < 44; i += 2) { const a = P[+cod[i]], b = P[+cod[i + 1]]; for (let k = 0; k < 5; k++) { bar(a[k] === '1' ? 3 : 1, 1); bar(b[k] === '1' ? 3 : 1, 0); } }
+    bar(3, 1); bar(1, 0); bar(1, 1);
+    return `<svg class="bl-barras" viewBox="0 0 ${x} 50" preserveAspectRatio="none" shape-rendering="crispEdges">${r}</svg>`;
+  }
+  async function imprimirBoleto(id) {
+    const b = boleto(id); if (!b) return;
+    if (!b.linha) { ui.toast('O banco ainda está registrando este boleto. Tente em instantes.'); return; }
+    const c = cfg(), e = c.emissor, f = fiscalDe(b.clienteId);
+    const pag = { nome: f.nome || (b.pagador || {}).nome || '', doc: f.doc || (b.pagador || {}).doc || '', end: f.end };
+    const endTxt = [pag.end.logradouro, pag.end.numero, pag.end.complemento, pag.end.bairro].filter(Boolean).join(', ');
+    const cid = [pag.end.cidade, pag.end.uf].filter(Boolean).join('/');
+    const cepF = (x) => (/^\d{8}$/.test(dig(x)) ? `${dig(x).slice(0, 5)}-${dig(x).slice(5)}` : '');
+    const nfId = b.nfseId || (b.ref && (parcelaDe(b.ref.sid, b.ref.pid) || { p: {} }).p.nfseId);
+    const n = nfId && nota(nfId), comNota = n && n.situacao !== 'cancelada';
+    const ret = comNota && n.issRetido && n.iss > 0 && Math.abs(r2(n.valor - n.iss) - r2(b.valor)) < 0.02;
+    const multa = b.multa != null ? b.multa : c.boleto.multa, juros = b.juros != null ? b.juros : c.boleto.juros;
+    const regra = [Number(multa) > 0 ? `multa de ${pctBR(multa)}` : '', Number(juros) > 0 ? `juros de ${pctBR(juros)} ao mês` : ''].filter(Boolean).join(' e ');
+    const itens = ret
+      ? [[`Serviço conforme NFS-e nº ${n.numero}`, brl(n.valor)], [`ISS retido pelo condomínio (${pctBR(n.pIss)})`, '- ' + brl(n.iss)]]
+      : [[b.descricao || (comNota ? `Serviço conforme NFS-e nº ${n.numero}` : 'Serviço'), brl(b.valor)]];
+    const ld = linhaFmt(b.linha), barras = svgBarras(barrasDaLinha(b.linha));
+    let qr = '';
+    try { qr = b.pix && window.Fiscal ? await window.Fiscal.qrSvg(b.pix) : ''; } catch { /* sem QR */ }
+    const hoje = dataBR(hojeISO()), emit = dataBR(String(b.emitidoEm || hojeISO()).slice(0, 10));
+    const vDoc = brl(b.valor).replace(/^R\$\s?/, '');
+    const celula = (rot, val, cls = '') => `<div class="bl-c ${cls}"><i>${esc(rot)}</i><b>${val ? esc(val) : '&nbsp;'}</b></div>`;
+    const sandbox = b.ambiente === 'sandbox';
+    const html = `<div class="bl">
+      <section class="bl-rec">
+        <div class="bl-cab"><img src="${window.SOUZA_RAIZ || ''}img/logo.png?v=${Sis.VERSAO}" alt="Souza Engenharia">
+          <div class="bl-emp"><b>${esc(e.razao || 'Souza Engenharia')}</b><br>CNPJ ${esc(docFmt(e.cnpj))}${c.boleto.endereco ? `<br>${esc(c.boleto.endereco)}` : ''}<br>${esc([e.fone ? foneFmt(e.fone) : '', e.email].filter(Boolean).join(' · '))}</div></div>
+        <div class="bl-ola"><div><small>Cobrança para</small><h2>${esc(pag.nome)}</h2>
+            <p>${esc([pag.doc ? `${dig(pag.doc).length === 14 ? 'CNPJ' : 'CPF'} ${docFmt(pag.doc)}` : '', [endTxt, cid].filter(Boolean).join(', ')].filter(Boolean).join(' · '))}</p>
+            ${b.descricao ? `<p>Referente a <b>${esc(b.descricao)}</b></p>` : ''}</div>
+          <div class="bl-valor"><small>Valor a pagar</small><strong>${esc(brl(b.valor))}</strong><small>Vencimento</small><span>${esc(dataBR(b.vencimento))}</span></div></div>
+        <table class="bl-itens"><thead><tr><th>Descrição</th><th>Valor</th></tr></thead><tbody>
+          ${itens.map(([a, v]) => `<tr><td>${esc(a)}</td><td>${esc(v)}</td></tr>`).join('')}
+          ${itens.length > 1 ? `<tr class="bl-tot"><td>Total do boleto</td><td>${esc(brl(b.valor))}</td></tr>` : ''}</tbody></table>
+        <div class="bl-pagar">${qr ? `<div class="bl-qr">${qr}</div>` : ''}<div><h3>${b.pix ? 'Pague com Pix ou pela linha digitável' : 'Pague pela linha digitável'}</h3>
+          <p>${b.pix ? 'Aponte a câmera do app do banco para o código ou copie a linha abaixo.' : 'Copie a linha abaixo no app do seu banco.'}${regra ? ` Depois do vencimento: ${esc(regra)}.` : ''}</p>
+          <div class="bl-cod">${esc(ld)}</div></div></div>
+        <div class="bl-rod"><span>${comNota ? 'Nota fiscal enviada junto. ' : ''}Dúvidas: <b>${esc(e.fone ? foneFmt(e.fone) : '')}</b></span><span>souzaengenharia.com</span></div>
+      </section>
+      <div class="bl-corte"><span>Corte aqui · Ficha de compensação</span></div>
+      <section class="bl-ficha">
+        <div class="bl-fb"><span class="bl-bco">Banco Inter</span><span class="bl-num">077-9</span><span class="bl-ld">${esc(ld)}</span></div>
+        <div class="bl-g">${celula('Local de pagamento', `Pagável em qualquer banco${b.pix ? ' ou pelo Pix' : ''} até o vencimento`)}${celula('Vencimento', dataBR(b.vencimento), 'r')}</div>
+        <div class="bl-g">${celula('Beneficiário', `${(e.razao || '').toUpperCase()} · CNPJ ${docFmt(e.cnpj)}`)}${celula('Agência / Código do beneficiário', c.boleto.conta || '', 'r')}</div>
+        <div class="bl-g"><div class="bl-l5">${celula('Data do documento', emit)}${celula('Nº do documento', b.seuNumero || '')}${celula('Espécie doc.', 'DS')}${celula('Aceite', 'N')}${celula('Data processamento', hoje)}
+            ${celula('Uso do banco', '')}${celula('Carteira', '')}${celula('Espécie', 'R$')}${celula('Quantidade', '')}${celula('Valor', '')}</div>
+          <div>${celula('Nosso número', b.nossoNumero || '', 'r')}${celula('(=) Valor do documento', vDoc, 'r')}</div></div>
+        <div class="bl-g"><div class="bl-c bl-instr"><i>Instruções (texto de responsabilidade do beneficiário)</i>${regra ? `Após o vencimento, cobrar ${esc(regra)}.<br>` : ''}${b.descricao ? esc(b.descricao) + '<br>' : ''}${esc(c.boleto.mensagem || '')}</div>
+          <div>${celula('(-) Desconto / Abatimento', '', 'r')}${celula('(+) Mora / Multa', '', 'r')}${celula('(=) Valor cobrado', '', 'r')}</div></div>
+        <div class="bl-sac"><i>Pagador</i>${esc(`${pag.nome}${pag.doc ? ` · ${dig(pag.doc).length === 14 ? 'CNPJ' : 'CPF'} ${docFmt(pag.doc)}` : ''}`.toUpperCase())}<br>${esc([endTxt, cepF(pag.end.cep), cid].filter(Boolean).join(' · ').toUpperCase())}</div>
+        <div class="bl-aut"><span>Sacador/Avalista</span><span>Autenticação mecânica · Ficha de compensação</span></div>
+        ${barras}${sandbox ? '<div class="bl-teste">BOLETO DE TESTE (SANDBOX)</div>' : ''}
+      </section></div>`;
+    window.ObraPainel.imprimir(html, { titulo: `Boleto ${pag.nome} ${dataBR(b.vencimento).replace(/\//g, '-')}`.replace(/[\\/:*?"<>|]/g, '-'), margem: '10mm 10mm 10mm 10mm' });
+  }
+  const foneFmt = (f) => { const d = dig(f); return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : f; };
   async function baixarPdf(id) {
     const b = boleto(id); if (!b) return;
     ui.toast('Buscando o PDF no banco…');
@@ -686,7 +761,7 @@
     const nf = b.nfseId && nota(b.nfseId);
     return `<li class="cb-li"><div class="cb-li-t"><b>${esc(cli)}</b><small>${esc(b.descricao || refTexto(b.ref) || 'Boleto avulso')} · ${esc(s.txt)}${nf ? ` · NF ${esc(nf.numero)}` : ''}</small></div>
       <span class="cb-v">${brl(b.valor)}</span>${chip(s)}
-      <span class="cb-acs">${b.linha && abertoB(b) ? bti('cb-b-linha', 'copiar', 'Copiar linha digitável', `data-id="${b.id}"`) : ''}${b.codigo && !FIM.includes(b.situacao) ? bti('cb-b-pdf', 'baixar', 'PDF do boleto', `data-id="${b.id}"`) : ''}
+      <span class="cb-acs">${b.linha && abertoB(b) ? bti('cb-b-linha', 'copiar', 'Copiar linha digitável', `data-id="${b.id}"`) : ''}${b.codigo && !FIM.includes(b.situacao) ? bti('cb-b-pdf', 'imprimir', 'Boleto com a marca da Souza', `data-id="${b.id}"`) : ''}
         ${abertoB(b) ? `<a class="btn icon sm" href="${esc(whatsBoleto(b))}" target="_blank" rel="noopener" aria-label="Enviar pelo WhatsApp" title="Enviar pelo WhatsApp">${icone('compartilhar')}</a>` : ''}
         ${pagoB(b) && !nf ? `<button class="btn sm" data-a="cb-b-nota" data-id="${b.id}">${icone('nota')}Emitir nota</button>` : ''}
         ${abertoB(b) ? bti('cb-b-ver', 'pix', 'Ver linha e Pix', `data-id="${b.id}"`) + bti('cb-b-cancelar', 'lixo', 'Cancelar boleto', `data-id="${b.id}"`) : ''}</span></li>`;
@@ -797,7 +872,9 @@
           <label class="f"><span>Juros ao mês (%)</span><input class="inp" name="juros" inputmode="decimal" value="${esc(String(c.boleto.juros).replace('.', ','))}"></label>
           <label class="f"><span>Vencimento padrão (dias)</span><input class="inp" name="prazo" inputmode="numeric" value="${esc(String(c.boleto.prazo))}"></label>
           <label class="f"><span>Baixa automática após vencer (dias)</span><input class="inp" name="diasAgenda" inputmode="numeric" value="${esc(String(c.boleto.diasAgenda))}"></label>
-          <label class="f span2"><span>Mensagem no boleto</span><input class="inp" name="mensagem" maxlength="78" value="${esc(c.boleto.mensagem)}"></label></div></div></section>
+          <label class="f span2"><span>Mensagem no boleto</span><input class="inp" name="mensagem" maxlength="78" value="${esc(c.boleto.mensagem)}"></label>
+          <label class="f span2"><span>Endereço da Souza no boleto</span><input class="inp" name="bend" value="${esc(c.boleto.endereco || '')}"></label>
+          <label class="f"><span>Agência / código do beneficiário (Inter)</span><input class="inp" name="bconta" value="${esc(c.boleto.conta || '')}" placeholder="0001 / número da conta"></label></div></div></section>
       <div class="actions cb-salvar"><button class="btn primary" data-a="cb-cfg-salvar">${icone('check')}Salvar configuração</button></div>`;
   }
   function htmlTeste(t) {
@@ -837,7 +914,8 @@
   A['cb-nova-nota'] = () => modalNota();
   A['cb-filtro'] = (b) => { est.filtro = b.dataset.v; Sis.desenhar(true); };
   A['cb-sinc'] = async () => { ui.toast('Conferindo no banco…'); const n = await sincronizarBoletos({ silencioso: false, forcar: true }); if (!n) ui.toast('Nenhum pagamento novo.'); };
-  A['cb-b-pdf'] = (b) => baixarPdf(b.dataset.id);
+  A['cb-b-pdf'] = (b) => imprimirBoleto(b.dataset.id);
+  A['cb-b-pdfbanco'] = (b) => baixarPdf(b.dataset.id);
   A['cb-b-ver'] = (b) => modalBoletoPronto(b.dataset.id);
   A['cb-b-cancelar'] = (b) => cancelarBoleto(b.dataset.id);
   A['cb-b-linha'] = async (b) => { const x = boleto(b.dataset.id); if (!x) return; try { await navigator.clipboard.writeText(dig(x.linha)); ui.toast('Linha digitável copiada.'); } catch { modalBoletoPronto(x.id); } };
@@ -867,7 +945,7 @@
     });
     c.ibscbs = { ativo: v('[name=ibsAtivo]'), cIndOp: dig(v('[name=cIndOp]')), cst: dig(v('[name=cst]')), cClassTrib: dig(v('[name=cClassTrib]')) };
     const num = (s, d) => { const n = Number(String(s).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : d; };
-    c.boleto = { multa: num(v('[data-q=bol] [name=multa]'), 2), juros: num(v('[data-q=bol] [name=juros]'), 1), prazo: Math.round(num(v('[name=prazo]'), 7)), diasAgenda: Math.min(60, Math.round(num(v('[name=diasAgenda]'), 30))), mensagem: v('[name=mensagem]') };
+    c.boleto = { multa: num(v('[data-q=bol] [name=multa]'), 2), juros: num(v('[data-q=bol] [name=juros]'), 1), prazo: Math.round(num(v('[name=prazo]'), 7)), diasAgenda: Math.min(60, Math.round(num(v('[name=diasAgenda]'), 30))), mensagem: v('[name=mensagem]'), endereco: v('[name=bend]'), conta: v('[name=bconta]') };
     if (c.emissor.cnpj && !docValido(c.emissor.cnpj)) return 'CNPJ do emissor inválido.';
     if (!/^\d{7}$/.test(c.emissor.cMun)) return 'O código IBGE do município tem 7 números (Salvador: 2927408).';
     if (!/^\d{1,4}$|^[0-8]\d{4}$/.test(c.emissor.serie)) return 'Série da DPS inválida: até 5 números, sem começar por 9.';

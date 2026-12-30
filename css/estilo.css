@@ -2579,6 +2579,50 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
 .dn-c.dn-forte span{font-weight:700;font-size:8pt}
 .dn-vz,.dn-inf{margin:0;font-family:"Microsoft Sans Serif",Arial,sans-serif;font-size:7pt}
 .pt-pix-qr:empty{display:none}
+/* Boleto com a marca da Souza: recibo do pagador com a identidade e ficha de compensação no padrão FEBRABAN */
+.bl{font-family:'Instrument Sans',Arial,sans-serif;color:#1d1d1f;font-size:9.5pt;line-height:1.4}
+.bl-cab{display:flex;justify-content:space-between;align-items:center;gap:6mm;padding-bottom:4mm;border-bottom:2.2pt solid #C43E50}
+.bl-cab img{height:17mm;width:auto}
+.bl-emp{text-align:right;font-size:8pt;color:#5b5b63;line-height:1.45}
+.bl-emp b{color:#1d1d1f;font-size:9pt}
+.bl-ola{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:7mm;margin:6mm 0 2mm;align-items:start}
+.bl-ola small{display:block;color:#5b5b63;font-size:8pt}
+.bl-ola h2{margin:.5mm 0 1mm;font-size:15pt;line-height:1.15}
+.bl-ola p{margin:0 0 1.5mm;color:#5b5b63;font-size:8.5pt}
+.bl-ola p b{color:#1d1d1f}
+.bl-valor{background:#f6f2f3;border-radius:3mm;padding:3.5mm 4.5mm;border-left:1.4mm solid #C43E50}
+.bl-valor strong{display:block;font-size:19pt;line-height:1.1;color:#C43E50;margin:.5mm 0 2mm}
+.bl-valor span{font-weight:600}
+.bl-itens{width:100%;border-collapse:collapse;margin:4mm 0 2mm;font-size:9.5pt}
+.bl-itens th{text-align:left;font-weight:600;color:#5b5b63;font-size:8pt;border-bottom:.6pt solid #d9d9de;padding:1.5mm 0}
+.bl-itens td{padding:2mm 0;border-bottom:.6pt solid #eee}
+.bl-itens td:last-child,.bl-itens th:last-child{text-align:right;white-space:nowrap}
+.bl-itens .bl-tot td{border:0;font-weight:700}
+.bl-pagar{display:flex;gap:5mm;align-items:center;margin:5mm 0 2mm;padding:4mm;border:.8pt solid #d9d9de;border-radius:3mm;break-inside:avoid}
+.bl-qr svg{width:30mm;height:30mm;display:block}
+.bl-pagar h3{margin:0 0 1mm;font-size:11pt}
+.bl-pagar p{margin:0 0 2mm;font-size:8.5pt;color:#5b5b63}
+.bl-cod{font-family:'Courier New',monospace;font-weight:700;font-size:9.5pt;background:#f4f4f6;border-radius:1.5mm;padding:2mm 2.5mm;overflow-wrap:anywhere}
+.bl-rod{display:flex;justify-content:space-between;gap:4mm;font-size:8pt;color:#5b5b63;margin-top:3mm}
+.bl-rod b{color:#C43E50}
+.bl-corte{border-top:.8pt dashed #888;margin:7mm 0 5mm;text-align:center;height:0}
+.bl-corte span{position:relative;top:-2.2mm;background:#fff;padding:0 2mm;font-size:7pt;color:#666}
+.bl-ficha{font-family:Arial,Helvetica,sans-serif;color:#000;break-inside:avoid}
+.bl-fb{display:flex;align-items:flex-end;border-bottom:1.5pt solid #000;padding-bottom:1mm}
+.bl-bco{font-weight:700;font-size:12pt;padding-right:3mm}
+.bl-num{font-weight:700;font-size:14pt;border-left:1.5pt solid #000;border-right:1.5pt solid #000;padding:0 3mm}
+.bl-ld{flex:1;text-align:right;font-family:'Courier New',monospace;font-weight:700;font-size:10.5pt;padding-left:3mm}
+.bl-g{display:grid;grid-template-columns:minmax(0,1fr) 52mm;border-left:.6pt solid #000}
+.bl-c{border-right:.6pt solid #000;border-bottom:.6pt solid #000;padding:.6mm 1.2mm;min-height:7.7mm}
+.bl-c i,.bl-sac i{display:block;font-style:normal;font-size:6pt}
+.bl-c b{font-weight:400;font-size:9pt}
+.bl-c.r b{display:block;text-align:right}
+.bl-l5{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+.bl-instr{min-height:23mm;font-size:8.5pt}
+.bl-sac{border:.6pt solid #000;border-top:0;padding:.8mm 1.2mm;font-size:8.5pt}
+.bl-aut{display:flex;justify-content:space-between;font-size:6pt;margin-top:.8mm}
+.bl-barras{display:block;width:103mm;height:13mm;margin-top:3mm;fill:#000}
+.bl-teste{margin-top:2mm;font-weight:700;color:#C43E50;font-size:9pt}
 
 /* ---------- contratos ---------- */
 .ct-lista{list-style:none;margin:0;padding:0}
