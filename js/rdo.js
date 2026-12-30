@@ -1735,7 +1735,7 @@
   /* =========================================================
      Acessos (só o master): engenharia e clientes, por obra
      ========================================================= */
-  const ACS = { lista: null, erro: '', carregando: false };
+  const ACS = { lista: null, erro: '', carregando: false, q: '', filtro: '' };
   const PERFIS = [
     ['engenharia', 'Engenharia', 'Cria e preenche os diários e envia para a sua aprovação, com a assinatura dele. Não aprova, não reabre e não mexe no cadastro da obra.'],
     ['cliente', 'Cliente', 'Um acesso por cliente, para quem estiver na gestão (síndico, conselho, administradora). Vê os serviços, os documentos e as obras liberadas (só os diários aprovados). Não assina nem cria nada.'],
@@ -1754,142 +1754,198 @@
     const r = Sis.rota();
     if ((r.mod === 'rdo' && r.partes[0] === 'acessos') || r.mod === 'acessos') Sis.desenhar(true);
   }
+  const recarregarAcessos = () => { ACS.lista = null; Sis.desenhar(true); };
+  /** Quando entrou pela última vez, em palavras. */
+  const haDias = (iso) => {
+    const d = Math.round((new Date(new Date().toDateString()) - new Date(new Date(iso).toDateString())) / 864e5);
+    return d <= 0 ? 'Entrou hoje' : d === 1 ? 'Entrou ontem' : d < 60 ? `Entrou há ${d} dias` : `Entrou em ${dataBR(String(iso).slice(0, 10))}`;
+  };
+  const GRUPOS_AC = [['cliente', 'Clientes', ['cliente']], ['equipe', 'Equipe', ['engenharia']], ['fiscal', 'Fiscalização', ['construtora', 'condominio']]];
+  /** Uma linha por acesso e uma por cliente que ainda não tem acesso só dele. */
+  function linhasAcessos() {
+    const lista = ACS.lista || [], out = [];
+    for (const a of lista) {
+      const cs = a.clientes || [], varios = a.perfil === 'cliente' && cs.length > 1;
+      const soUm = a.perfil === 'cliente' && cs.length === 1;
+      const ve = a.perfil === 'cliente' ? cs.map(nomeClienteArea).concat((a.obras || []).map((id) => (obra(id) || { nome: 'Obra excluída' }).nome))
+        : ehFiscal(a.perfil) ? (a.fiscal || []).map(nomeObraFiscal) : (a.obras || []).map((id) => (obra(id) || { nome: 'Obra excluída' }).nome);
+      const st = !a.ativo ? ['Desativado', 'neutro'] : !a.ativado ? ['Sem login', 'atencao'] : !a.ultimo_acesso ? ['Nunca entrou', 'atencao'] : [haDias(a.ultimo_acesso), 'ok'];
+      out.push({
+        id: a.id, a, perfil: a.perfil, off: !a.ativo, varios, ve,
+        tit: soUm ? nomeClienteArea(cs[0]) : a.perfil === 'cliente' ? (varios ? a.usuario : ve[0] || a.usuario) : a.nome,
+        sub: varios ? `Vê ${cs.length} clientes` : `${a.usuario}${a.perfil === 'cliente' ? '' : ` · ${a.funcao || nomePerfil(a.perfil)}`}`,
+        st, resolver: a.ativo && (varios || !a.ativado || !a.ultimo_acesso || !ve.length),
+      });
+    }
+    // o login que vê vários clientes não conta: cada condomínio tem o seu
+    const comAcesso = new Set(lista.filter((a) => a.perfil === 'cliente' && (a.clientes || []).length === 1).map((a) => a.clientes[0]));
+    clientesArea().filter((c) => !comAcesso.has(c.id)).forEach((c) => out.push({ cli: c.id, perfil: 'cliente', ve: [], tit: nomeClienteArea(c.id), sub: 'Sem acesso ao portal', st: ['Sem acesso', 'estourado'], resolver: true }));
+    return out;
+  }
   function telaAcessos(el, { modulo = false } = {}) {
     if (!ehMaster()) { el.innerHTML = '<div class="card"><div class="empty"><b>Só o acesso master gerencia os acessos.</b><a href="#/rdo">Voltar</a></div></div>'; return; }
     if (ACS.lista === null && !ACS.carregando && !ACS.erro) carregarAcessos();
-    const lista = ACS.lista || [];
-    const nomeObra = (id) => { const o = obra(id); return o ? o.nome : 'Obra excluída'; };
-    const situacao = (a) => (!a.ativo ? ['Desativado', 'neutro'] : !a.ativado ? ['Login não criado', 'atencao'] : a.ultimo_acesso ? [`Último acesso ${R.dataHora(a.ultimo_acesso)}`, 'ok'] : ['Ainda não entrou', 'neutro']);
-    const iniciais = (t, sep) => (String(t || '?').trim().split(sep).filter(Boolean).map((x) => x[0]).slice(0, 2).join('') || '?').toUpperCase();
-    // cliente não tem nome de pessoa (o síndico muda): o título é o usuário e os condomínios ficam só nas etiquetas
-    const topoCartao = (a) => {
-      if (a.perfil === 'cliente') {
-        const n = (a.clientes || []).length, o = (a.obras || []).length;
-        const qtd = [n ? `${n} ${n === 1 ? 'condomínio' : 'condomínios'}` : '', o ? `${o} ${o === 1 ? 'obra' : 'obras'}` : ''].filter(Boolean).join(' e ');
-        return `<span class="r-ac-av">${esc(iniciais(a.usuario, /[._\-\s]+/))}</span>
-        <div class="r-ac-t"><b>${esc(a.usuario)}</b><small>Cliente${qtd ? `, ${qtd}` : ''}</small></div>`;
-      }
-      return `<span class="r-ac-av">${esc(iniciais(a.nome, /\s+/))}</span>
-        <div class="r-ac-t"><b>${esc(a.nome)}</b><small>${esc([a.funcao, a.registro].filter(Boolean).join(' · ') || nomePerfil(a.perfil))}</small>
-          <small>Usuário <code>${esc(a.usuario)}</code></small></div>`;
-    };
-    const cartao = (a) => `<div class="card r-ac ${a.ativo ? '' : 'off'}"><div class="r-ac-l">${topoCartao(a)}
-        <span class="chip ${situacao(a)[1]}">${esc(situacao(a)[0])}</span></div>
-      <div class="r-ac-o">${(a.clientes || []).map((id) => `<span class="chip previsto">${icone('pasta')}${esc(nomeClienteArea(id))}</span>`).join('')}${(a.obras || []).map((id) => `<span class="chip neutro">${icone('obras')}${esc(nomeObra(id))}</span>`).join('')}${(a.fiscal || []).map((id) => `<span class="chip neutro">${icone('prancheta')}${esc(nomeObraFiscal(id))}</span>`).join('')}${!(a.obras || []).length && !(a.clientes || []).length && !(a.fiscal || []).length ? `<span class="small muted">${a.perfil === 'cliente' ? 'Nenhum cliente liberado' : 'Nenhuma obra liberada'}</span>` : ''}</div>
-      <div class="actions"><button class="btn sm" data-a="rdo-ac-editar" data-id="${esc(a.id)}">${icone('editar')}Editar</button><button class="btn sm" data-a="rdo-ac-codigo" data-id="${esc(a.id)}">${icone('chave')}${a.ativado ? 'Novo código' : 'Criar login'}</button>
-        <button class="btn sm ghost" data-a="rdo-ac-ativo" data-id="${esc(a.id)}">${a.ativo ? 'Desativar' : 'Reativar'}</button></div></div>`;
-    const grupo = (k, tit, txt) => { const l = lista.filter((a) => a.perfil === k); return `<section class="r-ac-g"><div class="r-ac-gh"><h3>${tit} <span class="r-cont">${l.length}</span></h3><p class="small muted">${txt}</p></div>
-      ${l.length ? `<div class="r-acs">${l.map(cartao).join('')}</div>` : `<div class="card"><div class="empty">${k === 'engenharia' ? 'Ninguém da engenharia ainda.' : k === 'cliente' ? 'Nenhum cliente ainda.' : 'Nenhum acesso ainda. Crie pela obra, na Fiscalização.'}</div></div>`}</section>`; };
-    const semHttp = (u) => u.replace(/^https?:\/\//, '').replace(/\/$/, '');
-    const sub = `Todos entram em ${semHttp(URL_PORTAL)} com o usuário de cada um`;
+    const sub = `Todos entram em ${URL_PORTAL.replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
+    const pronto = ACS.lista !== null, todas = pronto ? linhasAcessos() : [];
+    const conta = (f) => todas.filter(f).length, nRes = conta((x) => x.resolver);
+    if (ACS.filtro === 'resolver' && !nRes) ACS.filtro = '';
+    const filtros = [['', 'Todos', todas.length]].concat(nRes ? [['resolver', 'A resolver', nRes]] : [], GRUPOS_AC.map(([k, n, ps]) => [k, n, conta((x) => ps.includes(x.perfil))]));
     el.innerHTML = `${modulo ? `<div class="pagehead"><div><h1>Acessos</h1><p>${esc(sub)}</p></div>
         <div class="actions"><button class="btn primary" data-a="rdo-ac-novo">${icone('mais')}Novo acesso</button></div></div>`
       : `<div class="ob-topo"><a class="btn icon" href="#/rdo" aria-label="Voltar">${icone('esq')}</a><div class="tit"><b>Acessos</b><span>${esc(sub)}</span></div>
         <div class="actions"><button class="btn primary" data-a="rdo-ac-novo">${icone('mais')}<span>Novo acesso</span></button></div></div>`}
-      <div class="r-ac-m card"><div class="bd"><div><b>Master</b><small>Você. Pode tudo: cadastra as obras, aprova e reabre os diários e gerencia os acessos.</small></div><span class="chip ok">${esc(cfgRdo().responsavel.nome || B.conta())}</span></div></div>
       ${ACS.erro ? `<div class="r-aviso erro"><b>Não foi possível carregar os acessos</b><span>${esc(ACS.erro)}</span><button class="btn sm" data-a="rdo-ac-recarregar">Tentar de novo</button></div>` : ''}
-      ${ACS.lista === null && !ACS.erro ? '<div class="empty">Carregando os acessos…</div>' : `${grupo('engenharia', 'Engenharia', PERFIS[0][2])}${grupo('cliente', 'Clientes', PERFIS[1][2])}${grupo('construtora', 'Construtoras (fiscalização)', PERFIS[2][2])}${grupo('condominio', 'Condomínios (fiscalização)', PERFIS[3][2])}`}`;
+      ${!pronto ? (ACS.erro ? '' : '<div class="empty">Carregando os acessos…</div>') : `
+      <div class="us-barra"><input class="inp" type="search" placeholder="Buscar cliente, pessoa ou usuário" aria-label="Buscar" value="${esc(ACS.q || '')}" data-us-busca></div>
+      <nav class="ob-abas us-abas" aria-label="Filtrar">${filtros.map(([k, n, q]) => `<button type="button" data-a="rdo-ac-filtro" data-k="${k}" class="${(ACS.filtro || '') === k ? 'ativo' : ''}" aria-pressed="${(ACS.filtro || '') === k}">${n} <span class="r-cont${k === 'resolver' ? ' us-res' : ''}">${q}</span></button>`).join('')}</nav>
+      <div data-us-lista></div>`}`;
+    if (!pronto) return;
+    const pintar = () => {
+      const q = norm(ACS.q || ''), f = ACS.filtro || '', g = GRUPOS_AC.find((x) => x[0] === f);
+      const vis = todas.filter((x) => (!q || norm([x.tit, x.sub, x.a ? x.a.usuario : '', x.a ? x.a.nome : ''].concat(x.ve).join(' ')).includes(q)) && (!f || (g ? g[2].includes(x.perfil) : x.resolver)));
+      const linha = (x) => `<div class="us-l${x.off ? ' off' : ''}">
+        <button type="button" class="us-ab" ${x.a ? `data-a="rdo-ac-ficha" data-id="${esc(x.id)}"` : `data-a="rdo-ac-criar" data-c="${esc(x.cli)}"`}>
+          <span class="us-t"><b>${esc(x.tit)}</b><small>${esc(x.sub)}</small></span>
+          ${x.a ? `<span class="chip ${x.st[1]}">${esc(x.st[0])}</span>` : ''}</button>
+        ${x.a ? `<span class="us-ir" aria-hidden="true">${icone('dir')}</span>` : `<button class="btn sm primary" data-a="rdo-ac-criar" data-c="${esc(x.cli)}">Criar acesso</button>`}</div>`;
+      const ord = (l) => l.sort((a, b) => (b.resolver ? 1 : 0) - (a.resolver ? 1 : 0) || (a.off ? 1 : 0) - (b.off ? 1 : 0) || String(a.tit).replace(/^\d+\. /, '').localeCompare(String(b.tit).replace(/^\d+\. /, ''), 'pt-BR'));
+      $('[data-us-lista]', el).innerHTML = vis.length ? GRUPOS_AC.map(([, n, ps]) => { const l = ord(vis.filter((x) => ps.includes(x.perfil))); return l.length ? `<section class="us-g"><h3>${n}</h3><div class="card us-c">${l.map(linha).join('')}</div></section>` : ''; }).join('')
+        : `<div class="card"><div class="empty">${q ? 'Nada encontrado com essa busca.' : 'Nenhum acesso aqui ainda.'}</div></div>`;
+    };
+    pintar();
+    $('[data-us-busca]', el).addEventListener('input', (ev) => { ACS.q = ev.target.value; pintar(); });
   }
+  A['rdo-ac-filtro'] = (b) => { ACS.filtro = b.dataset.k; Sis.desenhar(true); };
+  A['rdo-ac-criar'] = (b) => modalAcesso(null, { perfil: 'cliente', clientes: [b.dataset.c] });
   A['rdo-ac-recarregar'] = () => { ACS.lista = null; ACS.erro = ''; Sis.desenhar(true); };
-  /** "Matheus Villa Nova" -> "matheus.villanova" */
-  const sugerirUsuario = (nome) => {
-    const p = norm(nome).replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(Boolean);
-    return (p.length > 1 ? p[0] + '.' + p[p.length - 1] : p[0] || '').slice(0, 30);
+  /** Tudo de um acesso num lugar só: o que vê, quando entrou e o que dá para fazer. */
+  A['rdo-ac-ficha'] = (b) => {
+    const x = linhasAcessos().find((l) => l.id === b.dataset.id); if (!x) return;
+    const a = x.a, depois = (fn) => (m) => { m.fechar(); fn({ dataset: { id: a.id } }); };
+    ui.abrirModal({
+      titulo: x.tit, sub: esc(nomePerfil(a.perfil)),
+      corpo: `<dl class="kv"><dt>Usuário</dt><dd><code>${esc(a.usuario)}</code></dd>
+          <dt>Situação</dt><dd><span class="chip ${x.st[1]}">${esc(x.st[0])}</span></dd>
+          ${a.ultimo_acesso ? `<dt>Último acesso</dt><dd>${esc(R.dataHora(a.ultimo_acesso))}</dd>` : ''}
+          <dt>O que vê</dt><dd>${x.ve.length ? x.ve.map(esc).join('<br>') : 'Nada liberado'}</dd></dl>
+        ${x.varios ? '<p class="aviso-campo">Este login vê os contratos e os pagamentos de todos esses clientes. O normal é um login para cada condomínio.</p>' : ''}
+        <div class="us-acoes">
+          <button class="btn primary" data-us="codigo">${icone('chave')}${a.ativado ? 'Gerar novo código' : 'Criar login'}</button>
+          <button class="btn" data-us="editar">${icone('editar')}Editar</button>
+          <button class="btn" data-us="ativo">${a.ativo ? 'Desativar' : 'Reativar'}</button></div>
+        <p class="small muted">Esqueceu a senha ou mudou a gestão? Gere um novo código. Para cortar a entrada na hora, desative.</p>`,
+      aoAbrir: (el, m) => el.addEventListener('click', (ev) => {
+        const k = ev.target.closest('[data-us]'); if (!k) return;
+        depois(A[{ codigo: 'rdo-ac-codigo', editar: 'rdo-ac-editar', ativo: 'rdo-ac-ativo' }[k.dataset.us]])(m);
+      }),
+    });
+  };
+  /** Pessoa: "Matheus Villa Nova" vira "matheus.nova". Cliente: "Edf. Piatã Residence" vira "piata.residence". Nunca repete. */
+  const sugerirUsuario = (nome, cliente) => {
+    let p = norm(nome).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+    if (cliente) { while (p.length > 1 && /^(condominio|cond|edificio|edf|ed|residencial|do|da|dos|das|de)$/.test(p[0])) p.shift(); }
+    else if (p.length > 1) p = [p[0], p[p.length - 1]];
+    const base = p.join('.').slice(0, 27).replace(/\.+$/, '');
+    if (!base) return '';
+    const usados = new Set((ACS.lista || []).map((a) => a.usuario));
+    let u = base, i = 2; while (usados.has(u)) u = base + i++;
+    return u;
   };
   function modalAcesso(a, pre) {
-    const novo = !a;
-    const aoSalvar = pre && pre.aoSalvar;
-    a = a || Object.assign({ nome: '', funcao: '', registro: '', usuario: '', perfil: 'engenharia', obras: [], clientes: [], fiscal: [], ativo: true }, pre || {});
+    const novo = !a, aoSalvar = pre && pre.aoSalvar;
+    a = a || Object.assign({ nome: '', funcao: '', registro: '', usuario: '', perfil: 'cliente', obras: [], clientes: [], fiscal: [], ativo: true }, pre || {});
     delete a.aoSalvar;
-    const todas = obras();
-    const fis = obrasFiscal();
-    const clis = clientesArea();
-    let usuarioMexido = !novo;
+    const todas = obras(), fis = obrasFiscal(), clis = clientesArea();
+    const varios = !novo && (a.clientes || []).length > 1; // só quem já vê vários continua podendo marcar vários
+    const donos = new Map(); (ACS.lista || []).forEach((x) => { if (x.perfil === 'cliente' && (x.clientes || []).length === 1) donos.set(x.clientes[0], x.usuario); });
+    const livres = clis.filter((c) => !donos.has(c.id)), tem = clis.filter((c) => donos.has(c.id));
+    const op = (c) => `<option value="${esc(c.id)}" ${(a.clientes || [])[0] === c.id ? 'selected' : ''}>${esc(nomeClienteArea(c.id))}</option>`;
+    const marcas = (nome, l, sel) => `<div class="r-ac-obras">${l.map((o) => `<label class="chk"><input type="checkbox" name="${nome}" value="${esc(o.id)}" ${(sel || []).includes(o.id) ? 'checked' : ''}> <span>${esc(o.nome)}${o.situacao === 'concluida' ? ' <small class="muted">(concluída)</small>' : ''}</span></label>`).join('')}</div>`;
+    let usuarioMexido = false;
     ui.abrirModal({
-      titulo: novo ? 'Novo acesso' : `Editar o acesso ${a.perfil === 'cliente' ? 'do cliente' : 'de ' + a.nome}`,
-      sub: novo ? 'Depois de salvar, o sistema mostra o código de acesso para você mandar.' : `Usuário ${esc(a.usuario)}${a.perfil === 'cliente' ? ` · ${esc(a.nome)}` : ''}`,
-      corpo: `<div class="grid2">
-        <label class="f req span2" data-q="pessoa"><span>Nome</span><input class="inp" name="nome" value="${esc(a.nome)}" placeholder="Ex.: Matheus Villa Nova" ${novo && a.perfil !== 'cliente' ? 'autofocus' : ''}></label>
-        <label class="f" data-q="pessoa"><span data-q="funcao-rot">Função</span><div class="sugere"><input class="inp" name="funcao" value="${esc(a.funcao)}" placeholder="Ex.: Assistente de engenharia" autocomplete="off"><div class="lista-sug" data-q="emp-sug" hidden></div></div></label>
-        <label class="f" data-q="reg"><span>Registro profissional (opcional)</span><input class="inp" name="registro" value="${esc(a.registro)}" placeholder="Ex.: CREA-BA 000000000-0"></label>
-        ${novo ? `<label class="f req span2"><span>Usuário (para entrar)</span><input class="inp" name="usuario" value="" autocapitalize="off" spellcheck="false" placeholder="Ex.: matheus.villanova"><small class="muted" data-q="us-dica">Letras minúsculas, números e ponto, sem espaço. Não dá para mudar depois.</small></label>` : ''}
-      </div>
-      <div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">Tipo de acesso</span><div class="r-perfis">${PERFIS.map(([k, n, t]) => `<label class="r-perfil"><input type="radio" name="perfil" value="${k}" ${a.perfil === k ? 'checked' : ''}><span><b>${n}</b><small>${t}</small></span></label>`).join('')}</div></div>
-      <div class="f" data-q="clis"><span class="small" style="font-weight:500;color:var(--ink-2)">Clientes liberados (área do cliente)</span>${clis.length ? `<div class="r-ac-obras">${clis.map((c) => `<label class="chk"><input type="checkbox" name="cli" value="${esc(c.id)}" ${(a.clientes || []).includes(c.id) ? 'checked' : ''}> <span>${esc(`${c.numero ? c.numero + '. ' : ''}${c.nome}`)}</span></label>`).join('')}</div>` : '<p class="small muted">Nenhum cliente na área do cliente ainda.</p>'}<small class="muted">Quem entra com este acesso vê os serviços, os documentos e as obras ligadas a estes clientes. Qualquer pessoa da gestão pode usar o mesmo acesso.</small></div>
-      <div class="f" data-q="fis"><span class="small" style="font-weight:500;color:var(--ink-2)">Obras fiscalizadas liberadas</span>${fis.length ? `<div class="r-ac-obras">${fis.map((o) => `<label class="chk"><input type="checkbox" name="fis" value="${esc(o.id)}" ${(a.fiscal || []).includes(o.id) ? 'checked' : ''}> <span>${esc(o.nome)}${o.condominio ? ` <small class="muted">${esc(o.condominio)}</small>` : ''}</span></label>`).join('')}</div>` : '<p class="small muted">Nenhuma obra na Fiscalização ainda.</p>'}</div>
-      <div class="f" data-q="obras"><span class="small" style="font-weight:500;color:var(--ink-2)" data-q="obras-rot">Obras liberadas</span>${todas.length ? `<div class="r-ac-obras">${todas.map((o) => `<label class="chk"><input type="checkbox" name="obra" value="${esc(o.id)}" ${(a.obras || []).includes(o.id) ? 'checked' : ''}> <span>${esc(o.nome)}${o.contrato ? ` <small class="muted">${esc(o.contrato)}</small>` : ''}${o.situacao === 'concluida' ? ' <small class="muted">(concluída)</small>' : ''}</span></label>`).join('')}</div>` : '<p class="small muted">Nenhuma obra cadastrada ainda.</p>'}</div>`,
+      titulo: novo ? 'Novo acesso' : 'Editar acesso',
+      sub: novo ? 'Ao criar, o convite sai pronto para o WhatsApp.' : `Usuário ${esc(a.usuario)}`,
+      corpo: `<label class="f"><span>Quem vai entrar</span><select class="inp" name="perfil">${PERFIS.map(([k, n]) => `<option value="${k}" ${a.perfil === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><small class="muted" data-q="perfil-dica"></small></label>
+        <div class="f" data-p="cliente">${varios ? `<span>Clientes liberados</span>${marcas('cli', clis.map((c) => ({ id: c.id, nome: nomeClienteArea(c.id) })), a.clientes)}<small class="muted">O normal é um login para cada condomínio.</small>`
+          : `<label class="f"><span>Cliente</span><select class="inp" name="cliente"><option value="">${clis.length ? 'Escolha o cliente' : 'Nenhum cliente na Área do cliente ainda'}</option>${livres.length ? `<optgroup label="Ainda sem acesso">${livres.map(op).join('')}</optgroup>` : ''}${tem.length ? `<optgroup label="Já têm acesso">${tem.map(op).join('')}</optgroup>` : ''}</select><small class="muted" data-q="cli-dica"></small></label>`}</div>
+        <div class="grid2" data-p="engenharia construtora condominio">
+          <label class="f req"><span>Nome</span><input class="inp" name="nome" value="${esc(a.nome)}" placeholder="Ex.: Matheus Villa Nova"></label>
+          <label class="f"><span data-q="funcao-rot">Função</span><div class="sugere"><input class="inp" name="funcao" value="${esc(a.funcao)}" autocomplete="off"><div class="lista-sug" data-q="emp-sug" hidden></div></div></label>
+          <label class="f" data-p="engenharia"><span>Registro profissional (opcional)</span><input class="inp" name="registro" value="${esc(a.registro)}" placeholder="Ex.: CREA-BA 000000000-0"></label></div>
+        <div class="f" data-p="construtora condominio"><span>Obras fiscalizadas que pode ver</span>${fis.length ? marcas('fis', fis, a.fiscal) : '<p class="small muted">Nenhuma obra na Fiscalização ainda.</p>'}</div>
+        <div class="f" data-p="engenharia"><span>Obras que pode preencher</span>${todas.length ? marcas('obra', todas, a.obras) : '<p class="small muted">Nenhuma obra cadastrada ainda.</p>'}</div>
+        ${todas.length ? `<details class="f" data-p="cliente" ${(a.obras || []).length ? 'open' : ''}><summary>Liberar também uma obra avulsa</summary>${marcas('obra-cli', todas, a.obras)}<small class="muted">As obras ligadas ao cliente já aparecem sozinhas.</small></details>` : ''}
+        ${novo ? '<label class="f req"><span>Usuário para entrar</span><input class="inp" name="usuario" autocapitalize="off" autocomplete="off" spellcheck="false"><small class="muted">Sugerido pelo nome. Depois de criado, não muda.</small></label>' : ''}`,
       aoAbrir: (m) => {
-        const nome = $('[name=nome]', m), us = $('[name=usuario]', m), reg = $('[data-q=reg]', m);
-        const cli = () => ($('[name=perfil]:checked', m) || {}).value === 'cliente';
-        // engenharia: sugere pelo nome; cliente: fica em branco para você digitar
-        const sugerir = () => { if (us && !usuarioMexido) us.value = cli() ? '' : sugerirUsuario(nome.value); };
-        const verPerfil = () => {
-          const p = ($('[name=perfil]:checked', m) || {}).value;
-          reg.hidden = p !== 'engenharia'; $('[data-q=clis]', m).hidden = p !== 'cliente';
-          $$('[data-q=pessoa]', m).forEach((x) => { x.hidden = p === 'cliente'; });
-          $('[data-q=fis]', m).hidden = !ehFiscal(p); $('[data-q=obras]', m).hidden = ehFiscal(p);
-          $('[data-q=funcao-rot]', m).textContent = ehFiscal(p) ? (p === 'construtora' ? 'Construtora' : 'Condomínio') : 'Função';
-          $('[name=funcao]', m).placeholder = ehFiscal(p) ? (p === 'construtora' ? 'Ex.: Construtora Alfa' : 'Ex.: Condomínio Residencial Beta') : 'Ex.: Assistente de engenharia';
-          $('[data-q=obras-rot]', m).textContent = p === 'cliente' ? 'Outras obras liberadas (avulsas)' : 'Obras liberadas';
-          sugerir();
+        const pf = $('[name=perfil]', m), nome = $('[name=nome]', m), us = $('[name=usuario]', m), emp = $('[name=funcao]', m), sel = $('[name=cliente]', m);
+        const sugerir = () => {
+          if (sel) { const u = donos.get(sel.value); $('[data-q=cli-dica]', m).textContent = u && u !== a.usuario ? `Já entra com o usuário ${u}. Se ele perdeu a senha, gere um novo código em vez de criar outro.` : ''; }
+          if (!us || usuarioMexido) return;
+          const c = sel && clis.find((x) => x.id === sel.value);
+          us.value = pf.value === 'cliente' ? (c ? sugerirUsuario(c.nome, true) : '') : sugerirUsuario(nome.value);
         };
-        // construtora e condomínio: o nome vem da obra marcada e a lista sugere o cadastro de clientes (condomínio)
-        // ou as construtoras das obras fiscalizadas
-        const perfilAgora = () => ($('[name=perfil]:checked', m) || {}).value;
-        const emp = $('[name=funcao]', m);
         const daObra = () => {
-          const p = perfilAgora(); if (!ehFiscal(p) || emp.value.trim()) return;
+          if (!ehFiscal(pf.value) || emp.value.trim()) return;
           const id = ($('[name=fis]:checked', m) || {}).value, o = id && fis.find((x) => x.id === id);
-          if (o) emp.value = (p === 'condominio' ? o.condominio : o.construtora) || '';
+          if (o) emp.value = (pf.value === 'condominio' ? o.condominio : o.construtora) || '';
+        };
+        const verPerfil = () => {
+          const p = pf.value;
+          $$('[data-p]', m).forEach((x) => { x.hidden = !x.dataset.p.split(' ').includes(p); });
+          $('[data-q=perfil-dica]', m).textContent = (PERFIS.find((x) => x[0] === p) || [])[2] || '';
+          $('[data-q=funcao-rot]', m).textContent = p === 'construtora' ? 'Construtora' : p === 'condominio' ? 'Condomínio' : 'Função';
+          emp.placeholder = p === 'construtora' ? 'Ex.: Construtora Alfa' : p === 'condominio' ? 'Ex.: Condomínio Residencial Beta' : 'Ex.: Assistente de engenharia';
+          daObra(); sugerir();
         };
         ui.sugestoes(emp, $('[data-q=emp-sug]', m), (t) => {
-          const p = perfilAgora();
-          if (p === 'condominio') {
+          if (pf.value === 'condominio') {
             const cad = Sis.clientes && Sis.clientes.buscar ? Sis.clientes.buscar(t).map((c) => ({ titulo: c.nome, sub: c.endereco || 'cadastro de clientes' })) : [];
-            const ob = fis.map((o) => o.condominio).filter((n) => n && norm(n).includes(t) && !cad.some((c) => c.titulo === n)).map((n) => ({ titulo: n, sub: 'obra fiscalizada' }));
-            return cad.concat(ob);
+            return cad.concat(fis.map((o) => o.condominio).filter((n) => n && norm(n).includes(t) && !cad.some((c) => c.titulo === n)).map((n) => ({ titulo: n, sub: 'obra fiscalizada' })));
           }
-          if (p === 'construtora') return [...new Set(fis.map((o) => o.construtora).filter(Boolean))].filter((n) => norm(n).includes(t)).map((n) => ({ titulo: n, sub: 'construtora de obra fiscalizada' }));
+          if (pf.value === 'construtora') return [...new Set(fis.map((o) => o.construtora).filter(Boolean))].filter((n) => norm(n).includes(t)).map((n) => ({ titulo: n, sub: 'construtora de obra fiscalizada' }));
           return [];
         }, (it) => { emp.value = it.titulo; });
+        pf.addEventListener('change', () => {
+          // trocou entre construtora e condomínio: a empresa que veio da obra é refeita
+          if (ehFiscal(pf.value) && fis.some((o) => [o.condominio, o.construtora].includes(emp.value.trim()))) emp.value = '';
+          verPerfil();
+        });
         $$('[name=fis]', m).forEach((c) => c.addEventListener('change', daObra));
-        $$('[name=perfil]', m).forEach((r) => r.addEventListener('change', () => { if (ehFiscal(perfilAgora())) { const outro = perfilAgora() === 'condominio' ? 'construtora' : 'condominio'; const id = ($('[name=fis]:checked', m) || {}).value, o = id && fis.find((x) => x.id === id); if (o && emp.value.trim() === (o[outro] || '').trim()) emp.value = ''; } daObra(); }));
-        $$('[name=perfil]', m).forEach((r) => r.addEventListener('change', verPerfil)); verPerfil(); daObra();
-        if (us) {
-          nome.addEventListener('input', sugerir);
-          us.addEventListener('input', () => { usuarioMexido = true; us.value = us.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''); });
-        }
+        if (sel) sel.addEventListener('change', sugerir);
+        nome.addEventListener('input', sugerir);
+        if (us) us.addEventListener('input', () => { usuarioMexido = !!us.value; us.value = us.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''); });
+        verPerfil();
+        // aberto por outra tela, sem a lista ainda: busca para avisar quem já tem acesso e não repetir usuário
+        if (novo && ACS.lista === null && navigator.onLine) window.RdoAcessos.carregar().then(() => { ACS.lista.forEach((x) => { if (x.perfil === 'cliente' && (x.clientes || []).length === 1) donos.set(x.clientes[0], x.usuario); }); sugerir(); }).catch(() => {});
       },
       botoes: [
         ...(novo ? [] : [{ rot: 'Excluir acesso', classe: 'danger', esq: true, acao: async (m) => {
-          const ok = await ui.confirmar(a.perfil === 'cliente' ? { titulo: `Excluir o acesso ${a.usuario}?`, msg: 'Quem usa este acesso deixa de entrar na hora. Para só bloquear por um tempo, use Desativar.', ok: 'Excluir', perigo: true }
-            : { titulo: `Excluir o acesso de ${a.nome}?`, msg: 'A pessoa deixa de entrar na hora. Os diários que ela fez continuam na obra. Para só bloquear por um tempo, use Desativar.', ok: 'Excluir', perigo: true });
-          if (!ok) return;
-          try { await B.rpc('rdo_acesso_excluir', { p_id: a.id }); m.fechar(); ui.toast('Acesso excluído.'); ACS.lista = null; Sis.desenhar(true); }
+          if (!(await ui.confirmar({ titulo: `Excluir o acesso ${a.usuario}?`, msg: `Quem usa este acesso deixa de entrar na hora.${a.perfil === 'engenharia' ? ' Os diários que a pessoa fez continuam na obra.' : ''} Para só bloquear por um tempo, use Desativar.`, ok: 'Excluir', perigo: true }))) return;
+          try { await B.rpc('rdo_acesso_excluir', { p_id: a.id }); m.fechar(); ui.toast('Acesso excluído.'); recarregarAcessos(); }
           catch (e) { ui.toast(e.message, 'erro'); }
         } }]),
         { rot: 'Cancelar' },
         { rot: novo ? 'Criar acesso' : 'Salvar', classe: 'primary', acao: async (m) => {
-          const v = (n) => ($(`[name=${n}]`, m.el) ? $(`[name=${n}]`, m.el).value.trim() : '');
-          const perfil = ($('[name=perfil]:checked', m.el) || {}).value;
-          const dados = { id: a.id || null, nome: v('nome'), funcao: v('funcao'), registro: perfil === 'engenharia' ? v('registro') : '', perfil, obras: ehFiscal(perfil) ? [] : $$('[name=obra]:checked', m.el).map((x) => x.value), clientes: perfil === 'cliente' ? $$('[name=cli]:checked', m.el).map((x) => x.value) : [], fiscal: ehFiscal(perfil) ? $$('[name=fis]:checked', m.el).map((x) => x.value) : [], ativo: a.ativo };
-          if (ehFiscal(perfil) && !dados.fiscal.length) { ui.toast('Marque a obra fiscalizada deste acesso.'); return; }
+          const campo = (n) => $(`[name=${n}]`, m.el), v = (n) => (campo(n) ? campo(n).value.trim() : ''), marc = (n) => $$(`[name=${n}]:checked`, m.el).map((x) => x.value);
+          const perfil = v('perfil'), fiscal = ehFiscal(perfil), cliente = perfil === 'cliente';
+          const dados = { id: a.id || null, nome: v('nome'), funcao: v('funcao'), registro: perfil === 'engenharia' ? v('registro') : '', perfil, obras: fiscal ? [] : marc(cliente ? 'obra-cli' : 'obra'), clientes: !cliente ? [] : varios ? marc('cli') : v('cliente') ? [v('cliente')] : [], fiscal: fiscal ? marc('fis') : [], ativo: a.ativo };
+          if (fiscal && !dados.fiscal.length) { ui.toast('Marque a obra fiscalizada deste acesso.'); return; }
           if (novo) dados.usuario = v('usuario');
-          if (perfil === 'cliente') {
+          if (cliente) {
             // acesso do cliente, não de uma pessoa: o nome é o do cliente (ou da obra)
-            const nomes = dados.clientes.map((id) => (clis.find((c) => c.id === id) || {}).nome).filter(Boolean).concat(dados.clientes.length ? [] : dados.obras.map((id) => (todas.find((o) => o.id === id) || {}).nome).filter(Boolean));
-            if (!nomes.length) { ui.toast('Marque o cliente deste acesso.'); return; }
+            const nomes = (dados.clientes.length ? dados.clientes.map((id) => (clis.find((c) => c.id === id) || {}).nome) : dados.obras.map((id) => (todas.find((o) => o.id === id) || {}).nome)).filter(Boolean);
+            if (!nomes.length) { ui.toast('Escolha o cliente deste acesso.'); return; }
             dados.nome = nomes.length > 2 ? `${nomes.slice(0, 2).join(', ')} e mais ${nomes.length - 2}` : nomes.join(' e ');
             dados.funcao = '';
           }
-          if (!dados.nome) { $('[name=nome]', m.el).classList.add('erro'); return; }
-          if (novo && !dados.usuario) { $('[name=usuario]', m.el).classList.add('erro'); return; }
+          if (!dados.nome) { campo('nome').classList.add('erro'); return; }
+          if (novo && !dados.usuario) { campo('usuario').classList.add('erro'); return; }
           if (!navigator.onLine) { ui.toast('Sem internet. Para criar ou mudar acessos é preciso estar conectado.'); return; }
           const bt = m.el.querySelector('.mf .primary'); if (bt) bt.disabled = true;
           let salvo;
           try { salvo = await B.rpc('rdo_acesso_salvar', { p: dados }); }
           catch (e) { if (bt) bt.disabled = false; ui.toast(e.message, 'erro'); return; }
-          if (!novo) { m.fechar(); ui.toast('Acesso salvo.'); ACS.lista = null; Sis.desenhar(true); if (aoSalvar) aoSalvar(salvo); return; }
+          if (!novo) { m.fechar(); ui.toast('Acesso salvo.'); recarregarAcessos(); if (aoSalvar) aoSalvar(salvo); return; }
           const cod = gerarCodigo();
           try { await B.criarLogin(salvo.email, cod); }
           catch (e) {
@@ -1899,7 +1955,7 @@
             return;
           }
           m.fechar();
-          ACS.lista = null; Sis.desenhar(true);
+          recarregarAcessos();
           if (aoSalvar) aoSalvar(salvo);
           mostrarCodigo(Object.assign({}, salvo, { ativado: true }), cod, true);
         } },
@@ -1919,7 +1975,7 @@
     ui.abrirModal({
       titulo: novo ? 'Acesso criado' : 'Novo código gerado', sub: `Mande para ${a.perfil === 'cliente' ? 'a gestão do ' : ''}${esc(a.nome)}. ${novo ? '' : 'O código anterior já não funciona. '}Este código não aparece de novo: se perder, gere outro.`,
       corpo: `<div class="r-codbox"><div><span>Endereço</span><b>${esc(urlDe(a.perfil).replace(/^https?:\/\//, '').replace(/\/$/, ''))}</b></div><div><span>Usuário</span><b>${esc(a.usuario)}</b></div><div><span>Código de acesso</span><b class="r-cod-v" data-q="cod">${esc(cod)}</b></div></div>`,
-      botoes: [{ rot: 'Fechar' }, { rot: 'Copiar mensagem', classe: 'primary', acao: async () => {
+      botoes: [{ rot: 'Fechar' }, { rot: 'Abrir no WhatsApp', acao: () => window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank', 'noopener') }, { rot: 'Copiar mensagem', classe: 'primary', acao: async () => {
         try { await navigator.clipboard.writeText(txt); ui.toast('Mensagem copiada. É só colar no WhatsApp.'); }
         catch { ui.alerta({ titulo: 'Mensagem', msg: txt }); }
       } }],
@@ -1952,7 +2008,7 @@
   };
   A['rdo-ac-codigo'] = async (b) => {
     const a = acessoPor(b.dataset.id); if (!a) return;
-    if (a.ativado && !(await ui.confirmar({ titulo: a.perfil === 'cliente' ? `Gerar um código novo para ${a.usuario}?` : `Gerar um código novo para ${a.nome}?`, msg: a.perfil === 'cliente' ? 'O código atual deixa de funcionar na hora. Use quando mudar a gestão ou o código se perder.' : 'O código ou a senha atual deixa de funcionar na hora. Use quando a pessoa esquecer a senha.', ok: 'Gerar código' }))) return;
+    if (a.ativado && !(await ui.confirmar({ titulo: a.perfil === 'cliente' ? `Gerar um código novo para ${a.usuario}?` : `Gerar um código novo para ${a.nome}?`, msg: a.perfil === 'cliente' ? 'A senha atual para de funcionar e todos os aparelhos que já entraram são desconectados em até 1 hora. Use quando mudar a gestão ou a senha se perder. Para cortar na hora, use Desativar.' : 'A senha atual para de funcionar e os aparelhos que já entraram são desconectados em até 1 hora. Use quando a pessoa esquecer a senha.', ok: 'Gerar código' }))) return;
     const cod = gerarCodigo();
     try {
       if (a.ativado) await B.rpc('rdo_acesso_senha', { p_id: a.id, p_senha: cod });
