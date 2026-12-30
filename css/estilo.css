@@ -2358,6 +2358,7 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
 .as-it-t{flex:1 1 260px;min-width:0;display:flex;flex-direction:column}
 .as-it-t b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .as-it-t small{color:var(--muted);font-size:12.5px}
+.as-it-t .as-canc{color:var(--over)}
 .as-it-a{display:flex;gap:6px;flex-wrap:wrap}
 .as-ed{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
 .as-folha-c .bd{display:flex;flex-direction:column;align-items:center}

@@ -51,12 +51,12 @@
     try { r = await consultar(codigo); }
     catch (e) { $('#vf-res').innerHTML = `<div class="card"><div class="empty"><b>Sem resposta</b>${esc(e.message)}</div></div>`; return; }
     if (!r) {
-      $('#vf-res').innerHTML = `<div class="vf-st vf-nao">${ic(IC.x)}<div><b>Código não encontrado</b><span>Confira se digitou o código como está na folha de assinatura do documento. Se continuar, o documento não foi registrado pela Souza Engenharia.</span></div></div>`;
+      $('#vf-res').innerHTML = `<div class="vf-st vf-nao">${ic(IC.x)}<div><b>Código não encontrado</b><span>Confira se digitou o código como está na folha de assinatura do documento. Se o documento foi assinado há pouco, o registro pode ainda estar a caminho: tente de novo em alguns minutos. Se continuar, fale com a Souza Engenharia pelo (71) 99723-7168.</span></div></div>`;
       return;
     }
     if (r.doc === 'ocorrencia' && r.rel && window.Fiscal) { relatorio(r); return; }
-    const id = driveId(r);
-    $('#vf-res').innerHTML = `<div class="vf-st vf-ok">${ic(IC.ok)}<div><b>Documento registrado</b><span>Assinado por ${esc(r.signatario || '')}${r.registro ? `, ${esc(r.registro)}` : ''}, em ${esc(dataHora(r.em))}.</span></div></div>
+    const id = driveId(r), cancel = r.cancelado;
+    $('#vf-res').innerHTML = `${cancel ? `<div class="vf-st vf-nao">${ic(IC.x)}<div><b>Documento cancelado</b><span>Este documento foi assinado, mas não vale mais${cancel.em ? ` desde ${esc(dataHora(cancel.em))}` : ''}.${cancel.motivo ? ` Motivo: ${esc(cancel.motivo)}` : ''}</span></div></div>` : `<div class="vf-st vf-ok">${ic(IC.ok)}<div><b>Documento registrado</b><span>Assinado por ${esc(r.signatario || '')}${r.registro ? `, ${esc(r.registro)}` : ''}, em ${esc(dataHora(r.em))}.</span></div></div>`}
       <section class="card"><div class="bd"><dl class="kv vf-kv">
         <dt>Documento</dt><dd>${esc(r.nome)}</dd>
         <dt>Páginas</dt><dd>${esc(r.paginas)} mais a folha de assinatura</dd>
@@ -67,7 +67,7 @@
         <dt>Código</dt><dd><b>${esc(fmt(r.codigo))}</b></dd>
         <dt>SHA-256 do original</dt><dd class="vf-hash">${esc(r.hashOriginal)}</dd>
         <dt>SHA-256 do assinado</dt><dd class="vf-hash">${esc(r.hashAssinado)}</dd></dl></div></section>
-      ${id ? `<section class="card"><div class="hd"><div><h3>O documento assinado</h3><p>É este o documento que corresponde ao código. Compare com o que você recebeu.</p></div>
+      ${id ? `<section class="card"><div class="hd"><div><h3>${cancel ? 'O documento cancelado' : 'O documento assinado'}</h3><p>É este o documento que corresponde ao código. ${cancel ? 'Ele não vale mais.' : 'Compare com o que você recebeu.'}</p></div>
           <div class="actions"><a class="btn" href="https://drive.google.com/file/d/${encodeURIComponent(id)}/view" target="_blank" rel="noopener">${ic(IC.externo)}Abrir</a></div></div>
         <div class="bd"><iframe class="vf-doc" src="https://drive.google.com/file/d/${encodeURIComponent(id)}/preview" title="Documento assinado" allow="autoplay"></iframe></div></section>` : ''}
       <section class="card"><div class="hd"><div><h3>Conferir o arquivo que você recebeu</h3><p>O arquivo não sai do seu aparelho: a conferência é feita aqui mesmo.</p></div></div><div class="bd">
@@ -77,7 +77,7 @@
       const f = ev.target.files[0]; if (!f) return;
       const h = await sha256(await f.arrayBuffer());
       const ok = h === r.hashAssinado, orig = h === r.hashOriginal;
-      $('#vf-conf').innerHTML = ok ? `<div class="vf-st vf-ok">${ic(IC.ok)}<div><b>É o mesmo arquivo</b><span>${esc(f.name)} é idêntico ao documento assinado registrado.</span></div></div>`
+      $('#vf-conf').innerHTML = ok ? `<div class="vf-st ${cancel ? 'vf-aviso' : 'vf-ok'}">${ic(cancel ? IC.arquivo : IC.ok)}<div><b>É o mesmo arquivo</b><span>${esc(f.name)} é idêntico ao documento assinado registrado${cancel ? ', que foi cancelado e não vale mais' : ''}.</span></div></div>`
         : orig ? `<div class="vf-st vf-aviso">${ic(IC.arquivo)}<div><b>É o documento original, sem a assinatura</b><span>${esc(f.name)} é o arquivo antes de ser assinado.</span></div></div>`
           : `<div class="vf-st vf-nao">${ic(IC.x)}<div><b>Arquivo diferente</b><span>${esc(f.name)} não é igual ao documento registrado com este código. Use o documento mostrado acima.</span></div></div>`;
     });
