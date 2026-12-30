@@ -2623,6 +2623,21 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
 .bl-aut{display:flex;justify-content:space-between;font-size:6pt;margin-top:.8mm}
 .bl-barras{display:block;width:103mm;height:13mm;margin-top:3mm;fill:#000}
 .bl-teste{margin-top:2mm;font-weight:700;color:#C43E50;font-size:9pt}
+.bl-quebra{break-after:page;page-break-after:always;height:0}
+.bl-folha .bl-nf{font-size:20pt}
+.bl-sec{margin:4mm 0 0}
+.bl-sec i{display:block;font-style:normal;font-weight:700;font-size:7pt;color:#C43E50;letter-spacing:.2px}
+.bl-sec b{display:block;font-size:11pt;margin-top:.5mm}
+.bl-sec p{margin:.5mm 0 0;font-size:8.5pt;color:#5b5b63}
+.bl-rubi{color:#C43E50}
+.bl-mini{font-size:7.5pt;color:#5b5b63;margin:2mm 0}
+.bl-dois{display:grid;grid-template-columns:1fr 1fr;gap:3mm;margin:4mm 0;break-inside:avoid}
+.bl-card{border:.8pt solid #d9d9de;border-radius:3mm;padding:4mm}
+.bl-card h3{margin:0 0 1.5mm;font-size:11pt}
+.bl-card p{margin:0 0 2mm;font-size:8.5pt;color:#5b5b63}
+.bl-cons{display:flex;gap:4mm;align-items:center}
+.bl-cons .bl-qr svg{width:28mm;height:28mm}
+.bl-chave{font-family:'Courier New',monospace;font-size:7pt;overflow-wrap:anywhere}
 
 /* ---------- contratos ---------- */
 .ct-lista{list-style:none;margin:0;padding:0}

@@ -670,7 +670,34 @@
       <div class="dn-b"><h4>Valor total da NFS-e</h4><div class="dn-g4">${campo('Valor do serviço', v(g('vServ', dps)))}${campo('Desconto condicionado', v(g('vDescCond', dps)))}${campo('Total das retenções', v(g('vTotalRet')))}${campo('Valor líquido', v(g('vLiq') || g('vServ', dps)), 'dn-forte')}</div></div>
       <div class="dn-b"><h4>Informações complementares</h4><p class="dn-inf">${g('xInfComp', dps) ? esc(g('xInfComp', dps)) + '<br>' : ''}Totais aproximados dos tributos: ${pTot ? `${esc(Number(pTot).toFixed(2).replace('.', ','))}% (Simples Nacional, Lei 12.741/2012)` : 'não informados'}.${n.situacao === 'cancelada' ? `<br><b>NFS-e cancelada em ${dataBR(String(n.canceladaEm).slice(0, 10))}.</b>` : ''}</p></div>
     </div>`;
-    window.ObraPainel.imprimir(html, { titulo: `NFS-e ${n.numero} - ${n.tomador.nome}`.replace(/[\\/:*?"<>|]/g, '-'), rodape: `NFS-e nº ${n.numero} · chave ${ch}`, margem: '8mm 8mm 10mm 8mm' });
+    // folha da Souza na frente: resumo com a marca; a DANFSe oficial (sem cor nem logo, NT 008) vem na página seguinte
+    const ce = c.emissor, bId = n.boletoId || (n.ref && (parcelaDe(n.ref.sid, n.ref.pid) || { p: {} }).p.boletoId);
+    const bol = bId && boleto(bId), bolOk = bol && !FIM.includes(bol.situacao) && bol.linha;
+    const vServ = Number(g('vServ', dps)) || n.valor || 0, issRet = g('tpRetISSQN', dps) === '2' ? (Number(g('vISSQN')) || n.iss || 0) : 0;
+    const vLiq = Number(g('vLiq')) || r2(vServ - issRet);
+    const tomEnd = [endTxt(no('end', toma)), cepFmt(g('CEP', toma))].filter(Boolean).join(' · ');
+    const codServ = `${g('cTribNac', dps).replace(/^(\d{2})(\d{2})(\d{2})$/, '$1.$2.$3')}${g('cTribMun', dps) ? ' / ' + g('cTribMun', dps) : ''}`;
+    const folha = `<div class="bl bl-folha">
+      <div class="bl-cab"><img src="${window.SOUZA_RAIZ || ''}img/logo.png?v=${Sis.VERSAO}" alt="Souza Engenharia">
+        <div class="bl-emp"><b>${esc(g('xNome', emit) || ce.razao || '')}</b><br>CNPJ ${esc(docFmt(ce.cnpj))}${c.boleto.endereco ? `<br>${esc(c.boleto.endereco)}` : ''}<br>${esc([ce.fone ? foneFmt(ce.fone) : '', ce.email].filter(Boolean).join(' · '))}</div></div>
+      <div class="bl-ola"><div><small>Nota fiscal de serviço${homolog ? ' · teste, sem validade jurídica' : ''}</small><h2 class="bl-nf">NFS-e nº ${esc(g('nNFSe') || n.numero || '-')}</h2>
+          <p>Emitida em ${esc(dh(g('dhProc')).slice(0, 10))}${g('dCompet', dps) ? ` · Competência ${esc(dataBR(g('dCompet', dps)).slice(3))}` : ''}</p></div>
+        <div class="bl-valor"><small>Valor a receber</small><strong>${esc(brl(vLiq))}</strong>${bolOk ? `<small>Boleto vence em</small><span>${esc(dataBR(bol.vencimento))}</span>` : ''}</div></div>
+      <div class="bl-sec"><i>Tomador do serviço</i><b>${esc(g('xNome', toma))}</b><p>${esc([docFmt(g('CNPJ', toma) || g('CPF', toma)), tomEnd].filter(Boolean).join(' · '))}</p></div>
+      <div class="bl-sec"><i>Serviço prestado</i><b>${esc(g('xDescServ', dps).split('\n')[0].slice(0, 160))}</b><p>Código ${esc(codServ)}${g('xTribNac') ? ' · ' + esc(g('xTribNac')) : ''}</p></div>
+      <table class="bl-itens"><thead><tr><th>Valores</th><th></th></tr></thead><tbody>
+        <tr><td>Valor do serviço</td><td>${esc(brl(vServ))}</td></tr>
+        ${issRet ? `<tr><td>ISS retido pelo tomador${g('pAliqAplic') ? ` (${esc(g('pAliqAplic'))}%)` : ''}</td><td>- ${esc(brl(issRet))}</td></tr>` : ''}
+        <tr class="bl-tot"><td>Valor líquido a pagar</td><td class="bl-rubi">${esc(brl(vLiq))}</td></tr></tbody></table>
+      ${pTot ? `<p class="bl-mini">Simples Nacional: tributos aproximados de ${esc(Number(pTot).toFixed(2).replace('.', ','))}% (Lei 12.741/2012).${issRet ? ' O tomador recolhe o ISS retido ao município.' : ''}</p>` : ''}
+      <div class="bl-dois">
+        <div class="bl-card"><h3>Como pagar</h3>${bolOk
+          ? `<p>Boleto com Pix do Banco Inter, vencimento ${esc(dataBR(bol.vencimento))}. O boleto segue junto.</p><div class="bl-cod">${esc(linhaFmt(bol.linha))}</div>`
+          : `<p>Conforme o combinado em contrato. Dúvidas: ${esc(ce.fone ? foneFmt(ce.fone) : '')}.</p>`}</div>
+        <div class="bl-card bl-cons">${qr ? `<div class="bl-qr">${qr}</div>` : ''}<div><h3>Consulte a nota</h3><p>Leia o código para abrir a nota no portal nacional da NFS-e.</p><div class="bl-chave">${esc(ch)}</div></div></div></div>
+      <p class="bl-mini">A nota fiscal oficial (DANFSe) está na página seguinte. Esta folha é um resumo e não substitui a nota.</p>
+    </div><div class="bl-quebra"></div>`;
+    window.ObraPainel.imprimir(folha + html, { titulo: `NFS-e ${n.numero} - ${n.tomador.nome}`.replace(/[\\/:*?"<>|]/g, '-'), rodape: `NFS-e nº ${n.numero} · chave ${ch}`, margem: '8mm 8mm 10mm 8mm' });
   }
   async function baixarXml(id) {
     const n = nota(id); if (!n) return;
