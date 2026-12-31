@@ -2527,25 +2527,28 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
   /* =========================================================
      Configurações: cabeçalho e padrões dos orçamentos
      ========================================================= */
-  function cardConfig() {
+  /** Coluna da esquerda e da direita da aba Orçamentos. */
+  function cardsConfig() {
     const c = config(), e = c.empresa;
     const f = (k, rot, v, extra = '') => `<label class="f ${extra}"><span>${rot}</span><input class="inp" data-oc="${k}" value="${esc(v ?? '')}"></label>`;
-    return `<div class="card"><div class="hd"><div><h3>Orçamentos: cabeçalho e padrões</h3><p>Vale para todos os aparelhos.</p></div></div><div class="bd">
+    const salvar = '<div class="actions" style="margin-top:12px"><button class="btn primary" data-a="orc-cfg-salvar">Salvar</button></div>';
+    return [`<div class="card"><div class="hd"><div><h3>Sua empresa no orçamento</h3><p>Dados que saem no orçamento. Valem para todos os aparelhos.</p></div></div><div class="bd">
       <div class="grid2">
         ${f('empresa.nome', 'Empresa', e.nome)}${f('empresa.cnpj', 'CNPJ', e.cnpj)}
         ${f('empresa.responsavel', 'Responsável técnico', e.responsavel)}${f('empresa.cargo', 'Cargo', e.cargo)}
         ${f('empresa.registro', 'Registro profissional', e.registro)}${f('empresa.cidade', 'Cidade (para a data)', e.cidade)}
         ${f('empresa.telefone', 'Telefone', e.telefone)}${f('empresa.email', 'E-mail', e.email)}
         ${f('empresa.site', 'Site', e.site, 'span2')}
-        ${f('bdi', 'BDI padrão (%)', cru(c.bdi))}${f('validade', 'Validade padrão (dias)', c.validade)}
-        ${f('bdiRotulo', 'Nome do BDI', c.bdiRotulo, 'span2')}
-        ${f('imposto', 'Imposto padrão na obra por preço global (%)', cru(c.imposto))}
+      </div>${salvar}</div></div>`,
+    `<div class="card"><div class="hd"><div><h3>Padrões de um orçamento novo</h3><p>Você ainda pode mudar em cada orçamento.</p></div></div><div class="bd">
+      <div class="grid2">
+        ${f('bdi', 'BDI padrão (%)', cru(c.bdi))}${f('bdiRotulo', 'Nome do BDI', c.bdiRotulo)}
+        ${f('imposto', 'Imposto na obra por preço global (%)', cru(c.imposto))}${f('impostoRotulo', 'Nome do imposto', c.impostoRotulo)}
         <label class="f"><span>Imposto sobre</span><select class="inp" data-oc="impostoBase">${BASES_IMP.map(([k, n]) => `<option value="${k}" ${c.impostoBase === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-        ${f('impostoRotulo', 'Nome do imposto', c.impostoRotulo, 'span2')}
-        <label class="f span2"><span>Observações padrão de um orçamento novo</span><textarea class="inp" data-oc="observacoes" rows="4" placeholder="Ex.: Prazo de execução, forma de pagamento">${esc(c.observacoes || '')}</textarea></label>
-      </div>
-      <div class="actions" style="margin-top:12px"><button class="btn primary" data-a="orc-cfg-salvar">Salvar</button></div>
-      ${htmlModelosServ()}</div></div>`;
+        ${f('validade', 'Validade (dias)', c.validade)}
+        <label class="f span2"><span>Observações</span><textarea class="inp" data-oc="observacoes" rows="4" placeholder="Ex.: Prazo de execução, forma de pagamento">${esc(c.observacoes || '')}</textarea></label>
+      </div>${salvar}</div></div>
+    <div class="card"><div class="bd cfg-mods">${htmlModelosServ()}</div></div>`];
   }
   A['orc-cfg-salvar'] = () => {
     const c = config();
@@ -2561,6 +2564,7 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
       else novo[k] = k === 'observacoes' ? el.value : v;
     }
     salvarConfig(novo);
+    Sis.desenhar(true);
     ui.toast('Padrões dos orçamentos salvos.');
   };
 
@@ -2727,7 +2731,7 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
   /* =========================================================
      Registro no sistema
      ========================================================= */
-  Sis.orcamentosConfig = { card: cardConfig };
+  Sis.orcamentosConfig = { cards: cardsConfig };
   Sis.orcamentos = { lista: listaOrc, calcular, calcServ, extenso, lerNumero, interpretarPlanilha, gerarXlsx, lerXlsx, lerLinhasXlsx, ehServ,
     resumo, doServico, soltosDe, porStatus, ligar, criarPara, novo: novoOrcamento, um: (id) => { const r = registro(id); return r ? normalizar(Object.assign({ id }, copia(r.dados))) : null; } };
   Sis.menu = popover; // menu suspenso, para os outros módulos

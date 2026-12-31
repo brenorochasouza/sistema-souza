@@ -200,49 +200,65 @@
   };
 
   /* ---------------- configurações ---------------- */
-  function renderConfig(el) {
-    const st = sync.estado(), info = sync.info();
+  const ABAS = [['geral', 'Geral'], ['assinatura', 'Assinatura'], ['orcamentos', 'Orçamentos'], ['obras', 'Obras'], ['sistema', 'Sistema']];
+  const cartao = (tit, txt, corpo) => `<div class="card"><div class="hd"><div><h3>${tit}</h3>${txt ? `<p>${txt}</p>` : ''}</div></div><div class="bd">${corpo}</div></div>`;
+  const duas = (esq, dir) => `<div class="cfg"><div class="cfg-col">${esq}</div><div class="cfg-col">${dir}</div></div>`;
+  const semDiario = () => `<div class="empty"><b>Conecte o Diário de obra</b>A assinatura e a rubrica ficam guardadas com o Diário. Entre nele neste aparelho e volte aqui.<p class="actions" style="justify-content:center;margin-top:14px"><a class="btn" href="#/rdo">Abrir o Diário de obra</a></p></div>`;
+
+  function abaGeral() {
+    const st = sync.estado(), info = sync.info(), celular = matchMedia('(max-width: 899px)').matches;
     const host = info.url ? info.url.replace(/^https?:\/\//, '') : '-';
-    const chave = kvLocal.get('ia-chave', '');
-    const celular = matchMedia('(max-width: 899px)').matches;
-    const obras = Sis.obrasConfig;
-    el.innerHTML = `<div class="pagehead"><div><h1>Configurações</h1><p>Conta, sincronização, backup e preferências</p></div></div>
-    <div class="cfg">
-      <div class="cfg-col">
-        <div class="card"><div class="hd"><h3>Conta e sincronização</h3></div><div class="bd">
+    return duas(cartao('Conta e sincronização', '', `
           <dl class="kv"><dt>Conta</dt><dd>${esc(info.email || '-')}</dd><dt>Projeto</dt><dd>${esc(host)}</dd>
             <dt>Situação</dt><dd>${esc(st.txt)}</dd><dt>Aguardando envio</dt><dd>${info.pendentes}</dd>
             <dt>Última sincronização</dt><dd>${info.ultima ? info.ultima.toLocaleString('pt-BR') : '-'}</dd>
             ${info.erro ? `<dt>Erro</dt><dd class="small" style="color:var(--over);word-break:break-word">${esc(info.erro)}</dd>` : ''}</dl>
           <p class="small muted">Tudo fica guardado no aparelho e no Supabase. Sem internet, o que você lança fica na fila e sobe sozinho quando a conexão volta.</p>
-          <div class="actions"><button class="btn primary" data-a="cfg-sync">${icone('nuvem')}Sincronizar agora</button><button class="btn" data-a="cfg-sair">${icone('sair')}Sair da conta</button></div>
-        </div></div>
-        ${Sis.verificador ? `<div class="card"><div class="hd"><div><h3>Verificar o sistema</h3><p>Compara os módulos uns com os outros: boletos e parcelas, orçamentos e contratos, obras, Área do cliente e clientes repetidos. Você decide o que acertar.</p></div></div><div class="bd"><div class="actions"><a class="btn" href="#/configuracoes/verificar">${icone('check')}Abrir a verificação</a></div></div></div>` : ''}
-        <div class="card"><div class="hd"><div><h3>Backup</h3><p>Dois arquivos: o sistema (agenda, clientes, orçamentos, contratos, notas e obras) e o Diário de obra (diários, Área do cliente e Fiscalização). As fotos já ficam no seu Drive.</p></div></div><div class="bd">
+          <div class="actions"><button class="btn primary" data-a="cfg-sync">${icone('nuvem')}Sincronizar agora</button><button class="btn" data-a="cfg-sair">${icone('sair')}Sair da conta</button></div>`),
+    cartao('Backup', 'Dois arquivos: o sistema (agenda, clientes, orçamentos, contratos, notas e obras) e o Diário de obra (diários, Área do cliente e Fiscalização). As fotos já ficam no seu Drive.', `
           ${FS_OK && !celular ? `<dl class="kv"><dt>Pasta</dt><dd>${B.pasta ? `<b>${esc(B.pasta.name)}</b>` : 'Não escolhida'}</dd><dt>Último backup</dt><dd>${B.ultimo ? B.ultimo.toLocaleString('pt-BR') : '-'}</dd>
             ${B.status === 'permissao' ? '<dt>Situação</dt><dd>Aguardando você liberar a pasta nesta sessão</dd>' : ''}</dl>
             <p class="small muted">Escolha a pasta do Google Drive no computador. O sistema grava uma cópia ao abrir e a cada 30 minutos, com histórico diário dos últimos ${MAX_HIST} dias.</p>
             <div class="actions">${B.pasta ? `<button class="btn primary" data-a="cfg-bkp">${icone('pasta')}Fazer backup agora</button>` : ''}<button class="btn ${B.pasta ? '' : 'primary'}" data-a="cfg-pasta">${icone('pasta')}${B.pasta ? 'Trocar pasta' : 'Escolher pasta de backup'}</button></div>`
             : '<p class="small muted">O backup automático na pasta do Drive é feito pelo computador. Aqui você pode baixar uma cópia ou restaurar.</p>'}
-          <div class="actions" style="margin-top:10px"><button class="btn" data-a="cfg-exportar">${icone('baixar')}Baixar backup</button><button class="btn" data-a="cfg-restaurar">${icone('enviar')}Restaurar backup</button></div>
-        </div></div>
-        <div class="card"><div class="hd"><h3>Usar no celular como app</h3></div><div class="bd">
-          <ol class="passos"><li>Abra portal.souzaengenharia.com no Chrome do celular e entre.</li><li>Toque no menu de três pontos e escolha "Adicionar à tela inicial" ou "Instalar app".</li><li>O ícone da Souza aparece na tela do celular e abre em tela cheia, também sem internet.</li></ol>
-          <p class="small muted" style="margin-top:8px">No iPhone, use o Safari, toque em Compartilhar e escolha "Adicionar à Tela de Início".</p>
-        </div></div>
-      </div>
-      <div class="cfg-col">
-        ${Sis.assinaturaConfig ? Sis.assinaturaConfig.card() : ''}
-        <div class="card"><div class="hd"><div><h3>Ditado com IA</h3><p>Usado em Clientes para cadastrar um serviço falando.</p></div></div><div class="bd">
+          <div class="actions" style="margin-top:10px"><button class="btn" data-a="cfg-exportar">${icone('baixar')}Baixar backup</button><button class="btn" data-a="cfg-restaurar">${icone('enviar')}Restaurar backup</button></div>`));
+  }
+  function abaSistema() {
+    const chave = kvLocal.get('ia-chave', '');
+    const atalho = (rota, ic, tit, txt) => `<a class="cfg-ir" href="${rota}">${icone(ic)}<span><b>${tit}</b><small>${txt}</small></span>${icone('dir')}</a>`;
+    return duas(`${Sis.verificador ? cartao('Verificar o sistema', 'Compara os módulos uns com os outros: boletos e parcelas, orçamentos e contratos, obras, Área do cliente e clientes repetidos. Você decide o que acertar.', `<div class="actions"><a class="btn primary" href="#/configuracoes/verificar">${icone('check')}Abrir a verificação</a></div>`) : ''}
+        ${cartao('Ajustes que ficam em cada módulo', '', `<div class="cfg-irs">
+          ${atalho('#/cobranca?aba=config', 'nota', 'Notas e boletos', 'Emissor, impostos, boleto e conexão com o banco')}
+          ${atalho('#/rdo/config', 'rdo', 'Diário de obra', 'Ponte do Google Drive, rodapé dos relatórios e fotos')}
+          ${atalho('#/contratos?aba=modelos', 'contrato', 'Contratos', 'Modelos de contrato')}
+          ${atalho('#/acessos', 'chave', 'Acessos', 'Logins da equipe e dos clientes')}</div>`)}`,
+    `${cartao('Ditado com IA', 'Usado em Clientes para cadastrar um serviço falando.', `
           <label class="f"><span>Chave da API da Anthropic</span><input class="inp" type="password" id="cfg-ia" value="${esc(chave)}" placeholder="sk-ant-..." autocomplete="off"></label>
           <p class="small muted">Fica guardada só neste aparelho, nunca no código do site.</p>
-          <div class="actions"><button class="btn primary" data-a="cfg-ia-salvar">Salvar chave</button>${chave ? '<button class="btn" data-a="cfg-ia-remover">Remover</button>' : ''}</div>
-        </div></div>
-        ${Sis.orcamentosConfig ? Sis.orcamentosConfig.card() : ''}
-        ${obras ? obras.cardCategorias() + obras.cardEmpresa() : ''}
-        <p class="tiny muted">Sistema Souza Engenharia, versão ${esc(Sis.VERSAO)}. <button class="link" data-a="sis-diagnostico">Copiar diagnóstico</button> (versão, sincronização e últimos erros, sem dados de clientes)</p>
-      </div>
-    </div>`;
+          <div class="actions"><button class="btn primary" data-a="cfg-ia-salvar">Salvar chave</button>${chave ? '<button class="btn" data-a="cfg-ia-remover">Remover</button>' : ''}</div>`)}
+        ${cartao('Usar no celular como app', '', `
+          <ol class="passos"><li>Abra portal.souzaengenharia.com no Chrome do celular e entre.</li><li>Toque no menu de três pontos e escolha "Adicionar à tela inicial" ou "Instalar app".</li><li>O ícone da Souza aparece na tela do celular e abre em tela cheia, também sem internet.</li></ol>
+          <p class="small muted" style="margin-top:8px">No iPhone, use o Safari, toque em Compartilhar e escolha "Adicionar à Tela de Início".</p>`)}
+        <p class="tiny muted">Sistema Souza Engenharia, versão ${esc(Sis.VERSAO)}. <button class="link" data-a="sis-diagnostico">Copiar diagnóstico</button> (versão, sincronização e últimos erros, sem dados de clientes)</p>`);
+  }
+  /** Campos com botão Salvar que foram mexidos e ainda não foram salvos. */
+  const mexidos = (el) => $$('[data-oc], #cfg-ia', el).some((i) => (i.tagName === 'SELECT' ? i.selectedIndex !== Math.max(0, [...i.options].findIndex((o) => o.defaultSelected)) : i.value !== i.defaultValue));
+  function renderConfig(el, qual) {
+    const aba = ABAS.some(([k]) => k === qual) ? qual : 'geral', obras = Sis.obrasConfig, orc = Sis.orcamentosConfig;
+    const corpo = { geral: abaGeral, sistema: abaSistema,
+      assinatura: () => `<div class="cfg-uma">${(Sis.assinaturaConfig && Sis.assinaturaConfig.card()) || semDiario()}</div>`,
+      orcamentos: () => (orc ? duas(...orc.cards()) : ''),
+      obras: () => (obras ? duas(obras.cardCategorias(), obras.cardEmpresa()) : '') };
+    el.innerHTML = `<div class="pagehead"><div><h1>Configurações</h1><p>Conta, backup, assinatura e padrões do sistema</p></div></div>
+      <nav class="ob-abas" aria-label="Seções das configurações">${ABAS.map(([k, r]) => `<a href="#/configuracoes${k === 'geral' ? '' : '/' + k}" class="${aba === k ? 'ativo' : ''}"${aba === k ? ' aria-current="page"' : ''}>${r}</a>`).join('')}</nav>
+      ${corpo[aba]()}`;
+    const nav = $('.ob-abas', el), at = $('.ativo', nav);
+    nav.scrollLeft = at.offsetLeft - nav.offsetLeft - 70;
+    nav.addEventListener('click', async (e) => {
+      const a = e.target.closest('a'); if (!a || !mexidos(el)) return;
+      e.preventDefault();
+      if (await ui.confirmar({ titulo: 'Sair sem salvar?', msg: 'Você mudou campos nesta aba e ainda não salvou.', ok: 'Sair sem salvar' })) location.hash = a.getAttribute('href');
+    });
   }
   const A = Sis.acoes;
   A['cfg-sync'] = async () => { await sync.agora(); Sis.desenhar(true); const st = sync.estado(); ui.toast(st.cls === 'erro' ? 'Erro: ' + (st.title || st.txt) : st.txt); };
@@ -256,5 +272,7 @@
   A['cfg-ia-remover'] = () => { kvLocal.set('ia-chave', ''); ui.toast('Chave removida.'); Sis.desenhar(true); };
 
   Sis.modulo({ id: 'sistemas', nome: 'Sistemas', icone: 'sistemas', sistema: false, render: renderSistemas });
-  Sis.modulo({ id: 'configuracoes', nome: 'Configurações', icone: 'config', sistema: false, render: (el, partes) => { if (partes && partes[0] === 'verificar' && Sis.verificador) { Sis.verificador.render(el); return; } renderConfig(el); if (FS_OK && !B.pasta) carregarBackup().then(() => { if (B.pasta && Sis.rota().mod === 'configuracoes') renderConfig(el); }); } });
+  Sis.modulo({ id: 'configuracoes', nome: 'Configurações', icone: 'config', sistema: false, render: (el, partes) => { if (partes && partes[0] === 'verificar' && Sis.verificador) { Sis.verificador.render(el); return; } const aba = (partes || [])[0];
+    renderConfig(el, aba);
+    if (FS_OK && !B.pasta) carregarBackup().then(() => { const r = Sis.rota(); if (B.pasta && r.mod === 'configuracoes' && !r.partes[0]) renderConfig(el); }); } });
 })();

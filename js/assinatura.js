@@ -301,7 +301,7 @@
     const c = cfg(), falta = [!c.assinatura && 'a imagem da sua assinatura', !c.rubrica && 'a imagem da rubrica'].filter(Boolean);
     const l = assinaturas();
     el.innerHTML = `<div class="pagehead"><div><h1>Assinar PDF</h1><p>Rubrica em cada página, assinatura na página que você escolher e a folha de assinatura com o código de verificação</p></div></div>
-      ${falta.length ? `<a class="r-aviso" href="#/configuracoes">${icone('info')}<span>Falta ${falta.join(' e ')}. Envie em Configurações, no quadro "Assinatura e rubrica".</span></a>` : ''}
+      ${falta.length ? `<a class="r-aviso" href="#/configuracoes/assinatura">${icone('info')}<span>Falta ${falta.join(' e ')}. Envie em Configurações, na aba Assinatura.</span></a>` : ''}
       <label class="card as-drop ${c.assinatura ? '' : 'off'}" data-q="as-drop">${icone('caneta')}<b>Escolher o PDF</b><span>ou arraste o arquivo para cá</span><input type="file" accept="application/pdf,.pdf" data-q="as-arq" hidden ${c.assinatura ? '' : 'disabled'}></label>
       <section class="card"><div class="hd"><div><h3>Documentos assinados</h3><p>O código de cada um abre a página de verificação, com o documento.</p></div></div><div class="bd">
         ${l.length ? `<div class="as-lista">${l.map((d) => `<div class="as-it"><span class="as-it-ic">${icone('nota')}</span><span class="as-it-t"><b>${esc(d.nome)}</b><small>${esc(dataHora(new Date(d.em)))} · ${d.paginas} ${d.paginas === 1 ? 'página' : 'páginas'}${d.pagAssin && d.pagAssin !== d.paginas ? `, assinatura na página ${d.pagAssin}` : ''} · código ${esc(codigoFmt(d.codigo))}${d.drive ? '' : ' · sem cópia no Drive'}${B.pendente(T, d.codigo) ? ' · código ainda não enviado' : ''}</small>${d.cancelado ? `<small class="as-canc">Cancelado em ${esc(dataHora(new Date(d.cancelado.em)))}${d.cancelado.motivo ? `: ${esc(d.cancelado.motivo)}` : ''}</small>` : ''}</span>
@@ -349,7 +349,7 @@
           <label class="chk"><input type="checkbox" data-q="rub-assinada" ${est.rub.naAssinada ? 'checked' : ''}> <span>Rubricar também a página da assinatura</span></label>
           <label class="f" style="margin-top:8px"><span>Posição</span><select class="inp" data-q="rub-canto">${CANTOS.map(([k, n]) => `<option value="${k}" ${est.rub.canto === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
           <label class="f"><span>Largura da rubrica: <b data-q="rlarg-v">${est.rub.larg} mm</b></span><input type="range" min="10" max="30" step="1" value="${est.rub.larg}" data-q="rlarg"></label>`
-          : '<p class="small muted">Sem imagem de rubrica. Envie em <a href="#/configuracoes">Configurações</a>.</p>'}
+          : '<p class="small muted">Sem imagem de rubrica. Envie em <a href="#/configuracoes/assinatura">Configurações</a>.</p>'}
           <p class="as-nota">${icone('info')}<span>No final entra a folha de assinatura com o código de verificação, o QR code e a impressão digital do original. O código também vai em todas as páginas.</span></p>
           ${est.nPag > 1 ? '<p class="as-onde" data-q="onde"></p>' : ''}
           <button class="btn primary grande" data-a="as-assinar" style="width:100%">${icone('caneta')}Assinar e baixar</button></div></section>

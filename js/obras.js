@@ -1565,7 +1565,7 @@ function tabelaCategorias(c, classe = 'tbl') {
 /* ======================= EMPRESA NOS RELATÓRIOS ======================= */
 function cardEmpresa() {
   const e = S.config.empresa;
-  return `<div class="card"><div class="hd"><div><h3>Obras: empresa nos relatórios</h3><p>Guardado neste aparelho.</p></div></div><div class="bd">
+  return `<div class="card"><div class="hd"><div><h3>Sua empresa nos relatórios de obra</h3><p>Guardado só neste aparelho.</p></div></div><div class="bd">
     <div class="grid2">
       <label class="f span2"><span>Empresa</span><input class="inp" data-cfg="nome" value="${esc(e.nome)}"></label>
       <label class="f"><span>CNPJ</span><input class="inp" data-cfg="cnpj" value="${esc(e.cnpj)}"></label>
@@ -1618,7 +1618,7 @@ function cardCategorias() {
       <button class="btn icon" data-act="cat-remover" data-k="${esc(k)}" ${n === 1 ? 'disabled' : ''} aria-label="Remover">${ic('lixo')}</button>
     </div>`;
   }).join('');
-  return `<div class="card"><div class="hd"><div><h3>Obras: categorias de despesa</h3><p>Valem para todas as obras${S.modo === 'nuvem' ? ' e sincronizam com o celular' : ''}. Para renomear, edite o nome. A primeira da lista é a sugerida nas notas novas.</p></div></div>
+  return `<div class="card"><div class="hd"><div><h3>Categorias de despesa</h3><p>Valem para todas as obras${S.modo === 'nuvem' ? ' e sincronizam com o celular' : ''}. Para renomear, edite o nome. A primeira da lista é a sugerida nas notas novas.</p></div></div>
     <div class="bd"><div class="cat-lista">${linhas}</div>
       <div class="cat-nova"><input class="inp" id="cat-nova" placeholder="Nova categoria, ex.: Frete" maxlength="40"><button class="btn primary" data-act="cat-adicionar">${ic('mais')}Adicionar</button></div>
       
