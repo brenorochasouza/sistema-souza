@@ -11,6 +11,7 @@
   const T = 'comercial', CFG = 'cfg-cobranca';
   const IBGE_SALVADOR = '2927408';
   const CONSULTA = 'https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave=';
+  const CONSULTA_TESTE = 'https://www.producaorestrita.nfse.gov.br/ConsultaPublica/?tpc=1&chave='; // a nota de teste não existe no portal de verdade
 
   Object.assign(Sis.ICONES, {
     boleto: '<path d="M4 6v12M7 6v12M10 6v12M13 6v12M16 6v12M19 6v12"/><path d="M3 4h18v16H3z" opacity=".35"/>',
@@ -39,6 +40,11 @@
       boleto: Object.assign({}, PADRAO.boleto, d.boleto || {}),
     };
   }
+  /* As alíquotas do Simples mudam com o faturamento: cada mês guarda as que foram confirmadas para ele, em emissor.aliqMes { 'AAAA-MM': { s, i } }.
+     Antes desse registro existir, as que estavam no sistema eram as de 12/2026 (confirmado por Breno em 30/12/2026). */
+  const aliqMeses = (e) => (e.aliqMes ? e.aliqMes : pct(e.pTotTribSN) ? { '2026-12': { s: pct(e.pTotTribSN), i: pct(e.pIssSN) } } : {});
+  const comAliq = (e, mes, s, i) => Object.assign({}, aliqMeses(e), { [mes]: { s: pct(s), i: pct(i) } });
+  const mesBR = (m) => `${m.slice(5, 7)}/${m.slice(0, 4)}`;
   function salvarCfg(muda) {
     const c = cfg();
     store.salvar(T, CFG, 'config-cobranca', Object.assign(c, muda));
@@ -520,6 +526,7 @@
           <label class="f req"><span>Competência</span><input class="inp" type="date" name="compet" value="${hojeISO()}" max="${hojeISO()}"></label>
           <label class="f req"><span>Alíquota do Simples, total (%)</span><input class="inp" name="psn" inputmode="decimal" value="${c.emissor.pTotTribSN ? esc(pct(c.emissor.pTotTribSN).toFixed(2).replace('.', ',')) : ''}" placeholder="Ex.: 8,05"></label>
           <label class="f req" data-q="piss"><span>Alíquota do ISS (%)</span><input class="inp" name="piss" inputmode="decimal" value="${c.emissor.pIssSN ? esc(pct(c.emissor.pIssSN).toFixed(2).replace('.', ',')) : ''}" placeholder="Ex.: 3,23"></label>
+          <div class="cb-aliq span2" data-q="aliq" hidden><b></b><p></p><label class="chk"><input type="checkbox" name="aliqok"><span></span></label></div>
           <label class="chk span2"><input type="checkbox" name="retido" ${retemDe(cli) ? 'checked' : ''}><span>O cliente retém o ISS</span></label>
           <p class="small muted span2" data-q="liq"></p></div>
         <div data-q="pes">${htmlPessoa(f, 'Tomador')}</div>
@@ -547,6 +554,24 @@
           $('[data-q=liq]', el).textContent = !ret ? 'Sem retenção: o ISS é pago por você, dentro do DAS.' : ehCpf(el) ? 'Cliente pessoa física: em geral não retém ISS, e a Receita pode recusar a nota (E0667). Só deixe marcado se o contador confirmar.' : iss > 0 ? `O cliente recolhe ${brl(iss)} de ISS e paga ${brl(r2(valorTela() - iss))} a você.` : '';
         };
         ['valor', 'piss', 'retido'].forEach((n) => { const x = $(`[name=${n}]`, el); x.addEventListener('input', contas); x.addEventListener('change', contas); });
+        // alíquotas do mês da competência: mês confirmado traz as dele; mês novo pede para conferir
+        let mesVisto = '';
+        const verMes = () => {
+          const mes = $('[name=compet]', el).value.slice(0, 7), e = cfg().emissor, sabe = aliqMeses(e), cx = $('[data-q=aliq]', el), falta = !!mes && !sabe[mes];
+          cx.hidden = !falta;
+          if (mes === mesVisto) return;
+          mesVisto = mes; $('[name=aliqok]', el).checked = false;
+          if (sabe[mes]) { $('[name=psn]', el).value = sabe[mes].s.toFixed(2).replace('.', ','); if (sabe[mes].i) $('[name=piss]', el).value = sabe[mes].i.toFixed(2).replace('.', ','); }
+          else if (falta) {
+            const ult = Object.keys(sabe).sort().pop();
+            $('b', cx).textContent = `Alíquotas de ${mesBR(mes)} ainda não confirmadas`;
+            $('p', cx).textContent = `${ult ? `As que estão acima são de ${mesBR(ult)}. ` : ''}A do Simples muda com o faturamento: confira com o contador e, se mudou, corrija acima.`;
+            $('span', cx).textContent = `Conferi: as alíquotas acima valem para ${mesBR(mes)}`;
+          }
+          contas();
+        };
+        $('[name=compet]', el).addEventListener('input', verMes); $('[name=compet]', el).addEventListener('change', verMes);
+        verMes();
         // cliente com CPF: a retenção sai desmarcada; volta ao padrão quando o documento passa a ser CNPJ
         let cpf = null;
         const verDoc = () => { const n = dig(lerPessoa(el).doc).length, agora = n === 11 ? true : n === 14 ? false : cpf; if (agora !== cpf) { if (agora) $('[name=retido]', el).checked = false; else if (cpf) $('[name=retido]', el).checked = retemDe(cli); cpf = agora; } contas(); };
@@ -588,6 +613,9 @@
         if (!s || !/^\d{6}$/.test(dig(s.cTribNac))) erro = erro || 'O serviço escolhido está sem o código de tributação nacional (Configurar).';
         const retido = $('[name=retido]', el).checked, eAl = erroAliq(v('psn'), retido ? v('piss') : '', retido);
         if (eAl) { $(/ISS/.test(eAl) ? '[name=piss]' : '[name=psn]', el).classList.add('erro'); erro = erro || eAl; }
+        const mes = v('compet').slice(0, 7);
+        if (!mes) { $('[name=compet]', el).classList.add('erro'); erro = erro || 'Informe a competência.'; }
+        else if (!aliqMeses(cfg().emissor)[mes] && !$('[name=aliqok]', el).checked) { $('[data-q=aliq]', el).scrollIntoView({ block: 'center' }); erro = erro || `Confirme as alíquotas de ${mesBR(mes)}.`; }
         const ocep = s && s.obra ? dig(v('ocep')) : '';
         const obraEscrita = !!(s && s.obra) && !$('[name=omesmo]', el).checked;
         if (obraEscrita && (ocep.length !== 8 || !v('olgr') || !v('obai'))) { ['ocep', 'olgr', 'obai'].forEach((n) => { if (!v(n) || (n === 'ocep' && ocep.length !== 8)) $(`[name=${n}]`, el).classList.add('erro'); }); erro = erro || 'Complete o endereço da obra, ou marque que é o mesmo do cliente.'; }
@@ -610,7 +638,9 @@
         const cid = cli || (ref && Sis.comercial.servico(ref.sid).clienteId) || '';
         if ($('[name=guardar]', el).checked) guardarFiscal(cid, p);
         // as alíquotas digitadas aqui viram as próximas, sem precisar voltar em Configurar
-        salvarCfg({ emissor: Object.assign({}, cfg().emissor, { pTotTribSN: String(pct(v('psn'))) }, dig(p.doc).length === 14 ? { retem: retido } : {}, retido ? { pIssSN: String(pct(v('piss'))) } : {}) });
+        // (e ficam guardadas como as do mês; nota de mês antigo não mexe nas atuais)
+        const eAt = cfg().emissor, tab = aliqMeses(eAt), issMes = retido ? v('piss') : (tab[mes] || {}).i || v('piss'), atual = !Object.keys(tab).some((m) => m > mes);
+        salvarCfg({ emissor: Object.assign({}, eAt, { aliqMes: comAliq(eAt, mes, v('psn'), issMes) }, atual ? { pTotTribSN: String(pct(v('psn'))) } : {}, dig(p.doc).length === 14 ? { retem: retido } : {}, retido && atual ? { pIssSN: String(pct(v('piss'))) } : {}) });
         const r = await emitirNota({ tomador: p, servico: s, descricao: v('desc'), valor: r2(val), competencia: v('compet'), issRetido: retido, pIss: retido ? pct(v('piss')) : 0, obra, local: s.obra ? obraMun : '' });
         if (!r.ok) { bt.disabled = false; bt.textContent = producao(c) ? 'Emitir nota' : 'Emitir nota de teste'; ui.alerta({ titulo: 'A Receita não aceitou a nota', msg: r.erros.join('\n') }); return; }
         const id = 'nf' + uid().slice(0, 10);
@@ -671,7 +701,7 @@
       botoes: [{ rot: 'Fechar' }, { rot: 'DANFSe', icone: 'nota', acao: () => imprimirDanfse(id) }, { rot: 'Enviar pelo WhatsApp', classe: 'primary', icone: 'compartilhar', acao: () => window.open(whatsNota(n), '_blank', 'noopener') }],
     });
   }
-  const urlConsulta = (n) => CONSULTA + n.chave;
+  const urlConsulta = (n) => (n.ambiente === 'producao' ? CONSULTA : CONSULTA_TESTE) + n.chave;
   /** O que o cliente paga: com ISS retido, o imposto fica com ele. */
   const liquido = (n) => r2((n.valor || 0) - (n.issRetido ? n.iss || 0 : 0));
   function whatsNota(n) {
@@ -700,7 +730,7 @@
     });
   }
 
-  /* ---------------- DANFSe (modelo da NT 008, a partir do XML da nota) ---------------- */
+  /* ---------------- DANFSe (modelo da NT 008 v1.03, a partir do XML da nota) ---------------- */
   async function gunzip(b64) {
     const st = new Blob([b64Bytes(b64)]).stream().pipeThrough(new DecompressionStream('gzip'));
     return new TextDecoder().decode(await new Response(st).arrayBuffer());
@@ -716,6 +746,77 @@
       return Math.abs(v - valor) < 0.005 && t === dig(doc);
     } catch { return null; }
   }
+  const UFS = { 11: 'RO', 12: 'AC', 13: 'AM', 14: 'RR', 15: 'PA', 16: 'AP', 17: 'TO', 21: 'MA', 22: 'PI', 23: 'CE', 24: 'RN', 25: 'PB', 26: 'PE', 27: 'AL', 28: 'SE', 29: 'BA', 31: 'MG', 32: 'ES', 33: 'RJ', 35: 'SP', 41: 'PR', 42: 'SC', 43: 'RS', 50: 'MS', 51: 'MT', 52: 'GO', 53: 'DF' };
+  /** DANFSe v2.1: o modelo é o do Anexo I da NT 008 v1.03. Disposição, fontes e cores são obrigatórias, e só entra o que está no XML: não pôr logo nem cor da Souza aqui. */
+  function htmlDanfse({ g, no, dps, prest, toma, emit, n, ch, qr, homolog, dh, endTxt, cepFmt, razao }) {
+    const val = no('valores'), ibs = no('IBSCBS', no('infNFSe')), ibsDps = no('IBSCBS', dps), interm = no('interm', dps), dest = no('dest', dps), obra = no('obra', dps);
+    const corta = (t, k) => (t.length > k ? t.slice(0, k - 3).trimEnd() + '...' : t);
+    const v = (x) => (x === '' || x == null ? '' : brl(Number(x)));
+    const p = (x) => (x === '' || x == null ? '' : `${Number(x).toFixed(2).replace('.', ',')}%`);
+    const soma = (...xs) => (xs.some((x) => x !== '') ? r2(xs.reduce((t, x) => t + (Number(x) || 0), 0)) : '');
+    const junta = (...xs) => (xs.some(Boolean) ? xs.map((x) => x || '-').join(' / ') : '');
+    const uf = (m) => UFS[String(m).slice(0, 2)] || '';
+    // o XML traz só o código do município das pessoas: o nome sai dos municípios que ele cita e do cadastro do cliente
+    const nomes = { [g('cLocEmi', dps)]: g('xLocEmi'), [g('cLocIncid')]: g('xLocIncid'), [g('cLocPrestacao', dps)]: g('xLocPrestacao') };
+    const cad = ((fiscalDe(n.clienteId) || {}).end) || {}; if (cad.cMun && !nomes[cad.cMun]) nomes[cad.cMun] = cad.cidade;
+    const cp = (rot, x, cls = '') => `<div class="dn-c ${cls}"><b>${esc(rot)}</b><span>${x === '' || x == null ? '-' : esc(x)}</span></div>`;
+    const tit = (t) => `<div class="dn-c dn-t">${esc(t)}</div>`;
+    const bloco = (h, cls = '') => `<div class="dn-b ${cls}">${h}</div>`;
+    const vazio = (t) => `<div class="dn-b dn-vz">${esc(t)}</div>`;
+    const pessoa = (t, x, { im = true, extra = '', e = null } = {}) => {
+      const ender = e ? no('enderNac', e) : no('end', x), m = g('cMun', ender || x), doc = g('CNPJ', x) || g('CPF', x);
+      return bloco(`${tit(t)}${cp('CNPJ / CPF / NIF', doc ? docFmt(doc) : g('NIF', x))}${im ? cp('Indicador Municipal (Inscrição)', g('IM', x) || (e ? g('IM', e) : '')) : '<div class="dn-c"></div>'}${cp('Telefone', foneFmt(g('fone', x) || (e ? g('fone', e) : '')))}
+        ${cp('Nome / Nome Empresarial', corta(g('xNome', x) || (e ? g('xNome', e) || razao : ''), 80), 'dn-2')}${cp('Município / Sigla UF', junta(nomes[m], uf(m)))}${cp('Código IBGE / CEP', junta(m, cepFmt(g('CEP', ender || x))))}
+        ${cp('Endereço', corta(ender ? endTxt(ender) : '', 80), 'dn-2')}${cp('E-mail', corta(g('email', x) || (e ? g('email', e) : ''), 80), 'dn-2')}${extra}`);
+    };
+    const sn = { 1: 'Não Optante', 2: 'Optante - Microempreendedor Individual (MEI)', 3: 'Optante - Microempresa ou Empresa de Pequeno Porte (ME/EPP)' }[g('opSimpNac', prest)];
+    const regAp = { 1: 'Regime de apuração dos tributos federais e municipal pelo SN', 2: 'Regime de apuração dos tributos federais pelo SN e ISSQN por fora do SN', 3: 'Regime de apuração dos tributos federais e municipal por fora do SN' }[g('regApTribSN', prest)];
+    const regEsp = { 0: 'Nenhum', 1: 'Ato Cooperado', 2: 'Estimativa', 3: 'Microempresa Municipal', 4: 'Notário ou Registrador', 5: 'Profissional Autônomo', 6: 'Sociedade de Profissionais', 9: 'Outros' }[g('regEspTrib', prest)];
+    const tribIss = { 1: 'Operação tributável', 2: 'Imunidade', 3: 'Exportação de serviço', 4: 'Não Incidência' }[g('tribISSQN', dps)];
+    const ret = { 1: 'Não Retido', 2: 'Retido pelo Tomador', 3: 'Retido pelo Intermediário' }[g('tpRetISSQN', dps)];
+    const pc = g('tpRetPisCofins', dps), pcRet = pc === '1';
+    const pcTxt = { 0: 'PIS/COFINS/CSLL Não Retidos', 1: 'PIS/COFINS Retidos', 2: 'PIS/COFINS Não Retidos', 3: 'PIS/COFINS/CSLL Retidos' }[pc] || pc;
+    const linhas = g('xDescServ', dps).split('\n'), muitas = linhas.length > 16;
+    const desc = corta(linhas.slice(0, 16).join('\n'), 1300) + (muitas ? '\n(...)' : '');
+    const cTrib = `${g('cTribNac', dps).replace(/^(\d{2})(\d{2})(\d{2})$/, '$1.$2.$3')} / ${g('cTribMun', dps) || '-'}`;
+    const nbs = g('cNBS', dps).replace(/^(\d)(\d{4})(\d{2})(\d{2})$/, '$1.$2.$3.$4');
+    const inc = g('cLocIncid'), loc = g('cLocPrestacao', dps);
+    const val0 = (t) => (val ? g(t, val) : '');
+    const comp = [['Inf. Cont.', g('xInfComp', dps)], ['NFS-e Subst.', g('chSubstda', dps)], ['Doc. Ref.', g('docRef', dps)],
+      ['Inf. Obra - Cód. Obra', obra ? g('cObra', obra) : ''], ['Inf. Obra - CIB', obra ? g('cCIB', obra) : ''], ['Inf. Obra - CEP', obra ? cepFmt(g('CEP', obra)) : ''], ['Insc. Imob.', obra ? g('inscImobFisc', obra) : ''],
+      ['Doc. Tec.', g('idDocTec', dps)], ['Núm. Ped.', g('xPed', dps)], ['Inf. A. T. Mun.', g('xOutInf')]].filter((x) => x[1]).map(([r, x]) => `${r}: ${x.replace(/\s+/g, ' ')}`).join(' | ');
+    const pTot = g('pTotTribSN', dps), ib = (t) => (ibs ? g(t, ibs) : '');
+    const situ = { 100: 'NFS-e Gerada', 102: 'NFS-e de Decisão Judicial', 103: 'NFS-e Avulsa', 107: 'NFS-e MEI' }[g('cStat')] || g('cStat');
+    return `<div class="dn">${n.situacao === 'cancelada' ? '<div class="dn-agua">CANCELADA</div>' : ''}
+      <div class="dn-cab"><img src="${window.SOUZA_RAIZ || ''}img/nfse.png?v=${Sis.VERSAO}" alt="NFS-e, Nota Fiscal de Serviço eletrônica">
+        <div class="dn-tit"><b>DANFSe v2.1</b><b>Documento Auxiliar da NFS-e</b>${homolog ? '<b class="dn-hom">NFS-e SEM VALIDADE JURÍDICA</b>' : ''}</div>
+        <div class="dn-mun"><span>Município: ${esc(junta(g('xLocEmi'), uf(g('cLocEmi', dps))))}</span><small>Ambiente Gerador: ${esc({ 1: '1 - Prefeitura', 2: '2 - Sistema Nacional da NFS-e' }[g('ambGer')] || '-')}</small><small>Tipo de Ambiente: ${homolog ? '2 - Homologação' : '1 - Produção'}</small></div></div>
+      <div class="dn-id"><div class="dn-g3">${cp('CHAVE DE ACESSO DA NFS-E', ch, 'dn-3')}
+        ${cp('NÚMERO DA NFS-E', g('nNFSe'))}${cp('COMPETÊNCIA DA NFS-E', g('dCompet', dps) ? dataBR(g('dCompet', dps)) : '')}${cp('DATA E HORA DA EMISSÃO DA NFS-E', dh(g('dhProc')))}
+        ${cp('NÚMERO DA DPS', g('nDPS', dps))}${cp('SÉRIE DA DPS', g('serie', dps))}${cp('DATA E HORA DA EMISSÃO DA DPS', dh(g('dhEmi', dps)))}
+        ${cp('EMITENTE DA NFS-E', { 1: 'Prestador', 2: 'Tomador', 3: 'Intermediário' }[g('tpEmit', dps)], 'dn-s')}${cp('SITUAÇÃO DA NFS-E', situ)}${cp('FINALIDADE', g('finNFSe', dps) === '0' ? 'NFS-e regular' : g('finNFSe', dps))}</div>
+        <div class="dn-qr">${qr}<small>A autenticidade desta NFS-e pode ser verificada pela leitura deste código QR ou pela consulta da chave de acesso no portal nacional da NFS-e</small></div></div>
+      ${pessoa('PRESTADOR / FORNECEDOR', prest, { e: emit, extra: `${cp('Simples Nacional na Data de Competência', sn)}${cp('Regime de Apuração Tributária pelo SN', regAp, 'dn-2')}${cp('Reg. Apur. Tributária pelo SN para IBS/CBS', '')}` })}
+      ${toma ? pessoa('TOMADOR / ADQUIRENTE', toma) : vazio('TOMADOR/ADQUIRENTE DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e')}
+      ${dest ? pessoa('DESTINATÁRIO DA OPERAÇÃO', dest, { im: false }) : vazio(g('indDest', dps) === '0' ? 'O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO' : 'DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e')}
+      ${interm ? pessoa('INTERMEDIÁRIO DA OPERAÇÃO', interm) : vazio('INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e')}
+      ${bloco(`${tit('SERVIÇO PRESTADO')}${cp('Código de Tributação Nacional / Municipal', cTrib)}${cp('Código da NBS', nbs)}${cp('Local da Prestação / Sigla UF / País', `${g('xLocPrestacao') || '-'} / ${uf(loc) || '-'} / BR`)}
+        <div class="dn-c dn-4"><span>${esc(corta(g('xTribMun') || g('xTribNac'), 170))}</span></div>${cp('Descrição do Serviço', desc, 'dn-4 dn-desc')}`, 'dn-cresce')}
+      ${bloco(`${tit('TRIBUTAÇÃO MUNICIPAL (ISSQN)')}${cp('Tipo de Tributação do ISSQN', tribIss)}${cp('Município / Sigla UF / País de Incidência do ISSQN', inc ? `${g('xLocIncid') || '-'} / ${uf(inc)} / BR` : '', 'dn-2')}
+        ${cp('Regime Especial de Tributação do ISSQN', regEsp)}${cp('Tipo de Imunidade do ISSQN', g('tpImunidade', dps))}${cp('Suspensão da Exigibilidade do ISSQN', g('tpSusp', dps))}${cp('Número Processo Suspensão', g('nProcesso', dps))}
+        ${cp('BC ISSQN', v(val0('vBC')))}${cp('Alíquota Aplicada', p(val0('pAliqAplic')))}${cp('Retenção do ISSQN', ret)}${cp('ISSQN Apurado', v(val0('vISSQN')))}`)}
+      ${bloco(`${tit('TRIBUTAÇÃO FEDERAL (EXCETO CBS)')}${cp('IRRF', v(g('vRetIRRF', dps)))}${cp('Contribuição Previdenciária - Retida', v(g('vRetCP', dps)))}${cp('Contribuições Sociais - Retidas', v(pcRet ? soma(g('vRetCSLL', dps), g('vPis', dps), g('vCofins', dps)) : g('vRetCSLL', dps)))}
+        ${g('dCompet', dps) < '2027' ? `${cp('PIS - Débito Apuração Própria', v(pcRet ? 0 : g('vPis', dps)))}${cp('COFINS - Débito Apuração Própria', v(pcRet ? 0 : g('vCofins', dps)))}${cp('Descrição Contrib. Sociais - Retidas', pcTxt, 'dn-2')}` : ''}`)}
+      ${bloco(`${tit('TRIBUTAÇÃO IBS / CBS')}${cp('CST / cClassTrib', ibsDps ? junta(g('CST', ibsDps), g('cClassTrib', ibsDps)) : '')}${cp('Indicador de Operação / Código IBGE Incidência / Município Incidência / Sigla UF', ibsDps ? junta(g('cIndOp', ibsDps), ib('cLocalidadeIncid'), ib('xLocalidadeIncid'), uf(ib('cLocalidadeIncid'))) : '', 'dn-2')}
+        ${cp('Ajustes da Base de Cálculo', ibs ? v(Math.abs(soma(g('vDescIncond', dps), val0('vISSQN'), g('vPis', dps), g('vCofins', dps), ib('vCalcAjusteBCIBSCBS')) || 0)) : '')}${cp('Base de Cálculo Após Ajustes', v(ib('vBC')))}${cp('Red. Alíquota IBS / Red. Alíquota CBS', junta(p(ib('pRedAliqUF')), p(ib('pRedAliqMun')), p(ib('pRedAliqCBS'))))}${cp('Alíquota - IBS UF / IBS Mun', junta(p(ib('pIBSUF')), p(ib('pIBSMun'))))}
+        ${cp('Alíq. Efetiva Municipal - IBS', p(ib('pAliqEfetMun')))}${cp('Valor Apurado Municipal - IBS', v(ib('vIBSMun')))}${cp('Alíq. Efetiva Estadual - IBS', p(ib('pAliqEfetUF')))}${cp('Valor Apurado Estadual - IBS', v(ib('vIBSUF')))}
+        ${cp('Valor Total Apurado - IBS', v(ib('vIBSTot')))}${cp('Alíquota - CBS', p(ib('pCBS')))}${cp('Alíquota Efetiva - CBS', p(ib('pAliqEfetCBS')))}${cp('Valor Total Apurado - CBS', v(ib('vCBS')))}`)}
+      ${g('opSimpNac', prest) === '1' ? '' : bloco(`${tit('SIMPLES NACIONAL')}${cp('Receita Bruta no Simples Nacional', '', 'dn-3')}`)}
+      ${bloco(`${tit('VALOR TOTAL DA NFS-E')}${cp('Valor da Operação / Serviço', v(g('vServ', dps)))}${cp('Desconto Incondicionado', v(g('vDescIncond', dps)))}${cp('Desconto Condicionado', v(g('vDescCond', dps)))}
+        ${cp('Total das Retenções (ISSQN / Federais)', v(val0('vTotalRet')))}${cp('Valor Líquido da NFS-e', v(val0('vLiq')))}${cp('Total do IBS/CBS', v(soma(ib('vIBSTot'), ib('vCBS'))))}${cp('Valor Líquido da NFS-e + IBS/CBS', v(ib('vTotNF') || val0('vLiq')), 'dn-s dn-forte')}`)}
+      <div class="dn-b dn-inf"><div class="dn-c dn-t dn-4">INFORMAÇÕES COMPLEMENTARES</div><p>${comp ? esc(corta(comp, 2000)) + '<br>' : ''}Totais Aproximados dos Tributos cfe. Lei nº 12.741/2012: ${pTot ? `Alíquota no Simples Nacional: ${p(pTot)}` : 'Federais: - ; Estaduais: - ; Municipais: -'}</p></div>
+    </div>`;
+  }
   async function imprimirDanfse(id) {
     const n = nota(id); if (!n) return;
     const xml = await xmlDe(n);
@@ -727,38 +828,12 @@
     const c = cfg(), homolog = g('tpAmb', dps) === '2';
     const ch = (g('chaveAcesso') || (no('infNFSe') && no('infNFSe').getAttribute('Id') || '').replace(/^NFS/, '')) || n.chave;
     let qr = '';
-    try { qr = window.Fiscal ? await window.Fiscal.qrSvg(CONSULTA + ch) : ''; } catch { /* sem QR */ }
+    try { qr = window.Fiscal ? await window.Fiscal.qrSvg((homolog ? CONSULTA_TESTE : CONSULTA) + ch) : ''; } catch { /* sem QR */ }
     const dh = (s) => (s ? `${dataBR(s.slice(0, 10))} ${s.slice(11, 19)}` : '-');
-    const campo = (rot, val, cls = '') => `<div class="dn-c ${cls}"><b>${esc(rot)}</b><span>${val === '' || val == null ? '-' : esc(val)}</span></div>`;
     const endTxt = (base) => base ? [g('xLgr', base), g('nro', base), g('xCpl', base), g('xBairro', base)].filter(Boolean).join(', ') : '';
-    const v = (s) => (s ? brl(Number(s)) : '-');
     const cepFmt = (c) => (/^\d{8}$/.test(c) ? `${c.slice(0, 5)}-${c.slice(5)}` : c);
-    const tribIss = { 1: 'Operação tributável', 2: 'Imunidade', 3: 'Exportação de serviço', 4: 'Não incidência' }[g('tribISSQN', dps)] || '-';
-    const ret = { 1: 'Não retido', 2: 'Retido pelo tomador', 3: 'Retido pelo intermediário' }[g('tpRetISSQN', dps)] || '-';
-    const sn = { 1: 'Não optante', 2: 'MEI', 3: 'Optante: microempresa ou empresa de pequeno porte' }[g('opSimpNac', prest)] || '-';
-    const regAp = { 1: 'Tributos federais e municipal pelo Simples Nacional', 2: 'Federais pelo Simples, ISSQN por fora', 3: 'Federais e municipal por fora' }[g('regApTribSN', prest)] || '-';
     const pTot = g('pTotTribSN', dps);
-    const html = `<div class="dn">
-      <div class="dn-cab"><div class="dn-tit"><b>DANFSe v2.0</b><b>Documento Auxiliar da NFS-e</b>${homolog ? '<b class="dn-hom">NFS-e SEM VALIDADE JURÍDICA</b>' : ''}</div>
-        <div class="dn-mun"><span>${esc(g('xLocEmi') || 'Salvador')}</span><small>Ambiente gerador: ${g('ambGer') === '2' ? 'Sefin Nacional' : g('ambGer') || '-'} · ${homolog ? 'Homologação' : 'Produção'}</small></div>
-        <div class="dn-qr">${qr}<small>A autenticidade desta NFS-e pode ser verificada pela leitura deste código QR ou pela consulta da chave de acesso no portal nacional da NFS-e</small></div></div>
-      <div class="dn-b"><h4>Chave de acesso da NFS-e</h4><div class="dn-chave">${esc(ch)}</div>
-        <div class="dn-g4">${campo('Número da NFS-e', g('nNFSe'))}${campo('Competência', g('dCompet', dps) ? dataBR(g('dCompet', dps)) : '')}${campo('Data e hora da emissão', dh(g('dhProc')))}${campo('Situação', n.situacao === 'cancelada' ? 'Cancelada' : 'Normal')}
-          ${campo('Número da DPS', g('nDPS', dps))}${campo('Série da DPS', g('serie', dps))}${campo('Data e hora da DPS', dh(g('dhEmi', dps)))}${campo('Emitente', g('tpEmit', dps) === '1' ? 'Prestador' : g('tpEmit', dps))}</div></div>
-      <div class="dn-b"><h4>Prestador do serviço</h4><div class="dn-g4">${campo('CNPJ / CPF', docFmt(g('CNPJ', prest) || g('CPF', prest)))}${campo('Inscrição municipal', g('IM', prest))}${campo('Telefone', g('fone', prest))}${campo('E-mail', g('email', prest))}
-        ${campo('Nome / razão social', g('xNome', emit) || c.emissor.razao, 'dn-2')}${campo('Endereço', endTxt(no('enderNac', emit)), 'dn-2')}
-        ${campo('Município', `${g('xLocEmi') || ''}${g('UF', emit) ? ' - ' + g('UF', emit) : ''}`)}${campo('CEP', cepFmt(g('CEP', emit)))}${campo('Simples Nacional', sn, 'dn-2')}${campo('Regime de apuração', regAp, 'dn-4')}</div></div>
-      <div class="dn-b"><h4>Tomador do serviço</h4><div class="dn-g4">${campo('CNPJ / CPF', docFmt(g('CNPJ', toma) || g('CPF', toma)))}${campo('Inscrição municipal', g('IM', toma))}${campo('Telefone', g('fone', toma))}${campo('E-mail', g('email', toma))}
-        ${campo('Nome / razão social', g('xNome', toma), 'dn-2')}${campo('Endereço', endTxt(no('end', toma)), 'dn-2')}${campo('Código IBGE', g('cMun', toma))}${campo('CEP', cepFmt(g('CEP', toma)))}</div></div>
-      <div class="dn-b"><h4>Intermediário do serviço</h4><p class="dn-vz">Não identificado na NFS-e</p></div>
-      <div class="dn-b"><h4>Serviço prestado</h4><div class="dn-g4">${campo('Código de tributação nacional', `${g('cTribNac', dps)}${g('xTribNac') ? ' - ' + g('xTribNac') : ''}`, 'dn-2')}${campo('Código NBS', g('cNBS', dps))}${campo('Local da prestação', g('xLocPrestacao') || g('cLocPrestacao', dps))}
-        ${campo('Descrição do serviço', g('xDescServ', dps), 'dn-4 dn-desc')}</div></div>
-      <div class="dn-b"><h4>Tributação municipal</h4><div class="dn-g4">${campo('Tributação do ISSQN', tribIss)}${campo('Município de incidência', g('xLocIncid'))}${campo('Regime especial', g('regEspTrib', prest) === '0' ? 'Nenhum' : g('regEspTrib', prest))}${campo('Retenção do ISSQN', ret)}
-        ${campo('Base de cálculo', v(g('vBC')))}${campo('Alíquota aplicada', g('pAliqAplic') ? g('pAliqAplic') + '%' : '')}${campo('ISSQN apurado', v(g('vISSQN')))}${campo('Desconto incondicionado', v(g('vDescIncond', dps)))}</div></div>
-      <div class="dn-b"><h4>Tributação federal</h4><div class="dn-g4">${campo('IRRF', v(g('vRetIRRF', dps)))}${campo('Contribuição previdenciária retida', v(g('vRetCP', dps)))}${campo('CSLL retida', v(g('vRetCSLL', dps)))}${campo('PIS / COFINS', '-')}</div></div>
-      <div class="dn-b"><h4>Valor total da NFS-e</h4><div class="dn-g4">${campo('Valor do serviço', v(g('vServ', dps)))}${campo('Desconto condicionado', v(g('vDescCond', dps)))}${campo('Total das retenções', v(g('vTotalRet')))}${campo('Valor líquido', v(g('vLiq') || g('vServ', dps)), 'dn-forte')}</div></div>
-      <div class="dn-b"><h4>Informações complementares</h4><p class="dn-inf">${g('xInfComp', dps) ? esc(g('xInfComp', dps)) + '<br>' : ''}Totais aproximados dos tributos: ${pTot ? `${esc(Number(pTot).toFixed(2).replace('.', ','))}% (Simples Nacional, Lei 12.741/2012)` : 'não informados'}.${n.situacao === 'cancelada' ? `<br><b>NFS-e cancelada em ${dataBR(String(n.canceladaEm).slice(0, 10))}.</b>` : ''}</p></div>
-    </div>`;
+    const html = htmlDanfse({ doc, g, no, dps, prest, toma, emit, n, ch, qr, homolog, dh, endTxt, cepFmt, razao: c.emissor.razao });
     // folha da Souza na frente: resumo com a marca; a DANFSe oficial (sem cor nem logo, NT 008) vem na página seguinte
     const ce = c.emissor, bId = n.boletoId || (n.ref && (parcelaDe(n.ref.sid, n.ref.pid) || { p: {} }).p.boletoId);
     const bol = bId && boleto(bId), bolOk = bol && !FIM.includes(bol.situacao) && bol.linha;
@@ -786,7 +861,7 @@
         <div class="bl-card bl-cons">${qr ? `<div class="bl-qr">${qr}</div>` : ''}<div><h3>Consulte a nota</h3><p>Leia o código para abrir a nota no portal nacional da NFS-e.</p><div class="bl-chave">${esc(ch)}</div></div></div></div>
       <p class="bl-mini">A nota fiscal oficial (DANFSe) está na página seguinte. Esta folha é um resumo e não substitui a nota.</p>
     </div><div class="bl-quebra"></div>`;
-    window.ObraPainel.imprimir(folha + html, { titulo: `NFS-e ${n.numero} - ${n.tomador.nome}`.replace(/[\\/:*?"<>|]/g, '-'), rodape: `NFS-e nº ${n.numero} · chave ${ch}`, margem: '8mm 8mm 10mm 8mm' });
+    window.ObraPainel.imprimir(folha + html, { titulo: `NFS-e ${n.numero} - ${n.tomador.nome}`.replace(/[\\/:*?"<>|]/g, '-'), rodape: `NFS-e nº ${n.numero} · chave ${ch}`, margem: '8mm 8mm 10mm 8mm', extra: '@page danfse{size:A4 portrait;margin:2mm;@bottom-center{content:none}@bottom-right{content:none}}' });
   }
   async function baixarXml(id) {
     const n = nota(id); if (!n) return;
@@ -1079,8 +1154,10 @@
     return '';
   }
   A['cb-cfg-salvar'] = async () => {
-    const c = cfg(), antes = c.emissor.ambiente;
+    const c = cfg(), antes = c.emissor.ambiente, eAnt = Object.assign({}, c.emissor);
     const erro = lerConfigTela(c);
+    // alíquota trocada aqui vale para o mês de hoje
+    if (pct(eAnt.pTotTribSN) !== pct(c.emissor.pTotTribSN) || pct(eAnt.pIssSN) !== pct(c.emissor.pIssSN)) c.emissor.aliqMes = comAliq(eAnt, hojeISO().slice(0, 7), c.emissor.pTotTribSN, c.emissor.pIssSN);
     if (erro) { ui.toast(erro); return; }
     if (antes !== 'producao' && c.emissor.ambiente === 'producao' && !(await ui.confirmar({ titulo: 'Passar para produção?', msg: 'A partir daqui as notas valem de verdade. Faça isso depois de emitir e conferir uma nota de teste.', ok: 'Passar para produção' }))) return;
     salvarCfg(c); ui.toast('Configuração salva.'); Sis.desenhar(true);
