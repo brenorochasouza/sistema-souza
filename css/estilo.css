@@ -1432,6 +1432,9 @@ body.o-arrastando,body.o-arrastando *{cursor:grabbing!important;user-select:none
 .r-aviso .ic{width:18px;height:18px;flex:none}
 #rdo-fotos-st .r-aviso{flex-direction:column;align-items:flex-start;gap:3px;margin:4px 0 12px}
 .r-aviso.erro{background:#FDECEE;color:#9C2F40}
+.r-aviso.r-envio{flex-direction:column;align-items:flex-start;gap:6px}
+.r-aviso.r-envio[hidden]{display:none}
+.r-envio small{display:block;margin-top:2px;opacity:.85}
 .r-ok-txt{color:var(--ok);font-size:13.5px;margin:0 0 12px}
 .r-falta{margin:0 0 6px;padding-left:18px;font-size:13px;line-height:1.7}
 .r-semfoto{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;aspect-ratio:4/3;background:#F4F2EE;border:1.5px dashed #CFC9BF;border-radius:6px;color:#7A7368;text-align:center;padding:6px;font-size:10.5px;line-height:1.3;overflow:hidden}

@@ -174,6 +174,7 @@
   }
   function pintarSync() {
     const st = B.estado();
+    pintarEnvio();
     $$('[data-rsync]').forEach((el) => {
       el.className = `r-sync ${st.cls}`;
       el.title = st.title || st.txt;
@@ -189,7 +190,22 @@
     if (el.dataset.acao === 'sync') B.sync.agora();
     if (el.dataset.acao === 'relogin') modalConectar(true);
   });
-  const syncHTML = () => '<button type="button" class="r-sync" data-rsync></button>';
+  const syncHTML = () => '<button type="button" class="r-sync" data-rsync></button><div data-renvio role="status" hidden></div>';
+  /** Situação das fotos deste aparelho em palavras: o que falta subir e o que a pessoa precisa fazer. */
+  function pintarEnvio() {
+    const els = $$('[data-renvio]'); if (!els.length) return;
+    const f = B.fotos.contagem(), n = f.enviar, sN = n === 1 ? '1 foto' : `${n} fotos`;
+    const l = [];
+    if (n && !navigator.onLine) l.push(`<b>Sem internet: ${sN} para subir.</b> Estão guardadas neste aparelho. Quando a internet voltar, abra o app e deixe na tela até este aviso sumir.`);
+    else if (n) l.push(`<b>${f.erro ? `${sN} ainda não ${n === 1 ? 'subiu' : 'subiram'}.` : `Subindo ${sN}.`}</b> Deixe o app aberto na tela até este aviso sumir.${f.erro ? ` O sistema tenta de novo sozinho. <small>${esc(f.erro)}</small>` : ''}`);
+    if (f.ilegiveis) l.push(`<b>${f.ilegiveis === 1 ? 'A original de 1 foto não pôde ser lida' : `As originais de ${f.ilegiveis} fotos não puderam ser lidas`} neste aparelho.</b> No diário, abra a foto marcada com a nuvem, toque em "Trocar a foto" e escolha de novo na galeria.`);
+    const h = l.map((t) => `<span>${t}</span>`).join('');
+    els.forEach((el) => {
+      el.hidden = !l.length;
+      el.className = `r-aviso r-envio${f.ilegiveis || (n && f.erro) ? ' erro' : ''}`;
+      if (el.dataset.txt !== h) { el.dataset.txt = h; el.innerHTML = h; }
+    });
+  }
 
   /* =========================================================
      Conexão com o projeto do RDO
@@ -830,7 +846,7 @@
       corpo: `<div class="r-ft-g"><img src="${esc(B.fotos.src(f))}" alt="" data-foto="${esc(f.id)}"></div>
         <div class="grid2"><label class="f"><span>Serviço</span><select class="inp" name="serv">${opcoesServ(o, f.servicoId, OUTRO_ASSUNTO)}</select></label>
         <label class="f"><span>Texto que sai embaixo da foto</span><input class="inp" name="leg" maxlength="120" value="${esc(f.legenda || '')}" placeholder="Vazio: usa o nome do serviço"></label></div>
-        <p class="small muted">${f.drive && f.drive.url ? `<a href="${esc(f.drive.url)}" target="_blank" rel="noopener">Abrir a original no Drive</a>` : pd ? (pd.print ? 'Enviando a foto…' : 'A original sobe para o Drive quando a ponte estiver configurada e houver internet.') : ''}</p>`,
+        <p class="small muted">${f.drive && f.drive.url ? `<a href="${esc(f.drive.url)}" target="_blank" rel="noopener">Abrir a original no Drive</a>` : pd ? (pd.ilegivel ? 'A original não pôde ser lida neste aparelho. Toque em "Trocar a foto" e escolha de novo na galeria.' : pd.print ? 'Enviando a foto…' : 'A original ainda está subindo para o Drive. Deixe o app aberto.') : ''}</p>`,
       botoes: [
         { rot: 'Trocar a foto', esq: true, acao: (m) => { m.fechar(); escolherFoto((arq) => trocarFoto(f.id, arq)); } },
         { rot: 'Excluir foto', classe: 'danger', esq: true, acao: async (m) => { d.fotos = d.fotos.filter((x) => x.id !== f.id); est.sujo = true; salvarAgora(); await B.fotos.apagar(f); m.fechar(); repintar(); ui.toast('Foto excluída.'); } },
@@ -850,6 +866,8 @@
     if (!d.atividades.length) faltas.push('nenhuma atividade registrada');
     if (!R.PERIODOS.some(([k]) => d.clima[k] && d.clima[k].tempo)) faltas.push('clima não informado');
     if (!cfg.assinatura) faltas.push('sem imagem da sua assinatura (envie em Configurações)');
+    const semOrig = cfg.ponte.url ? d.fotos.filter((f) => !(f.drive && f.drive.id)).length : 0;
+    if (semOrig) faltas.push(`${semOrig === 1 ? '1 foto ainda não tem' : `${semOrig} fotos ainda não têm`} a original no Drive (se aprovar antes, o link pode não ser gravado no diário)`);
     const ok = await ui.confirmar({ titulo: `Aprovar o RDO nº ${d.numero}?`, msg: `${faltas.length ? 'Atenção: ' + faltas.join(', ') + '.\n\n' : ''}O diário sai aprovado com a sua assinatura, data e hora, e passa a aparecer para os clientes da obra.`, ok: 'Aprovar' });
     if (!ok) return;
     d.status = 'aprovado';
@@ -887,7 +905,7 @@
     d.elaborador = { uid: eu.uid, nome: eu.nome, cargo: eu.cargo, registro: eu.registro, assinatura: eu.assinatura, em: new Date().toISOString() };
     delete d.devolucao;
     est.sujo = true; salvarAgora();
-    ui.toast('Diário enviado para aprovação.');
+    ui.toast(B.fotos.contagem().enviar ? 'Diário enviado. As fotos ainda estão subindo: deixe o app aberto.' : 'Diário enviado para aprovação.');
     repintar();
   };
   A['rdo-puxar'] = async () => {
@@ -937,11 +955,13 @@
         $('[data-q=pdf]', el).addEventListener('click', () => { m.fechar(); A['rdo-imprimir-diario'](); });
         if ($('[data-q=x]', el)) $('[data-q=x]', el).addEventListener('click', async () => {
           m.fechar();
-          const ok = await ui.confirmar({ titulo: `Excluir o RDO nº ${d.numero}?`, msg: `As ${d.fotos.length} fotos deste diário também serão apagadas (as originais vão para a lixeira do Drive).`, ok: 'Excluir', perigo: true });
+          const ok = await ui.confirmar({ titulo: `Excluir o RDO nº ${d.numero}?`, msg: `${d.fotos.length ? `${d.fotos.length === 1 ? 'A foto deste diário também será apagada' : `As ${d.fotos.length} fotos deste diário também serão apagadas`}. ` : ''}${d.drivePasta ? 'A pasta dele no Drive vai para a lixeira, onde fica por 30 dias.' : 'Esta ação não tem volta.'}`, ok: 'Excluir', perigo: true });
           if (!ok) return;
+          const pastaDrive = d.drivePasta || (B.store.get('diarios', d.id) || { dados: {} }).dados.drivePasta;
           for (const f of d.fotos) await B.fotos.apagar(f);
           clearTimeout(est.timer); est.sujo = false; est.dId = null; est.d = null;
           B.store.excluir('diarios', d.id);
+          if (pastaDrive) await B.fotos.apagarPasta(pastaDrive);
           location.hash = `#/rdo/${o.id}`;
           ui.toast('Diário excluído.');
         });
