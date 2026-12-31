@@ -851,7 +851,7 @@
       <div class="bl-sec"><i>Serviço prestado</i><b>${esc(g('xDescServ', dps).split('\n')[0].slice(0, 160))}</b><p>Código ${esc(codServ)}${g('xTribNac') ? ' · ' + esc(g('xTribNac')) : ''}</p></div>
       <table class="bl-itens"><thead><tr><th>Valores</th><th></th></tr></thead><tbody>
         <tr><td>Valor do serviço</td><td>${esc(brl(vServ))}</td></tr>
-        ${issRet ? `<tr><td>ISS retido pelo tomador${g('pAliqAplic') ? ` (${esc(g('pAliqAplic'))}%)` : ''}</td><td>- ${esc(brl(issRet))}</td></tr>` : ''}
+        ${issRet ? `<tr><td>ISS retido pelo tomador${g('pAliqAplic') ? ` (${esc(pctBR(g('pAliqAplic')))})` : ''}</td><td>- ${esc(brl(issRet))}</td></tr>` : ''}
         <tr class="bl-tot"><td>Valor líquido a pagar</td><td class="bl-rubi">${esc(brl(vLiq))}</td></tr></tbody></table>
       ${pTot ? `<p class="bl-mini">Simples Nacional: tributos aproximados de ${esc(Number(pTot).toFixed(2).replace('.', ','))}% (Lei 12.741/2012).${issRet ? ' O tomador recolhe o ISS retido ao município.' : ''}</p>` : ''}
       <div class="bl-dois">
