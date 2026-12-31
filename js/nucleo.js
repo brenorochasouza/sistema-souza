@@ -70,8 +70,10 @@ window.Sis = (function () {
   }
   const ehObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
   const comId = (l) => Array.isArray(l) && l.every((x) => ehObj(x) && x.id != null) && new Set(l.map((x) => String(x.id))).size === l.length;
+  /** Lista sem identificador em que nada entrou, saiu nem trocou de lugar: dá para comparar linha com linha (parcelas antigas). */
+  const mesmasLinhas = (base, l) => Array.isArray(base) && Array.isArray(l) && l.length === base.length && base.every(ehObj) && l.every((x, i) => ehObj(x) && (igual(x, base[i]) || !base.some((y, j) => j !== i && igual(x, y))));
   /** Junta o que mudou aqui com o que mudou em outro aparelho, a partir da última versão em comum.
-      Campos diferentes: ficam as duas mudanças. O mesmo campo: vale o daqui. Listas são juntadas pelo id. */
+      Campos diferentes: ficam as duas mudanças. O mesmo campo: vale o daqui. Listas são juntadas pelo id ou, sem id, linha com linha quando têm as mesmas linhas. */
   function mesclar(base, aqui, la) {
     if (igual(aqui, base) || igual(aqui, la)) return la;
     if (igual(la, base)) return aqui;
@@ -98,6 +100,7 @@ window.Sis = (function () {
       });
       return out.map((o) => o[1]).filter((v) => v !== undefined);
     }
+    if (mesmasLinhas(base, aqui) && mesmasLinhas(base, la)) return aqui.map((x, i) => mesclar(base[i], x, la[i]));
     return aqui;
   }
   /** Compara um backup com o que está no aparelho. Não grava nada.
@@ -281,6 +284,23 @@ window.Sis = (function () {
   const naFila = (fn) => { const p = _filaIdb.then(fn); _filaIdb = p.catch(() => {}); return p; };
   /** Tira da fila do aparelho só a edição que subiu: outra janela pode ter posto uma mais nova no lugar. */
   const tirarDaFila = (p, l) => l.forEach(({ k, em }) => { const q = p.get(k); q.onsuccess = () => { if (q.result && q.result.em === em && !pend.has(k)) p.delete(k); }; });
+  /* O navegador pode recusar a gravação (disco cheio, modo privado). O que falhou fica só na memória desta janela até subir:
+     o indicador avisa enquanto durar, cada sincronização tenta de novo, e a próxima abertura baixa tudo outra vez. */
+  const naoGravados = new Set(); let erroLocal = null;
+  function falhouGravar(ks, e) {
+    ks.forEach((k) => naoGravados.add(k)); try { localStorage.setItem('souza.falhaLocal', '1'); } catch { /* sem armazenamento */ }
+    if (!erroLocal) ui.toast('Não foi possível gravar no aparelho: ' + e.message + '. Deixe esta janela aberta até sincronizar.', 'erro');
+    erroLocal = e.message || String(e); atualizarIndicador();
+  }
+  /** Tenta de novo o que não coube. Não interrompe a sincronização: na nuvem o dado fica a salvo. */
+  function regravar() {
+    if (!naoGravados.size) return Promise.resolve();
+    const ks = [...naoGravados];
+    return naFila(() => regEFila('readwrite', (s, f) => ks.forEach((k) => {
+      const i = k.indexOf('|'), t = k.slice(0, i), r = mapas[t] && mapas[t].get(k.slice(i + 1)); if (!r) return;
+      s.put(Object.assign({ k, t }, r)); if (pend.has(k)) f.put({ k, em: pend.get(k), base: bases.get(k) || null });
+    }))).then(() => { ks.forEach((k) => naoGravados.delete(k)); if (!naoGravados.size) { erroLocal = null; try { localStorage.removeItem('souza.falhaLocal'); } catch { /* sem armazenamento */ } atualizarIndicador(); } }, (e) => falhouGravar(ks, e));
+  }
   const cursores = {}; // até onde ESTA janela já baixou de cada tabela
 
   /* ---------------- janelas do mesmo aparelho ----------------
@@ -338,7 +358,7 @@ window.Sis = (function () {
         pends.push({ k, em: row.atualizado_em });
       }
       _filaIdb = _filaIdb.then(() => guardarBases(novos)).then(() => regEFila('readwrite', (s, f) => { regs.forEach((r) => s.put(r)); pends.forEach((p) => f.put(Object.assign(p, { base: bases.get(p.k) || null }))); }))
-        .catch((e) => ui.toast('Não foi possível gravar no aparelho: ' + e.message, 'erro'))
+        .catch((e) => falhouGravar(regs.map((r) => r.k), e))
         .then(() => repassar(t, feitos, false, ants));
       if (!silencioso) avisar(new Set([t]), 'local'); else versao++;
       sync.agendar();
@@ -369,8 +389,9 @@ window.Sis = (function () {
       return () => { const n = tabelas.map((t) => vers[t]).join('.'); if (n !== k) { v = fn(); k = n; } return v; };
     },
     async carregar() {
+      let incompleto = false; try { incompleto = !!localStorage.getItem('souza.falhaLocal'); } catch { /* sem armazenamento */ }
       // o cursor vem antes dos registros: se outra janela gravar no meio, esta baixa de novo em vez de pular
-      await Promise.all(TABELAS.map(async (t) => { cursores[t] = (await kv.get('cursor:' + t)) || null; }));
+      await Promise.all(TABELAS.map(async (t) => { cursores[t] = (!incompleto && (await kv.get('cursor:' + t))) || null; }));
       const [regs, pends] = await Promise.all([idbOp('reg', 'readonly', (s) => s.getAll()), idbOp('pend', 'readonly', (s) => s.getAll())]);
       TABELAS.forEach((t) => { mapas[t].clear(); vers[t]++; });
       (regs || []).forEach((r) => { if (mapas[r.t]) mapas[r.t].set(r.id, { id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: r.excluido }); });
@@ -587,6 +608,7 @@ window.Sis = (function () {
       S.sincronizando = true; atualizarIndicador();
       try {
         await _filaIdb;
+        await regravar();
         // primeiro recebe (e junta o que mudou nos dois lados), depois envia. Um problema num lado não impede o outro
         let recusa = null, mudou = new Set();
         try { mudou = await baixarAlteracoes(); } catch (e) { if (semConexao(e) || S.sessaoExpirada || !pend.size) throw e; recusa = e.message || String(e); }
@@ -606,15 +628,17 @@ window.Sis = (function () {
       const n = pend.size;
       const alt = (k) => `${k} alteraç${k === 1 ? 'ão' : 'ões'}`;
       if (S.sessaoExpirada) return { cls: 'erro', txt: 'Sessão expirada, entre de novo', curto: 'Entrar de novo', acao: 'relogin' };
+      if (erroLocal && (!S.online || !navigator.onLine)) return { cls: 'erro', txt: 'Sem internet e o aparelho não está gravando. Não feche esta janela', curto: 'Não gravou', title: erroLocal, acao: 'sync' };
       if (!S.online || !navigator.onLine) return { cls: 'offline', txt: n ? `Sem internet, ${alt(n)} no aparelho` : 'Sem internet, dados salvos no aparelho', curto: 'Sem internet' };
       if (S.sincronizando) return { cls: 'pendente', txt: 'Sincronizando…', curto: 'Sincronizando…' };
+      if (erroLocal) return { cls: 'erro', txt: 'Este aparelho não está gravando. Não feche esta janela sem sincronizar', curto: 'Não gravou', title: `O navegador recusou a gravação: ${erroLocal}. Libere espaço no aparelho e toque para tentar de novo.`, acao: 'sync' };
       if (S.erroSync) return { cls: 'erro', txt: 'Erro ao sincronizar, tentar de novo', curto: 'Erro', title: S.erroSync, acao: 'sync' };
       if (S.ausentes.size) return { cls: 'pendente', txt: `Falta criar no Supabase: ${[...S.ausentes].join(', ')}`, curto: 'Tabela pendente', title: 'Rode o script da tabela no SQL Editor do Supabase. Os dados estão guardados no aparelho.', acao: 'sync' };
       if (n) return { cls: 'pendente', txt: `${alt(n)} aguardando envio`, curto: `${n} aguardando`, acao: 'sync' };
       const h = S.ultimaSync ? S.ultimaSync.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
       return { cls: 'ok', txt: h ? `Sincronizado às ${h}` : 'Sincronizado', curto: 'Sincronizado', acao: 'sync' };
     },
-    info: () => ({ ultima: S.ultimaSync, erro: S.erroSync, pendentes: pend.size, online: S.online, url: S.sb && S.sb.url, email: S.sessao && S.sessao.user && S.sessao.user.email, ausentes: [...S.ausentes] }),
+    info: () => ({ ultima: S.ultimaSync, erro: S.erroSync || erroLocal, pendentes: pend.size, online: S.online, url: S.sb && S.sb.url, email: S.sessao && S.sessao.user && S.sessao.user.email, ausentes: [...S.ausentes] }),
     ausentes: () => S.ausentes,
   };
   const conflitos = new Map(); // quantas vezes seguidas a versão do banco mudou antes de a edição chegar
@@ -716,7 +740,7 @@ window.Sis = (function () {
         };
       });
       tirarDaFila(f, ac.limpos);
-    }));
+    })).catch((e) => falhouGravar([...new Set([...ac.salvar, ...ac.limpos, ...ac.juntos].map((x) => x.k))], e));
     repassar(t, ac.salvar.map((r) => mapas[t].get(r.id)).filter(Boolean), true);
   }
   async function baixarTabela(t, mudou) {
