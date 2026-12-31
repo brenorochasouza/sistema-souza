@@ -334,7 +334,7 @@
     }
     salvarAgora();
     est.id = id; est.orc = normalizar(Object.assign({ id }, copia(r.dados))); est.ver = r.atualizado_em; est.base = r.dados;
-    est.desfazer = []; est.refazer = []; est.recolhidas = new Set(); est.abcTodos = false;
+    est.desfazer = []; est.refazer = []; est.recolhidas = new Set(); est.abcTodos = false; est.livre = null;
     return est.orc;
   }
   function marcarSalvo(s) {
@@ -342,7 +342,38 @@
     const el = $('#orc-salvo');
     if (el) { el.className = 'o-salvo ' + s; el.textContent = s === 'ok' ? 'Salvo' : 'Salvando…'; }
   }
-  function salvarDepois() {
+  /* Orçamento aprovado fica travado: é o que o cliente aceitou. Só muda depois de Liberar edição, e só enquanto a tela está nele. */
+  const travado = () => { const r = est.id && registro(est.id); return !!r && r.dados.status === 'aprovado' && est.livre !== est.id; };
+  function recusarEdicao() {
+    const r = registro(est.id);
+    est.orc = normalizar(Object.assign({ id: est.id }, copia(r.dados))); est.ver = r.atualizado_em; est.base = r.dados;
+    clearTimeout(est.timer); est.sujo = false; est.desfazer = []; est.refazer = []; marcarSalvo('ok');
+    ui.toast('Orçamento aprovado não muda. Use "Liberar edição" ou faça uma nova versão.');
+    setTimeout(() => Sis.desenhar(true), 0);
+  }
+  function htmlTrava(o) {
+    if (o.status !== 'aprovado') return '';
+    if (travado()) return `<div class="lg-faixa o-trava" id="orc-trava">${icone('cadeado')}<span><b>Aprovado${o.statusEm ? ` em ${Sis.util.dataBR(o.statusEm)}` : ''}.</b> Travado para continuar igual ao que o cliente aceitou.</span><button class="btn sm" data-a="orc-versao">Fazer nova versão</button><button class="btn sm ghost" data-a="orc-liberar">Liberar edição</button></div>`;
+    const s = o.servicoId && Sis.comercial ? Sis.comercial.servico(o.servicoId) : null, ct = s && s.contrato && !s.contrato.pendente ? Sis.comercial.valorContrato(s) : 0, t = totalFinal(o);
+    return `<div class="lg-faixa solto" id="orc-trava">${icone('editar')}<span><b>Edição liberada.</b> ${ct && Math.abs(ct - t) > 0.005 ? `O orçamento está em ${brl(t)} e o contrato em Clientes, em ${brl(ct)}.` : 'O contrato em Clientes não muda sozinho.'}</span><button class="btn sm" data-a="orc-travar">Travar de novo</button></div>`;
+  }
+  const LIVRES = new Set(['orc-status', 'orc-mais', 'orc-imprimir', 'orc-excel', 'orc-abc', 'orc-rec', 'orc-rec-todas', 'orc-ligar', 'orc-liberar', 'orc-versao', 'lg-servico', 'pr-pdf', 'pr-ver', 'pr-config']);
+  /** Desliga os campos e os botões de editar da tela travada. A proteção de verdade está em salvarDepois. */
+  function travarTela() {
+    const el = $('.o-ed') || $('.o-sv'); if (!el) return;
+    const t = travado(); el.classList.toggle('o-travado', t); if (!t) return;
+    $$('input, select, textarea, button', el).forEach((x) => { if (!LIVRES.has(x.dataset.a)) x.disabled = true; });
+  }
+  A['orc-versao'] = () => duplicarOrc();
+  A['orc-travar'] = () => { salvarAgora(); est.livre = null; Sis.desenhar(true); };
+  A['orc-liberar'] = async () => {
+    const id = est.id;
+    if (!(await ui.confirmar({ titulo: 'Liberar a edição?', msg: 'O que você mudar deixa de ser igual ao que o cliente aprovou, e o contrato em Clientes não muda sozinho. Para uma proposta diferente, prefira fazer uma nova versão.', ok: 'Liberar edição' }))) return;
+    if (est.id !== id) return;
+    est.livre = id; Sis.desenhar(true);
+  };
+  function salvarDepois(passe) {
+    if (passe !== true && travado()) { recusarEdicao(); return; }
     est.sujo = true; marcarSalvo('salvando');
     clearTimeout(est.timer); est.timer = setTimeout(salvarAgora, 450);
   }
@@ -358,6 +389,7 @@
     store.salvar(T, o.id, 'orcamento', d, o.clienteId || null);
     const novo = store.mapa(T).get(o.id); est.ver = novo.atualizado_em; est.base = novo.dados;
     est.sujo = false; marcarSalvo('ok');
+    const tr = $('#orc-trava'); if (tr && est.livre === o.id) tr.outerHTML = htmlTrava(est.orc);
   }
   // chegou uma versão nova do orçamento aberto: a próxima tecla já parte dela, mesmo com o cursor num campo
   store.ouvir(({ origem }) => {
@@ -371,13 +403,14 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') salvarAgora(); });
 
   /** Altera o orçamento aberto guardando o estado anterior para desfazer. */
-  function mudar(fn, { pintar: repintar = true, foco = null } = {}) {
+  function mudar(fn, { pintar: repintar = true, foco = null, passe = false } = {}) {
+    if (!passe && travado()) { recusarEdicao(); return; }
     empilhar(JSON.stringify(est.orc));
     const antes = qtdsAgora(est.orc);
     fn(est.orc);
     consertarRefs(est.orc, antes);
     recalcularQtds(est.orc);
-    salvarDepois();
+    salvarDepois(passe);
     if (repintar) pintar(foco);
   }
   function empilhar(antes) {
@@ -766,11 +799,11 @@
       corpo: `<p class="msg" style="margin-top:0">A situação do orçamento e a do serviço passam a andar juntas, e o valor vai para o contrato.</p>
         <div class="lg-ops">${l.map((s) => `<label class="r-perfil"><input type="radio" name="sv" value="${esc(s.id)}" ${o.servicoId === s.id ? 'checked' : ''}><span><b>${esc(s.tipo || 'Serviço')}</b><small>${esc(ETAPA_ROT[s.etapa] || s.etapa)}${s.obs ? ' · ' + esc(String(s.obs).slice(0, 60)) : ''}</small></span></label>`).join('')}
         <label class="r-perfil"><input type="radio" name="sv" value="novo" ${l.length ? '' : 'checked'}><span><b>Criar o serviço agora</b><small>Entra em Clientes na etapa que combina com a situação deste orçamento</small></span></label></div>`,
-      botoes: [...(o.servicoId ? [{ rot: 'Desligar', classe: 'danger', esq: true, acao: (m) => { o.servicoId = ''; salvarDepois(); salvarAgora(); m.fechar(); Sis.desenhar(true); } }] : []), { rot: 'Cancelar' }, { rot: 'Ligar', classe: 'primary', acao: (m) => {
+      botoes: [...(o.servicoId ? [{ rot: 'Desligar', classe: 'danger', esq: true, acao: (m) => { o.servicoId = ''; salvarDepois(true); salvarAgora(); m.fechar(); Sis.desenhar(true); } }] : []), { rot: 'Cancelar' }, { rot: 'Ligar', classe: 'primary', acao: (m) => {
         const r = $('[name=sv]:checked', m.el); if (!r) { ui.toast('Escolha o serviço.'); return; }
         let sid = r.value;
         if (sid === 'novo') sid = Sis.comercial.criar(o.clienteId, o.titulo || 'Serviço', { etapa: o.status === 'enviado' || o.status === 'aprovado' ? 'aberto' : o.status === 'recusado' ? 'recusado' : 'enviar' });
-        o.servicoId = sid; salvarDepois(); salvarAgora(); m.fechar(); Sis.desenhar(true);
+        o.servicoId = sid; salvarDepois(true); salvarAgora(); m.fechar(); Sis.desenhar(true);
         ui.toast('Orçamento ligado ao serviço.');
         if (o.status !== 'elaboracao') avisarCarteira();
       } }],
@@ -832,13 +865,13 @@
     const c = calcular(o);
     trocarHTML(el, `<div class="o-ed" data-aba="${aba}">
       ${htmlTopo(o)}
-      ${avisoTabela()}${htmlLigado(o)}
+      ${avisoTabela()}${htmlTrava(o)}${htmlLigado(o)}
       <nav class="ob-abas">${ABAS.map(([k, n, ic]) => `<a href="#/orcamentos/${esc(o.id)}${k === 'planilha' ? '' : '/' + k}" class="${k === aba ? 'ativo' : ''}">${icone(ic)}${n}</a>`).join('')}</nav>
       ${aba !== 'dados' ? `<div id="orc-kpis">${htmlKpis(o, c)}</div>` : ''}
       <div id="orc-corpo">${corpoAba(aba, o, c)}</div>
       ${aba === 'planilha' && o.etapas.length ? `<div class="o-barra" id="orc-barra">${htmlBarra(o, c)}</div>` : ''}
     </div>`);
-    posRender(el, aba);
+    posRender(el, aba); travarTela();
   }
   const abaAtual = () => { const ed = $('.o-ed'); return ed ? ed.dataset.aba : null; };
   function corpoAba(aba, o, c) {
@@ -858,7 +891,7 @@
     const b = $('#orc-barra');
     if (b) b.innerHTML = htmlBarra(o, c);
     else if (aba === 'planilha' && o.etapas.length) corpo.insertAdjacentHTML('afterend', `<div class="o-barra" id="orc-barra">${htmlBarra(o, c)}</div>`);
-    posRender(corpo, aba);
+    posRender(corpo, aba); travarTela();
     if (foco) {
       const f = $(foco);
       if (f) { f.focus({ preventScroll: false }); if (f.tagName === 'INPUT' && f.select) f.select(); f.scrollIntoView({ block: 'nearest' }); }
@@ -1482,7 +1515,7 @@
   }
   document.addEventListener('pointerdown', (ev) => {
     const h = ev.target.closest && ev.target.closest('#orc-plan [data-arr]');
-    if (!h || !est.orc || ev.button > 0 || ARR.id && ARR.on) return;
+    if (!h || !est.orc || travado() || ev.button > 0 || ARR.id && ARR.on) return;
     ev.preventDefault();
     iniciarArraste(h.dataset.arr, ev, h);
   });
@@ -1824,13 +1857,17 @@
     mudar((o) => { o[k] = v; if (k === 'status') o.statusEm = hojeISO(); }, { pintar: false });
     pintarTopo();
     if (k === 'modalidade' || k === 'impostoBase') pintar();
-    if (k === 'status') avisarCarteira();
+    if (k === 'status') { salvarAgora(); est.livre = null; est.desfazer = []; est.refazer = []; Sis.desenhar(true); avisarCarteira(); }
   });
 
   /* ---------------- situação, duplicar, excluir ---------------- */
-  function mudarStatus(k) {
+  async function mudarStatus(k) {
     if (!est.orc || est.orc.status === k) return;
-    mudar((o) => { o.status = k; o.statusEm = hojeISO(); }, { pintar: false });
+    const id = est.id;
+    if (est.orc.status === 'aprovado' && !(await ui.confirmar({ titulo: `Mudar para "${ST[k].n}"?`, msg: 'O orçamento deixa de valer como aprovado e volta a aceitar mudanças. O contrato em Clientes continua como está.', ok: 'Mudar' }))) return;
+    if (!est.orc || est.id !== id) return;
+    mudar((o) => { o.status = k; o.statusEm = hojeISO(); }, { pintar: false, passe: true });
+    salvarAgora(); est.livre = null; est.desfazer = []; est.refazer = []; Sis.desenhar(true);
     pintarTopo();
     const s = $('[data-o="status"]'); if (s) s.value = k;
     ui.toast(`Situação: ${ST[k].n}.`);
@@ -1847,6 +1884,7 @@
   }
   async function excluirOrc() {
     const o = est.orc;
+    if (o.status === 'aprovado') { ui.toast('Orçamento aprovado não pode ser excluído. Se precisar mesmo, mude antes a situação.'); return; }
     const ok = await ui.confirmar({ titulo: 'Excluir orçamento?', msg: `O orçamento ${o.codigo || ''} "${o.titulo}" será excluído de todos os aparelhos.`, ok: 'Excluir', perigo: true });
     if (!ok) return;
     clearTimeout(est.timer); est.sujo = false;
@@ -2101,7 +2139,7 @@
       },
       botoes: [{ rot: 'Cancelar' }, {
         rot: 'Imprimir', classe: 'primary', icone: 'imprimir', acao: (m) => {
-          if (JSON.stringify(op) !== JSON.stringify(opImpressao(o.impressao))) { est.orc.impressao = Object.assign({}, op); salvarDepois(); salvarAgora(); }
+          if (JSON.stringify(op) !== JSON.stringify(opImpressao(o.impressao))) { est.orc.impressao = Object.assign({}, op); salvarDepois(true); salvarAgora(); }
           m.fechar();
           imprimir(est.orc, op);
         },
@@ -2597,17 +2635,17 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
     cliente: () => { const x = $('#sv-cli'); if (x) Sis.seletorCliente(x, { clienteId: est.orc.clienteId, rotulo: 'Cliente', aoMudar: (id) => { est.orc.clienteId = id; salvarDepois(); pintarTopo(); Sis.propostas.contas(); Sis.propostas.previa(); } }); },
   };
   function renderProposta(el, o) {
-    trocarHTML(el, `<div class="o-sv">${htmlTopo(o)}${avisoTabela()}${htmlLigado(o)}${abasServ(o, '')}<div id="pr-raiz"></div></div>`);
+    trocarHTML(el, `<div class="o-sv">${htmlTopo(o)}${avisoTabela()}${htmlTrava(o)}${htmlLigado(o)}${abasServ(o, '')}<div id="pr-raiz"></div></div>`);
     Sis.propostas.editor($('#pr-raiz', el), ponte);
     ponte.cliente();
-    ligarServ($('.o-sv', el));
+    ligarServ($('.o-sv', el)); travarTela();
   }
   A['pr-pdf'] = () => { salvarAgora(); Sis.propostas.imprimir(); };
   function renderServ(el, o) {
     const s = o.servico, c = calcServ(o);
     trocarHTML(el, `<div class="o-sv">
       ${htmlTopo(o)}
-      ${avisoTabela()}${htmlLigado(o)}${abasServ(o, 'custos')}
+      ${avisoTabela()}${htmlTrava(o)}${htmlLigado(o)}${abasServ(o, 'custos')}
       ${o.proposta && Math.abs(totalServ(o) - c.final) > 0.005 ? `<p class="small muted">Preço na proposta: <b>${brl(totalServ(o))}</b>. O cálculo abaixo é interno e não muda a proposta sozinho.</p>` : ''}
       <div class="o-kpis sv-kpis" id="sv-kpis">${kpisServ(o, c)}</div>
       <section class="card"><div class="hd"><div><h3>Dados do serviço</h3><p>${esc(s.nomeModelo)}</p></div></div><div class="bd"><div class="sv-dados">
@@ -2624,7 +2662,7 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
         <label class="f span2"><span>Observações internas</span><textarea class="inp" data-sf="observacoes" rows="3" placeholder="Ex.: 4 torres, acesso pela cobertura">${esc(o.observacoes || '')}</textarea></label></div></div></section>
     </div>`);
     Sis.seletorCliente($('#sv-cli', el), { clienteId: o.clienteId, rotulo: 'Cliente', aoMudar: (id) => { est.orc.clienteId = id; salvarDepois(); pintarTopo(); } });
-    ligarServ($('.o-sv', el));
+    ligarServ($('.o-sv', el)); travarTela();
   }
   /** Atualiza os totais sem redesenhar os campos (o cursor fica onde está). */
   function atualizarServ() {
