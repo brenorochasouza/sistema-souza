@@ -738,7 +738,7 @@
   /** Orçamento novo para um serviço da carteira, já com cliente, número e nome. */
   function criarPara(sid) {
     const s = Sis.comercial && Sis.comercial.servico(sid); if (!s) return;
-    const tp = Sis.propostas.tipoDe(s.tipo), sig = (tp && Sis.propostas.TIPOS[tp].sigla) || (Sis.contratos ? Sis.contratos.sigla(s.tipo) : ''), num = clientes.numero(s.clienteId);
+    const nat = s.natureza, tp = nat === 'obra' ? '' : Sis.propostas.tipoDe(s.tipo) || (nat === 'servico' ? 'livre' : ''), sig = (tp && Sis.propostas.TIPOS[tp].sigla) || (Sis.contratos ? Sis.contratos.sigla(s.tipo) : ''), num = clientes.numero(s.clienteId);
     const usados = new Set(store.lista(T, 'orcamento').map((r) => norm(r.dados.codigo || '')));
     let codigo = num ? `SE${num}${sig ? '.' + sig : ''}` : '';
     if (codigo && usados.has(norm(codigo))) { let k = 2; while (usados.has(norm(`${codigo}-${k}`))) k++; codigo = `${codigo}-${k}`; }
