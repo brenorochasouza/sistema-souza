@@ -243,13 +243,13 @@ window.ObraPainel = (function () {
 
   /* ---------------- impressão ---------------- */
   /** Imprime o html numa folha A4 (o navegador oferece "Salvar como PDF"). */
-  function imprimir(html, { titulo = '', rodape = '', margem = '12mm 12mm 14mm 12mm' } = {}) {
+  function imprimir(html, { titulo = '', rodape = '', margem = '12mm 12mm 14mm 12mm', extra = '' } = {}) {
     const raiz = document.getElementById('print-root'); if (!raiz) return;
     raiz.innerHTML = html;
     let st = document.getElementById('estilo-pagina');
     if (!st) { st = document.createElement('style'); st.id = 'estilo-pagina'; document.head.appendChild(st); }
     const r = String(rodape).replace(/"/g, "'");
-    st.textContent = `@page{size:A4 portrait;margin:${margem};${r ? `@bottom-center{content:"${r}";font-family:Arial,sans-serif;font-size:7.5pt;color:#777}` : ''}@bottom-right{content:counter(page) "/" counter(pages);font-family:Arial,sans-serif;font-size:7.5pt;color:#999}}`;
+    st.textContent = `@page{size:A4 portrait;margin:${margem};${r ? `@bottom-center{content:"${r}";font-family:Arial,sans-serif;font-size:7.5pt;color:#777}` : ''}@bottom-right{content:counter(page) "/" counter(pages);font-family:Arial,sans-serif;font-size:7.5pt;color:#999}}${extra}`;
     const ant = document.title;
     document.body.classList.add('imprimindo');
     const fim = () => { document.body.classList.remove('imprimindo'); document.title = ant; raiz.innerHTML = ''; st.textContent = ''; window.removeEventListener('afterprint', fim); };

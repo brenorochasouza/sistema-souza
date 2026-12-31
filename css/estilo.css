@@ -2560,25 +2560,41 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
   .cb-srv .cb-srv-d{grid-column:span 2}
   .cb-v{min-width:0;text-align:left}
 }
-/* DANFSe (modelo da NT 008): Arial 7pt nos títulos, 7pt no conteúdo, A4 retrato */
-.dn{font-family:Arial,Helvetica,sans-serif;color:#000;font-size:7pt;line-height:1.25}
-.dn-cab{display:grid;grid-template-columns:1fr 1fr 32mm;gap:4mm;align-items:start;border-bottom:1px solid #000;padding-bottom:2mm}
-.dn-tit b{display:block;font-size:9pt}
-.dn-tit .dn-hom{color:#e3000f}
-.dn-mun span{display:block;font-size:8pt;font-weight:700}
-.dn-mun small{font-size:6pt}
-.dn-qr svg{width:20mm;height:20mm;display:block;margin-left:auto}
-.dn-qr small{display:block;font-size:6pt;text-align:right;margin-top:1mm}
-.dn-b{border-bottom:1px solid #000;padding:1.5mm 0;break-inside:avoid}
-.dn-b h4{margin:0 0 1mm;font-size:7pt;font-weight:700;text-transform:uppercase}
-.dn-chave{font-family:"Microsoft Sans Serif",Arial,sans-serif;font-size:9pt;letter-spacing:.3px;margin-bottom:1mm}
-.dn-g4{display:grid;grid-template-columns:repeat(4,1fr);gap:1mm 3mm}
-.dn-c b{display:block;font-size:6pt;font-weight:700}
-.dn-c span{display:block;font-family:"Microsoft Sans Serif",Arial,sans-serif;font-size:7pt;white-space:pre-wrap;overflow-wrap:anywhere}
-.dn-c.dn-2{grid-column:span 2}
-.dn-c.dn-4{grid-column:span 4}
-.dn-c.dn-forte span{font-weight:700;font-size:8pt}
-.dn-vz,.dn-inf{margin:0;font-family:"Microsoft Sans Serif",Arial,sans-serif;font-size:7pt}
+.cb-aliq{padding:12px 14px;border:1px solid #e3b341;border-radius:10px;background:#fff8e6;color:#5c4300}
+.cb-aliq p{margin:4px 0 8px;font-size:13px}
+/* DANFSe v2.1 (Anexo I da NT 008 v1.03): medidas, fontes e cores obrigatórias. Uma página A4, borda de 1pt, divisórias de 0,5pt, cinza de 5% só onde a norma manda */
+.dn{page:danfse;position:relative;box-sizing:border-box;width:206mm;height:292.5mm;padding:1mm;border:1pt solid #000;display:flex;flex-direction:column;overflow:hidden;background:#fff;font-family:Arial,Helvetica,sans-serif;color:#000;font-size:7pt;line-height:1.17;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.dn-cab{display:grid;grid-template-columns:1fr 2fr 1fr;align-items:center;height:11.8mm;flex:none;background:#f2f2f2}
+.dn-cab img{width:40mm;margin-left:1.9mm;display:block}
+.dn-tit{text-align:center}
+.dn-tit b{display:block;font-size:9pt;line-height:1.15}
+.dn-tit .dn-hom{color:#f00}
+.dn-mun{align-self:start;padding:.4mm .5mm;font-family:"Microsoft Sans Serif",Arial,sans-serif}
+.dn-mun span{display:block;font-size:8pt;min-height:6mm}
+.dn-mun small{display:block;font-size:6pt;line-height:2.5mm}
+.dn-id{display:grid;grid-template-columns:3fr 1fr;flex:none;border-top:.5pt solid #000}
+.dn-g3{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:7mm}
+.dn-id .dn-c b{font-size:7pt}
+.dn-qr{padding:1.4mm .5mm 0;text-align:center}
+.dn-qr svg{width:17.4mm;height:17.4mm;display:block;margin:0 auto}
+.dn-qr small{display:block;font-family:"Microsoft Sans Serif",Arial,sans-serif;font-size:6pt;line-height:1.1;margin-top:.4mm;text-align:left}
+.dn-b{border-top:.5pt solid #000;display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:minmax(6.45mm,auto);flex:none}
+.dn-c{padding:.55mm .5mm 0;min-width:0;overflow:hidden}
+.dn-c b{display:block;font-size:6pt;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dn-c span{display:block;font-family:"Microsoft Sans Serif",Arial,sans-serif;font-size:7pt;overflow-wrap:anywhere}
+.dn-t{font-size:7pt;font-weight:700;background:#f2f2f2}
+.dn-2{grid-column:span 2}
+.dn-3{grid-column:span 3}
+.dn-4{grid-column:span 4}
+.dn-s{background:#f2f2f2}
+.dn-forte span{font-weight:700}
+.dn-vz{display:block;padding:.6mm .5mm;font-weight:700;text-align:center;background:#f2f2f2}
+.dn-cresce{flex:1 0 auto;grid-template-rows:6.45mm auto 1fr}
+.dn-desc span{white-space:pre-wrap;margin-top:.4mm}
+.dn-inf{display:block;flex:1 0 24mm}
+.dn-inf .dn-t{padding:.6mm .5mm}
+.dn-inf p{margin:0;padding:.6mm .5mm;font-family:"Microsoft Sans Serif",Arial,sans-serif;font-size:7pt;overflow-wrap:anywhere}
+.dn-agua{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:70pt;color:#a6a6a6;transform:rotate(-52deg);mix-blend-mode:multiply}
 .pt-pix-qr:empty{display:none}
 /* Boleto com a marca da Souza: recibo do pagador com a identidade e ficha de compensação no padrão FEBRABAN */
 .bl{font-family:'Instrument Sans',Arial,sans-serif;color:#1d1d1f;font-size:9.5pt;line-height:1.4}
