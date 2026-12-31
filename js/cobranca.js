@@ -509,6 +509,7 @@
     const sv = c.servicos[0] || { cTribNac: '', descricao: '' };
     // o cliente que reteve o ISS na última nota costuma reter na próxima
     const retemDe = (id) => { const u = id && notas().filter((n) => n.clienteId === id && n.situacao !== 'cancelada' && n.issRetido !== undefined).sort((a, b) => String(b.emitidaEm).localeCompare(String(a.emitidaEm)))[0]; return u ? !!u.issRetido : !!c.emissor.retem; };
+    const ehCpf = (el) => dig(lerPessoa(el).doc).length === 11; // pessoa física: o município costuma não aceitar a retenção (E0667)
     const m = ui.abrirModal({
       titulo: `Emitir nota fiscal${producao(c) ? '' : ' de teste'}`, largo: true,
       sub: producao(c) ? 'NFS-e pelo Emissor Nacional, com o seu e-CNPJ' : 'Ambiente de homologação: a nota sai sem valor fiscal',
@@ -543,10 +544,14 @@
         const contas = () => {
           const ret = $('[name=retido]', el).checked, iss = r2(valorTela() * pct($('[name=piss]', el).value) / 100);
           $('[data-q=piss]', el).hidden = !ret;
-          $('[data-q=liq]', el).textContent = !ret ? 'Sem retenção: o ISS é pago por você, dentro do DAS.' : iss > 0 ? `O cliente recolhe ${brl(iss)} de ISS e paga ${brl(r2(valorTela() - iss))} a você.` : '';
+          $('[data-q=liq]', el).textContent = !ret ? 'Sem retenção: o ISS é pago por você, dentro do DAS.' : ehCpf(el) ? 'Cliente pessoa física: em geral não retém ISS, e a Receita pode recusar a nota (E0667). Só deixe marcado se o contador confirmar.' : iss > 0 ? `O cliente recolhe ${brl(iss)} de ISS e paga ${brl(r2(valorTela() - iss))} a você.` : '';
         };
         ['valor', 'piss', 'retido'].forEach((n) => { const x = $(`[name=${n}]`, el); x.addEventListener('input', contas); x.addEventListener('change', contas); });
-        contas();
+        // cliente com CPF: a retenção sai desmarcada; volta ao padrão quando o documento passa a ser CNPJ
+        let cpf = null;
+        const verDoc = () => { const n = dig(lerPessoa(el).doc).length, agora = n === 11 ? true : n === 14 ? false : cpf; if (agora !== cpf) { if (agora) $('[name=retido]', el).checked = false; else if (cpf) $('[name=retido]', el).checked = retemDe(cli); cpf = agora; } contas(); };
+        verDoc();
+        $('[data-q=pes]', el).addEventListener('input', verDoc);
         // a obra: quase sempre no endereço do cliente, que já vem do cadastro. Mostra sempre onde a nota vai dizer que ela fica
         const oc = $('[name=ocep]', el), om = $('[name=omesmo]', el);
         let obraCid = '';
@@ -565,7 +570,7 @@
         $('[data-q=pes]', el).addEventListener('input', mostrarObra);
         $('[data-q=pes]', el).addEventListener('cb-endereco', mostrarObra);
         mostrarObra();
-        if (!ref) Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Tomador'); ligarCep(el); $('[name=retido]', el).checked = retemDe(id); contas(); mostrarObra(); } });
+        if (!ref) Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Tomador'); ligarCep(el); $('[name=retido]', el).checked = retemDe(id); cpf = null; verDoc(); mostrarObra(); } });
       },
       botoes: [{ rot: 'Cancelar' }, { rot: producao(c) ? 'Emitir nota' : 'Emitir nota de teste', classe: 'primary', acao: async (mm) => {
         const el = mm.el;
@@ -605,7 +610,7 @@
         const cid = cli || (ref && Sis.comercial.servico(ref.sid).clienteId) || '';
         if ($('[name=guardar]', el).checked) guardarFiscal(cid, p);
         // as alíquotas digitadas aqui viram as próximas, sem precisar voltar em Configurar
-        salvarCfg({ emissor: Object.assign({}, cfg().emissor, { pTotTribSN: String(pct(v('psn'))), retem: retido }, retido ? { pIssSN: String(pct(v('piss'))) } : {}) });
+        salvarCfg({ emissor: Object.assign({}, cfg().emissor, { pTotTribSN: String(pct(v('psn'))) }, dig(p.doc).length === 14 ? { retem: retido } : {}, retido ? { pIssSN: String(pct(v('piss'))) } : {}) });
         const r = await emitirNota({ tomador: p, servico: s, descricao: v('desc'), valor: r2(val), competencia: v('compet'), issRetido: retido, pIss: retido ? pct(v('piss')) : 0, obra, local: s.obra ? obraMun : '' });
         if (!r.ok) { bt.disabled = false; bt.textContent = producao(c) ? 'Emitir nota' : 'Emitir nota de teste'; ui.alerta({ titulo: 'A Receita não aceitou a nota', msg: r.erros.join('\n') }); return; }
         const id = 'nf' + uid().slice(0, 10);
@@ -1096,7 +1101,7 @@
     if (Sis.rota().mod === 'cobranca') testar();
   });
   /* Os passos de configuração ficam aqui na tela: o sistema mostra só o próximo, com o botão que leva até lá. */
-  const FUNCAO = '1.3.1'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
+  const FUNCAO = '1.3.2'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
   const CONFERINDO = '<p class="small muted">Conferindo a função, o certificado, o banco e a Sefin…</p>';
   const painelSb = (c) => { const r = /^https:\/\/([a-z0-9]+)\.supabase\./.exec((window.SOUZA_CONFIG || {}).supabaseUrl || ''); return r ? `https://supabase.com/dashboard/project/${r[1]}/${c}` : 'https://supabase.com/dashboard'; };
   let codigoFn = '';

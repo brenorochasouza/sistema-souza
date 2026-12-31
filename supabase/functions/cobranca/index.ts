@@ -26,7 +26,7 @@
 import forge from "npm:node-forge@1.4.5";
 import { SignedXml } from "npm:xml-crypto@6.1.2";
 
-const VERSAO = "1.3.1"; // o sistema compara com esta para avisar que há código novo
+const VERSAO = "1.3.2"; // o sistema compara com esta para avisar que há código novo
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
 
 /* ------------------------------------------------------------------ respostas */
@@ -281,7 +281,7 @@ function montarDps(d: Dps) {
     + xmlPessoa("toma", d.tomador)
     + (v102 ? "<indDest>0</indDest>" : "")
     + `<serv><locPrest><cLocPrestacao>${dig(s.cLocPrestacao || p.cMun)}</cLocPrestacao></locPrest>`
-    + `<cServ><cTribNac>${dig(s.cTribNac)}</cTribNac>${tag("cTribMun", dig(s.cTribMun))}${v102 ? tag("cNBS", dig(s.cNBS)) + xDesc : xDesc + tag("cNBS", dig(s.cNBS))}</cServ>` // a ordem mudou: no 1.02 a descrição vai no fim; no 1.01, antes da NBS
+    + `<cServ><cTribNac>${dig(s.cTribNac)}</cTribNac>${tag("cTribMun", codMunicipal(d))}${v102 ? tag("cNBS", dig(s.cNBS)) + xDesc : xDesc + tag("cNBS", dig(s.cNBS))}</cServ>` // a ordem mudou: no 1.02 a descrição vai no fim; no 1.01, antes da NBS
     + `${obra}${s.infCompl ? `<infoCompl>${tag("xInfComp", texto(s.infCompl, 2000, true))}</infoCompl>` : ""}</serv>`
     + `<valores><vServPrest><vServ>${dec2(d.valor)}</vServ></vServPrest>`
     + `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${d.issRetido ? 2 : 1}</tpRetISSQN>${d.issRetido && issNoSimples ? tag("pAliq", dec2(pIss)) : ""}</tribMun><totTrib>${totTrib}</totTrib></trib></valores>`
@@ -433,7 +433,42 @@ async function sefinTeste(amb: string) {
   return { ok: true, ambiente: amb === "producao" ? "producao" : "homologacao", leiaute: leiaute(amb), status: r.status, ponte: !!env("PONTE_URL") };
 }
 
+/** O código municipal cadastrado é o do município do emissor: em obra de outra cidade, onde o ISS é devido, ele não vale (E0314). */
+const codMunicipal = (d: Dps) => (dig(d.servico.cLocPrestacao || d.prestador.cMun) === dig(d.prestador.cMun) ? dig(d.servico.cTribMun) : "");
+
+const PARAMETROS = { homologacao: "https://adn.producaorestrita.nfse.gov.br/parametrizacao", producao: "https://adn.nfse.gov.br/parametrizacao" };
+
+/** O município tem este código (07.02.01.177) valendo nesta data? Só consulta. null: não deu para saber. */
+async function codigoExiste(amb: "homologacao" | "producao", cMun: string, cTribNac: string, cTribMun: string, data: string): Promise<boolean | null> {
+  const cod = `${dig(cTribNac).replace(/(\d{2})(?=\d)/g, "$1.")}.${dig(cTribMun).padStart(3, "0")}`;
+  try {
+    const url = `${PARAMETROS[amb]}/${cMun}/${cod}/${data}/aliquota`, init: Init = { method: "GET", headers: { Accept: "application/json" } };
+    const ponte = ponteUrl(), c = certificado();
+    const r = ponte ? await pelaPonte(ponte, url, c, init) : await https(url, c, init);
+    const j = lerJson(r.texto) as Record<string, unknown> | null;
+    if (r.status === 200 && j && j.aliquotas && Object.keys(j.aliquotas as object).length) return true;
+    return r.status === 404 && j ? false : null;
+  } catch { return null; }
+}
+
+/** Emite; na recusa do código municipal (E0314), consulta o cadastro do município nos dois ambientes para dizer a causa.
+    No teste, se o código só falta no cadastro de teste, repete sem ele: a recusada não vira nota e o teste não tem valor fiscal. */
 async function nfseEmitir(d: Dps) {
+  const r = await nfseEnviar(d), cod = codMunicipal(d);
+  if (r.ok || !cod || !(r.erros || []).some((x) => /E0314/.test(x))) return r;
+  const cMun = dig(d.prestador.cMun), quer = [cMun, d.servico.cTribNac, cod, d.competencia] as const;
+  const [teste, prod] = await Promise.all([codigoExiste("homologacao", ...quer), codigoExiste("producao", ...quer)]);
+  const nome = (v: boolean | null) => (v === null ? "não deu para consultar" : v ? "existe" : "não existe");
+  const info = `Código enviado: ${dig(d.servico.cTribNac)}, municipal ${cod}, município ${cMun}. No cadastro da Receita: teste, ${nome(teste)}; produção, ${nome(prod)}.`;
+  if (d.ambiente !== "producao" && teste !== true && prod === true) {
+    const s = await nfseEnviar({ ...d, servico: { ...d.servico, cTribMun: "" } });
+    const aviso = `${info} O teste foi repetido sem o código municipal; a nota de verdade vai com ele.`;
+    return s.ok ? { ...s, alertas: [aviso, ...(s.alertas || [])] } : { ...s, erros: [...(s.erros || []), aviso] };
+  }
+  return { ...r, erros: [...(r.erros || []), info] };
+}
+
+async function nfseEnviar(d: Dps) {
   const c = certificado();
   if (c.cnpj && dig(d.prestador.cnpj) !== c.cnpj) throw new Falha(`O certificado é do CNPJ ${c.cnpj}, diferente do CNPJ do emissor em Configurar.`);
   const xml = assinar(montarDps(d), "infDPS");
