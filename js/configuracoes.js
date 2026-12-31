@@ -83,7 +83,7 @@
      Três casos: o que falta aqui entra; o que foi excluído depois do backup volta se for marcado; o que mudou
      depois do backup só troca de versão se for marcado. Nada some: o que foi criado depois do backup fica. */
   const NOME_TIPO = { 'agenda|evento': 'Compromisso', 'agenda|tarefa': 'Tarefa', 'agenda|categoria': 'Categoria da agenda', 'clientes|cliente': 'Cliente',
-    'comercial|servico': 'Serviço', 'comercial|contrato': 'Contrato', 'comercial|laudo': 'Laudo ou renovação', 'comercial|boleto': 'Boleto', 'comercial|nfse': 'Nota fiscal',
+    'comercial|servico': 'Serviço', 'comercial|contrato': 'Contrato', 'comercial|laudo': 'Laudo ou renovação', 'comercial|boleto': 'Boleto', 'comercial|nfse': 'Nota fiscal', 'comercial|config-empresa': 'Cadastro da empresa',
     'obras|obra': 'Obra', 'obras|etapa': 'Etapa da obra', 'obras|nota': 'Despesa da obra', 'obras|receita': 'Receita da obra', 'obras|historico': 'Histórico da obra',
     'orcamentos|orcamento': 'Orçamento', 'diarios|diario': 'Diário de obra', 'portal|cliente': 'Área do cliente', 'portal|servico': 'Serviço da Área do cliente',
     'portal|modelo': 'Modelo de pastas', 'portal|assinatura': 'Assinatura', 'ocorrencias|obra': 'Obra da Fiscalização', 'ocorrencias|ocorrencia': 'Ocorrência', 'ocorrencias|mov': 'Andamento de ocorrência' };
@@ -200,10 +200,36 @@
   };
 
   /* ---------------- configurações ---------------- */
-  const ABAS = [['geral', 'Geral'], ['assinatura', 'Assinatura'], ['orcamentos', 'Orçamentos'], ['obras', 'Obras'], ['sistema', 'Sistema']];
+  const ABAS = [['geral', 'Geral'], ['empresa', 'Empresa'], ['orcamentos', 'Orçamentos'], ['obras', 'Obras'], ['sistema', 'Sistema']];
   const cartao = (tit, txt, corpo) => `<div class="card"><div class="hd"><div><h3>${tit}</h3>${txt ? `<p>${txt}</p>` : ''}</div></div><div class="bd">${corpo}</div></div>`;
   const duas = (esq, dir) => `<div class="cfg"><div class="cfg-col">${esq}</div><div class="cfg-col">${dir}</div></div>`;
-  const semDiario = () => `<div class="empty"><b>Conecte o Diário de obra</b>A assinatura e a rubrica ficam guardadas com o Diário. Entre nele neste aparelho e volte aqui.<p class="actions" style="justify-content:center;margin-top:14px"><a class="btn" href="#/rdo">Abrir o Diário de obra</a></p></div>`;
+  const semDiario = () => cartao('Assinatura e rubrica', '', '<p class="small muted">Ficam guardadas com o Diário de obra. Entre nele neste aparelho e volte aqui.</p><div class="actions"><a class="btn" href="#/rdo">Abrir o Diário de obra</a></div>');
+
+  /* ---------------- cadastro da empresa ---------------- */
+  function abaEmpresa() {
+    const e = Sis.empresa.dados(), antiga = Sis.obrasConfig ? Sis.obrasConfig.empresaAntiga() : [];
+    const f = (k, rot, extra = '', tipo = 'text') => `<label class="f ${extra}"><span>${rot}</span><input class="inp" type="${tipo}" data-ep="${k}" value="${esc(e[k] || '')}"></label>`;
+    const salvar = '<div class="actions" style="margin-top:12px"><button class="btn primary" data-a="cfg-empresa">Salvar</button></div>';
+    return `${antiga.length ? `<div class="card" style="margin-bottom:16px"><div class="hd"><div><h3>Neste aparelho os relatórios de obra usavam outros dados</h3><p>Agora vale o cadastro abaixo. Se algum destes for o certo, copie para ele e salve.</p></div></div><div class="bd"><dl class="kv">${antiga.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div class="actions" style="margin-top:12px"><button class="btn sm" data-a="cfg-empresa-antiga">Dispensar</button></div></div></div>` : ''}
+      ${duas(cartao('Sua empresa', 'Um cadastro só: orçamentos, contratos, obras, Diário, notas e boletos usam estes dados.', `<div class="grid2">
+          ${f('nome', 'Nome')}${f('cnpj', 'CNPJ')}${f('razao', 'Razão social', 'span2')}${f('endereco', 'Endereço completo', 'span2')}
+          ${f('cidade', 'Cidade (data dos documentos)')}${f('telefone', 'Telefone', '', 'tel')}${f('email', 'E-mail')}${f('site', 'Site')}${f('pix', 'Chave Pix (contratos)')}${f('banco', 'Banco (contratos)')}</div>${salvar}`),
+    `${cartao('Responsável técnico', 'Quem assina orçamentos, contratos, diários e PDFs. Documentos já assinados não mudam.', `<div class="grid2">${f('responsavel', 'Nome')}${f('registro', 'Registro profissional')}${f('cargo', 'Cargo no Diário e nas assinaturas')}${f('cargoOrc', 'Cargo nos orçamentos')}</div>${salvar}`)}
+        ${(Sis.assinaturaConfig && Sis.assinaturaConfig.card()) || semDiario()}`)}`;
+  }
+  /** O Diário guarda uma cópia do cadastro, lida pela equipe e pela Área do cliente. Só escreve se já baixou a configuração de lá. */
+  function espelharNoDiario() {
+    const D = window.RDOB;
+    if (!Sis.empresa.salva() || !diario() || !D.store.get('obras', 'config')) return;
+    const e = Sis.empresa.dados(), c = D.config();
+    const novo = { empresa: Object.assign({}, c.empresa, { nome: e.nome, telefone: e.telefone, email: e.email, site: e.site }),
+      responsavel: Object.assign({}, c.responsavel, { nome: e.responsavel, cargo: e.cargo, registro: e.registro, email: e.email }) };
+    if (JSON.stringify([c.empresa, c.responsavel]) !== JSON.stringify([novo.empresa, novo.responsavel])) D.salvarConfig(Object.assign({}, c, novo));
+  }
+  let esperaEspelho = 0;
+  const agendarEspelho = () => { clearTimeout(esperaEspelho); esperaEspelho = setTimeout(espelharNoDiario, 800); };
+  store.ouvir(agendarEspelho);
+  if (window.RDOB) window.RDOB.store.ouvir(agendarEspelho);
 
   function abaGeral() {
     const st = sync.estado(), info = sync.info(), celular = matchMedia('(max-width: 899px)').matches;
@@ -228,8 +254,8 @@
     const atalho = (rota, ic, tit, txt) => `<a class="cfg-ir" href="${rota}">${icone(ic)}<span><b>${tit}</b><small>${txt}</small></span>${icone('dir')}</a>`;
     return duas(`${Sis.verificador ? cartao('Verificar o sistema', 'Compara os módulos uns com os outros: boletos e parcelas, orçamentos e contratos, obras, Área do cliente e clientes repetidos. Você decide o que acertar.', `<div class="actions"><a class="btn primary" href="#/configuracoes/verificar">${icone('check')}Abrir a verificação</a></div>`) : ''}
         ${cartao('Ajustes que ficam em cada módulo', '', `<div class="cfg-irs">
-          ${atalho('#/cobranca?aba=config', 'nota', 'Notas e boletos', 'Emissor, impostos, boleto e conexão com o banco')}
-          ${atalho('#/rdo/config', 'rdo', 'Diário de obra', 'Ponte do Google Drive, rodapé dos relatórios e fotos')}
+          ${atalho('#/cobranca?aba=config', 'nota', 'Notas e boletos', 'Impostos, serviços, boleto e conexão com o banco')}
+          ${atalho('#/rdo/config', 'rdo', 'Diário de obra', 'Ponte do Google Drive, importação e fotos')}
           ${atalho('#/contratos?aba=modelos', 'contrato', 'Contratos', 'Modelos de contrato')}
           ${atalho('#/acessos', 'chave', 'Acessos', 'Logins da equipe e dos clientes')}</div>`)}`,
     `${cartao('Ditado com IA', 'Usado em Clientes para cadastrar um serviço falando.', `
@@ -242,14 +268,14 @@
         <p class="tiny muted">Sistema Souza Engenharia, versão ${esc(Sis.VERSAO)}. <button class="link" data-a="sis-diagnostico">Copiar diagnóstico</button> (versão, sincronização e últimos erros, sem dados de clientes)</p>`);
   }
   /** Campos com botão Salvar que foram mexidos e ainda não foram salvos. */
-  const mexidos = (el) => $$('[data-oc], #cfg-ia', el).some((i) => (i.tagName === 'SELECT' ? i.selectedIndex !== Math.max(0, [...i.options].findIndex((o) => o.defaultSelected)) : i.value !== i.defaultValue));
+  const mexidos = (el) => $$('[data-oc], [data-ep], #cfg-ia', el).some((i) => (i.tagName === 'SELECT' ? i.selectedIndex !== Math.max(0, [...i.options].findIndex((o) => o.defaultSelected)) : i.value !== i.defaultValue));
   function renderConfig(el, qual) {
-    const aba = ABAS.some(([k]) => k === qual) ? qual : 'geral', obras = Sis.obrasConfig, orc = Sis.orcamentosConfig;
+    const aba = ABAS.some(([k]) => k === qual) ? qual : qual === 'assinatura' ? 'empresa' : 'geral', obras = Sis.obrasConfig, orc = Sis.orcamentosConfig;
     const corpo = { geral: abaGeral, sistema: abaSistema,
-      assinatura: () => `<div class="cfg-uma">${(Sis.assinaturaConfig && Sis.assinaturaConfig.card()) || semDiario()}</div>`,
+      empresa: abaEmpresa,
       orcamentos: () => (orc ? duas(...orc.cards()) : ''),
-      obras: () => (obras ? duas(obras.cardCategorias(), obras.cardEmpresa()) : '') };
-    el.innerHTML = `<div class="pagehead"><div><h1>Configurações</h1><p>Conta, backup, assinatura e padrões do sistema</p></div></div>
+      obras: () => (obras ? duas(obras.cardCategorias(), obras.cardLogo()) : '') };
+    el.innerHTML = `<div class="pagehead"><div><h1>Configurações</h1><p>Conta, backup, dados da empresa e padrões do sistema</p></div></div>
       <nav class="ob-abas" aria-label="Seções das configurações">${ABAS.map(([k, r]) => `<a href="#/configuracoes${k === 'geral' ? '' : '/' + k}" class="${aba === k ? 'ativo' : ''}"${aba === k ? ' aria-current="page"' : ''}>${r}</a>`).join('')}</nav>
       ${corpo[aba]()}`;
     const nav = $('.ob-abas', el), at = $('.ativo', nav);
@@ -261,6 +287,17 @@
     });
   }
   const A = Sis.acoes;
+  A['cfg-empresa'] = () => {
+    const d = {}, campo = (k) => $(`[data-ep="${k}"]`), mal = (k, msg) => { campo(k).classList.add('erro'); campo(k).focus(); ui.toast(msg); };
+    $$('[data-ep]').forEach((i) => { i.classList.remove('erro'); d[i.dataset.ep] = i.value.trim(); });
+    const falta = ['nome', 'cnpj', 'razao', 'endereco', 'responsavel', 'registro'].find((k) => !d[k]);
+    if (falta) { mal(falta, 'Preencha este campo: ele sai em contratos, notas e boletos.'); return; }
+    if (d.cnpj.replace(/\D/g, '').length !== 14 || !Sis.cadastro.docValido(d.cnpj)) { mal('cnpj', 'CNPJ inválido.'); return; }
+    d.cnpj = Sis.cadastro.docFmt(d.cnpj);
+    Sis.empresa.salvar(d); espelharNoDiario();
+    Sis.desenhar(true); ui.toast('Cadastro da empresa salvo.');
+  };
+  A['cfg-empresa-antiga'] = async () => { await Sis.obrasConfig.esquecerAntiga(); Sis.desenhar(true); };
   A['cfg-sync'] = async () => { await sync.agora(); Sis.desenhar(true); const st = sync.estado(); ui.toast(st.cls === 'erro' ? 'Erro: ' + (st.title || st.txt) : st.txt); };
   A['cfg-sair'] = () => Sis.sair();
   A['cfg-bkp'] = async () => { await backupPasta(true); Sis.desenhar(true); };

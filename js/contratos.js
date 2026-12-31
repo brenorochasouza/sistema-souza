@@ -42,11 +42,19 @@
   }
 
   /* ---------------- configuração e modelos ---------------- */
+  /** Dados da contratada: o cadastro único da empresa, com o nome em maiúsculas como no modelo. */
+  const contratada = () => { const e = Sis.empresa.dados(); return Object.assign(e, { nome: e.nome.toUpperCase() }); };
+  /** Responsável técnico do modelo: quando é o da empresa, vem do cadastro único. */
+  const respDe = (r) => {
+    if (r.nome !== M.RESP_BRENO.nome) return Object.assign({}, r);
+    const e = Sis.empresa.dados();
+    return { nome: e.responsavel.replace(/^Eng\.\s*/, 'Engenheiro '), registro: e.registro.replace(/^CREA-[A-Z]{2}\s*/, 'CREA nº ') };
+  };
   function cfg() {
     const r = store.get(T, CFG), d = (r && r.dados) || {};
-    return { empresa: Object.assign({}, M.EMPRESA, d.empresa || {}), modelos: Object.assign({}, d.modelos || {}) };
+    return { empresa: contratada(), modelos: Object.assign({}, d.modelos || {}) };
   }
-  const salvarCfg = (muda) => store.salvar(T, CFG, 'config-contratos', Object.assign(cfg(), muda));
+  const salvarCfg = (muda) => store.salvar(T, CFG, 'config-contratos', Object.assign({ modelos: cfg().modelos }, muda));
   function modelos() {
     const c = cfg().modelos;
     const lista = M.MODELOS.map((m) => Object.assign({}, m, { embutido: true }, c[m.id] ? { nome: c[m.id].nome || m.nome, sigla: c[m.id].sigla ?? m.sigla, objeto: c[m.id].objeto ?? m.objeto, prazo: c[m.id].prazo ?? m.prazo, tz: c[m.id].tz || null } : {}));
@@ -132,7 +140,7 @@
       contratante: contratanteDe(cid),
       objeto: m.objeto || nomeOrc || (s ? s.tipo : ''), local: c.nome ? emNome(c.nome) : '', entregavel: '', prazo: m.prazo || '30 dias',
       valor, cronograma: s ? cronogramaDe(s) : [{ quando: 'Assinatura do Contrato', valor }],
-      pagamento: { pix: true, boleto: true }, responsaveis: (m.resp || [M.RESP_BRENO]).map((r) => Object.assign({}, r)), testemunhas: true,
+      pagamento: { pix: true, boleto: true }, responsaveis: (m.resp || [M.RESP_BRENO]).map(respDe), testemunhas: true,
     };
     await salvar(ct, await textoModelo(m));
     return ct.id;
@@ -290,15 +298,13 @@
 
   function telaModelos() {
     const e = cfg().empresa;
-    const campo = (k, rot, v, span) => `<label class="f ${span ? 'span2' : ''}"><span>${rot}</span><input class="inp" data-emp="${k}" value="${esc(v || '')}"></label>`;
     return `<section class="card"><div class="hd"><div><h3>Modelos</h3><p>O texto padrão de cada tipo de serviço. O que você muda num contrato fica só nele; aqui muda o ponto de partida dos próximos.</p></div>
         <div class="actions"><button class="btn sm" data-a="ct-mod-novo">${icone('mais')}Modelo</button></div></div>
         <ul class="ct-lista">${modelos().map((m) => `<li class="ct-li-s"><div class="ct-li-t"><b>${esc(m.nome)}${m.sigla ? ` <span class="muted">(${esc(m.sigla)})</span>` : ''}</b><small>${esc([m.objeto, m.prazo].filter(Boolean).join(' · ') || 'Objeto escrito em cada contrato')}${m.embutido && m.tz ? ' · texto editado' : ''}</small></div>
           <a class="btn sm" href="#/contratos/modelo/${esc(m.id)}">${icone('editar')}Editar</a></li>`).join('')}</ul></section>
       <section class="card"><div class="hd"><div><h3>Dados da contratada</h3><p>Saem na qualificação, nas formas de pagamento e na assinatura.</p></div></div>
-        <div class="bd"><div class="grid2">${campo('nome', 'Nome', e.nome)}${campo('razao', 'Razão social', e.razao)}${campo('cnpj', 'CNPJ', e.cnpj)}${campo('cidade', 'Cidade (data do contrato)', e.cidade)}
-          ${campo('endereco', 'Endereço da sede', e.endereco, true)}${campo('pix', 'Chave Pix', e.pix)}${campo('banco', 'Banco', e.banco)}</div>
-          <div class="actions" style="margin-top:10px"><button class="btn sm primary" data-a="ct-emp-salvar">${icone('check')}Salvar</button></div></div></section>`;
+        <div class="bd"><dl class="kv"><dt>Empresa</dt><dd>${esc(e.nome)}</dd><dt>Razão social</dt><dd>${esc(e.razao)}</dd><dt>CNPJ</dt><dd>${esc(e.cnpj)}</dd><dt>Sede</dt><dd>${esc(e.endereco)}</dd><dt>Pix e banco</dt><dd>${esc([e.pix, e.banco].filter(Boolean).join(', '))}</dd></dl>
+          <div class="actions" style="margin-top:10px"><a class="btn sm" href="#/configuracoes/empresa">${icone('editar')}Mudar em Configurações</a></div></div></section>`;
   }
 
   /* ---------- editor do contrato ---------- */
@@ -382,7 +388,7 @@
   function exemplo(m) {
     return { codigo: `SE000${m.sigla ? '.' + m.sigla : ''}`, data: hojeISO(), contratante: { nome: 'Condomínio Edifício Exemplo', doc: '11222333000181', end: { logradouro: 'Rua Exemplo', numero: '100', bairro: 'Pituba', cidade: 'Salvador', uf: 'BA', cep: '41810000' }, rep: { nome: 'Fulano de Tal', cargo: 'síndico', cpf: '' } },
       objeto: m.objeto || 'Objeto do contrato', local: 'no Condomínio Edifício Exemplo', entregavel: '', prazo: m.prazo || '30 dias', valor: 9000,
-      cronograma: [{ quando: 'Assinatura do Contrato', valor: 3000 }, { quando: '30 dias', valor: 3000 }, { quando: 'Na entrega', valor: 3000 }], pagamento: { pix: true, boleto: true }, responsaveis: m.resp || [M.RESP_BRENO], testemunhas: true };
+      cronograma: [{ quando: 'Assinatura do Contrato', valor: 3000 }, { quando: '30 dias', valor: 3000 }, { quando: 'Na entrega', valor: 3000 }], pagamento: { pix: true, boleto: true }, responsaveis: (m.resp || [M.RESP_BRENO]).map(respDe), testemunhas: true };
   }
   function telaModelo() {
     const m = est.mod;
@@ -607,11 +613,6 @@
     if (!(await ui.confirmar({ titulo: 'Excluir o contrato?', msg: `${est.ct.codigo || 'Contrato'} de ${String((est.ct.contratante || {}).nome || '').trim()}. O serviço em Clientes continua.`, ok: 'Excluir', perigo: true }))) return;
     const id = est.ct.id; est.id = null; est.ct = null;
     store.excluirComDesfazer(T, id, 'Contrato excluído.', () => { location.hash = `#/contratos/${id}`; }); location.hash = '#/contratos';
-  };
-  A['ct-emp-salvar'] = () => {
-    const emp = cfg().empresa;
-    $$('[data-emp]').forEach((i) => { emp[i.dataset.emp] = i.value.trim(); });
-    salvarCfg({ empresa: emp }); ui.toast('Dados da contratada salvos.'); Sis.desenhar(true);
   };
   /* modelos */
   A['ct-mod-salvar'] = async () => {

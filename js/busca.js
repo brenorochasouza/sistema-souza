@@ -43,9 +43,9 @@
     ['Tarefas', 'check', 'a fazer pendencias', '#/agenda/tarefas'],
     ['Verificar o sistema', 'check', 'conferir integracao repetidos duplicados espaco supabase', '#/configuracoes/verificar'],
     ['Configurações', 'config', 'backup restaurar conta sair sincronizacao', '#/configuracoes'],
-    ['Assinatura e rubrica', 'config', 'configuracoes imagem crea responsavel', '#/configuracoes/assinatura'],
-    ['Padrões dos orçamentos', 'config', 'configuracoes bdi imposto validade empresa cabecalho', '#/configuracoes/orcamentos'],
-    ['Categorias de despesa e logo', 'config', 'configuracoes obras relatorio empresa', '#/configuracoes/obras'],
+    ['Dados da empresa e assinatura', 'config', 'configuracoes cadastro cnpj endereco telefone pix rubrica crea responsavel', '#/configuracoes/empresa'],
+    ['Padrões dos orçamentos', 'config', 'configuracoes bdi imposto validade modelo', '#/configuracoes/orcamentos'],
+    ['Categorias de despesa e logo', 'config', 'configuracoes obras relatorio', '#/configuracoes/obras'],
     ['Ditado com IA e diagnóstico', 'config', 'configuracoes chave app celular versao', '#/configuracoes/sistema'],
   ];
   const destinos = () => Sis.modulos.filter((m) => m.sistema).map((m) => [m.nome, m.icone, m.desc || '', '#/' + m.id]).concat(IR);
