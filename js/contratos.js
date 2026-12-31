@@ -112,7 +112,9 @@
   const igualCadastro = (ct) => !!ct.clienteId && chaveCad(ct.contratante) === chaveCad(clientes.dados(ct.clienteId));
   /** Cronograma do contrato a partir das parcelas registradas na aprovação. */
   function cronogramaDe(s) {
-    const ct = (s && s.contrato) || {}, total = Number(ct.valor) || 0, ps = ct.parcelas || [];
+    const ct = (s && s.contrato) || {}, total = Number(ct.valor) || 0;
+    // o que sobrou de um pagamento parcial volta para a parcela dele: no contrato é uma só
+    const ps = (ct.parcelas || []).reduce((l, p) => { const a = l[l.length - 1]; if (a && /\(restante\)$/.test(p.desc || '')) a.valor = r2(Number(a.valor) + Number(p.valor)); else l.push(Object.assign({}, p)); return l; }, []);
     if (ct.forma === 'medicao') return [{ quando: 'Conforme medição dos serviços executados', valor: total }];
     if (!ps.length) return [{ quando: 'Assinatura do Contrato', valor: total }];
     if (ct.forma === 'entrada') {
@@ -120,6 +122,27 @@
         : { quando: p.venc ? dataBR(p.venc) : String(p.desc || ''), valor: Number(p.valor) || 0 }));
     }
     return ps.map((p) => ({ quando: ct.forma === 'parcelado' && p.venc ? dataBR(p.venc) : String(p.desc || '').replace(/\s*\(\s*[\d.,]+\s*%\s*\)\s*$/, ''), valor: Number(p.valor) || 0 }));
+  }
+
+  /* ---------- pagamento que acompanha Clientes ----------
+     Enquanto o contrato está em elaboração, o valor e o cronograma são os da forma de pagamento
+     registrada na aprovação. "Escrever à mão" (pagManual) desliga; assinado, nada muda. */
+  const FORMAS = { parcelado: 'Parcelado', entrada: 'Entrada + parcelas', entrega: 'Por entrega', medicao: 'Por medição' };
+  const segue = (ct) => !!(ct && ct.sid && ct.situacao !== 'assinado' && !ct.pagManual);
+  const pagoEm = (ct) => { const s = ct && ct.sid && Sis.comercial ? Sis.comercial.servico(ct.sid) : null; return s && s.etapa === 'aprovado' && s.contrato && !s.contrato.pendente ? s : null; };
+  function aplicarPagamento(ct) {
+    const s = segue(ct) && pagoEm(ct); if (!s) return false;
+    const valor = Sis.comercial.valorContrato(s), cronograma = cronogramaDe(s);
+    if (JSON.stringify([Number(ct.valor) || 0, ct.cronograma || []]) === JSON.stringify([valor, cronograma])) return false;
+    ct.valor = valor; ct.cronograma = cronograma;
+    return true;
+  }
+  /** O pagamento mudou em Clientes: leva para os contratos em elaboração deste serviço. */
+  function seguirServico(sid) {
+    contratos().filter((c) => c.sid === sid && segue(c)).forEach((c) => {
+      const aberto = est.ct && est.ct.id === c.id, ct = aberto ? est.ct : c;
+      if (aplicarPagamento(ct)) salvar(ct, aberto && est.texto != null ? est.texto : null);
+    });
   }
 
   /** Contrato novo, já preenchido com o serviço (sid) ou só com o cliente. */
@@ -341,11 +364,7 @@
             ${inp('codigo', 'Código do contrato', ct.codigo, { ph: 'Ex.: SE79.IP' })}
             ${inp('data', 'Data do contrato', ct.data, { tipo: 'date' })}</div></div></section>
           <section class="card"><div class="hd"><div><h3>Pagamento</h3></div></div><div class="bd">
-            <div class="grid2">${inp('valor', 'Valor total (R$)', Number(ct.valor) ? r2(ct.valor).toFixed(2).replace('.', ',') : '', { extra: 'inputmode="decimal"' })}
-              <div class="f"><span>Formas</span><div class="ct-chks"><label class="chk"><input type="checkbox" data-ct="pagamento.pix" ${ct.pagamento && ct.pagamento.pix ? 'checked' : ''} ${dis}><span>Pix</span></label>
-                <label class="chk"><input type="checkbox" data-ct="pagamento.boleto" ${ct.pagamento && ct.pagamento.boleto ? 'checked' : ''} ${dis}><span>Boleto</span></label></div></div></div>
-            <div class="ct-sub">Cronograma <small data-q="soma"></small></div><div data-q="crono">${crono}</div>
-            <button class="btn sm ghost" data-a="ct-cr-mais" ${dis}>${icone('mais')}Parcela</button></div></section>
+            ${htmlPagamento(ct, inp, crono, dis)}</div></section>
           <section class="card"><div class="hd"><div><h3>Responsáveis e assinaturas</h3></div></div><div class="bd">
             <div class="ct-sub">Responsáveis técnicos</div><div data-q="resp">${resp}</div>
             <button class="btn sm ghost" data-a="ct-rp-mais" ${dis}>${icone('mais')}Responsável</button>
@@ -357,18 +376,35 @@
         <div class="ct-prev"><div class="ct-prev-in" data-q="prev">${documento(ct, est.texto)}</div></div>
       </div>`;
   }
+  /** Pagamento: o de Clientes, só para conferir; ou os campos, quando é escrito à mão. */
+  function htmlPagamento(ct, inp, crono, dis) {
+    const formas = `<div class="f"><span>Como o cliente paga</span><div class="ct-chks"><label class="chk"><input type="checkbox" data-ct="pagamento.pix" ${ct.pagamento && ct.pagamento.pix ? 'checked' : ''} ${dis}><span>Pix</span></label>
+                <label class="chk"><input type="checkbox" data-ct="pagamento.boleto" ${ct.pagamento && ct.pagamento.boleto ? 'checked' : ''} ${dis}><span>Boleto</span></label></div></div>`;
+    if (segue(ct)) {
+      const s = pagoEm(ct); let n = 0;
+      return `<div class="lg-faixa ${s ? '' : 'solto'}">${icone('vinculo')}<span>${s ? `Vem de Clientes: <b>${esc(FORMAS[s.contrato.forma] || 'Por entrega')}</b>` : 'O serviço ainda não está aprovado em Clientes. Ao aprovar, a forma de pagamento escolhida entra aqui.'}</span><button class="btn sm" data-a="ct-pag-clientes">${s ? 'Mudar em Clientes' : 'Aprovar em Clientes'}</button></div>
+        <table class="ct-pagtab"><tbody>${(ct.cronograma || []).map((l) => `<tr><td>${l.rotulo ? esc(l.rotulo) : ct.cronograma.length === 1 ? 'Parcela única' : `${++n}ª parcela`}</td><td>${esc(l.quando || '')}</td><td class="num">${brl(l.valor)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="2">Valor total</td><td class="num">${brl(Number(ct.valor) || 0)}</td></tr></tfoot></table>
+        ${formas}<button class="btn sm ghost" data-a="ct-pag-mao">${icone('editar')}Escrever à mão só neste contrato</button>`;
+    }
+    return `${ct.sid && !dis ? `<div class="lg-faixa solto">${icone('info')}<span>Pagamento escrito à mão: não acompanha Clientes.</span><button class="btn sm" data-a="ct-crono-puxar">Voltar a usar o de Clientes</button></div>` : ''}
+      <div class="grid2">${inp('valor', 'Valor total (R$)', Number(ct.valor) ? r2(ct.valor).toFixed(2).replace('.', ',') : '', { extra: 'inputmode="decimal"' })}${formas}</div>
+            <div class="ct-sub">Cronograma <small data-q="soma"></small></div><div data-q="crono">${crono}</div>
+            <button class="btn sm ghost" data-a="ct-cr-mais" ${dis}>${icone('mais')}Parcela</button>`;
+  }
+  A['ct-pag-clientes'] = async () => { if (!est.ct) return; const sid = est.ct.sid; await salvarAgora(); Sis.comercial.registrarContrato(sid); };
+  A['ct-pag-mao'] = async () => { if (!est.ct || travado()) return; est.ct.pagManual = true; est.salvo = false; await salvarAgora(); Sis.desenhar(true); };
   /** Pagamento refeito em Clientes depois do contrato: oferece trazer o valor e o cronograma novos. */
   function avisoParcelas(ct) {
     const s = ct.sid && Sis.comercial ? Sis.comercial.servico(ct.sid) : null;
     if (!s || !s.contrato || s.contrato.pendente) return '';
     const v = Sis.comercial.valorContrato(s);
     if (Math.abs(v - (Number(ct.valor) || 0)) < 0.01) return '';
-    return `<div class="lg-faixa solto">${icone('info')}<span>Em Clientes, o contrato está em <b>${brl(v)}</b>, e aqui em ${brl(Number(ct.valor) || 0)}.</span>${travado() ? '' : '<button class="btn sm" data-a="ct-crono-puxar">Trazer o valor e as parcelas</button>'}<button class="btn sm ghost" data-a="lg-servico" data-id="${esc(s.id)}">Ver o serviço</button></div>`;
+    return `<div class="lg-faixa solto">${icone('info')}<span>Em Clientes, o contrato está em <b>${brl(v)}</b>, e aqui em ${brl(Number(ct.valor) || 0)}.</span><button class="btn sm ghost" data-a="lg-servico" data-id="${esc(s.id)}">Ver o serviço</button></div>`;
   }
   A['ct-crono-puxar'] = async () => {
     const s = est.ct && Sis.comercial.servico(est.ct.sid); if (!s || travado()) return;
-    est.ct.valor = Sis.comercial.valorContrato(s); est.ct.cronograma = cronogramaDe(s); est.salvo = false; await salvarAgora();
-    ui.toast('Valor e parcelas atualizados.'); Sis.desenhar(true);
+    est.ct.pagManual = false; aplicarPagamento(est.ct); est.salvo = false; await salvarAgora();
+    ui.toast('O pagamento voltou a acompanhar Clientes.'); Sis.desenhar(true);
   };
   function statusCad(ct) {
     if (!ct.clienteId) return 'Contrato sem cliente do cadastro.';
@@ -425,6 +461,7 @@
     est.mid = null; est.mod = null;
     // contrato
     if (partes[0]) {
+      const r0 = contrato(partes[0]); if (r0 && r0.sid && est.salvo) seguirServico(r0.sid);
       const r = contrato(partes[0]);
       if (!r) { el.innerHTML = `<div class="empty">Contrato não encontrado. <a href="#/contratos">Voltar</a></div>`; return; }
       if (est.id !== r.id) { est.id = r.id; apoiar(r); est.texto = null; est.salvo = true; est.falhou = false; ungz(r.tz).then((t) => { if (est.id === r.id) { est.texto = t; Sis.desenhar(true); } }).catch((e) => { Sis.anotarErro('Texto do contrato não abriu: ' + e.message); if (est.id === r.id) { est.falhou = true; Sis.desenhar(true); } }); }
@@ -646,7 +683,7 @@
     const c = cfg().modelos; delete c[m.id]; salvarCfg({ modelos: c }); est.mod = null; location.hash = '#/contratos?aba=modelos';
   };
 
-  Sis.contratos = { oferecer, criar, contratos, contrato, doServico, documento, blocos, variaveis, modelos, ungz, sigla };
+  Sis.contratos = { seguirServico, oferecer, criar, contratos, contrato, doServico, documento, blocos, variaveis, modelos, ungz, sigla };
   Sis.modulo({
     id: 'contratos', nome: 'Contratos', desc: 'Contratos no papel timbrado', icone: 'contrato', sistema: true, render,
     buscar(t) {

@@ -87,6 +87,7 @@
     return out;
   }
   const diarioFora = () => { const D = window.RDOB; return !!(D && D.projetoFixo && D.projetoFixo() && !rdo()); };
+  const temNota = (p, nfs) => !!p.nfseId && nfs.some((n) => n.id === p.nfseId);
   /** Uma linha por módulo: o que existe (abre) ou o que falta (cria ou liga, já preenchido). */
   function linhasServico(s) {
     const l = doServico(s.id), c = doCliente(s.clienteId), out = [], aprov = s.etapa === 'aprovado';
@@ -100,20 +101,30 @@
     const pago = Sis.comercial ? (s.contrato && s.contrato.parcelas || []).reduce((t, p) => t + Sis.comercial.recebidoDe(p), 0) : 0;
     lin('contrato', 'Contrato', l.contratos.map((k) => abrir(`#/contratos/${k.id}`, `${k.codigo || 'Contrato'} · ${brl(Number(k.valor) || 0)}`, k.situacao === 'assinado' ? `Assinado em ${dataBR(k.assinadoEm)}` : 'Em elaboração')),
       l.contratos.length || !aprov ? [] : [['Gerar contrato', 'contrato']], aprov ? 'No papel timbrado, com o cliente, o valor e as parcelas.' : 'Disponível quando o serviço for contratado.');
-    // pagamentos
+    // pagamentos: as parcelas do contrato, os boletos e as notas, cada um no seu módulo
     if (aprov) {
-      const abertos = l.boletos.filter(ABERTO).length, nfs = l.notas.filter((n) => n.situacao !== 'cancelada').length, ps = (s.contrato && s.contrato.parcelas) || [];
-      lin('nota', 'Pagamentos', [abrir(`#/clientes?s=${s.id}`, `${brl(pago)} recebidos de ${brl(Sis.comercial.valorContrato(s))}`, [`${ps.filter((p) => p.pago).length} de ${pl(ps.length, 'parcela', 'parcelas')}`, abertos && pl(abertos, 'boleto em aberto', 'boletos em aberto'), nfs && pl(nfs, 'nota fiscal', 'notas fiscais')].filter(Boolean).join(' · '))], []);
+      const CB = Sis.cobranca, ps = (s.contrato && s.contrato.parcelas) || [], hoje = Sis.util.hojeISO();
+      const boletos = l.boletos.filter((b) => b.situacao !== 'CANCELADO'), nfs = l.notas.filter((n) => n.situacao !== 'cancelada');
+      const todas = ps.map((p, i) => ({ p, i })), vis = ps.length > 6 ? todas.filter((o) => o.p.pago).slice(-2).concat(todas.filter((o) => !o.p.pago).slice(0, 3)) : todas;
+      const prox = todas.find((o) => !o.p.pago);
+      const sit = (p) => (p.pago ? `Recebida em ${dataBR(p.dataPago)}` : p.venc ? `${p.venc < hoje ? 'Venceu' : 'Vence'} em ${dataBR(p.venc)}` : 'Sem data de vencimento');
+      lin('check', 'Parcelas', [abrir(`#/clientes?s=${s.id}`, `${brl(pago)} recebidos de ${brl(Sis.comercial.valorContrato(s))}`, `${ps.filter((p) => p.pago).length} de ${pl(ps.length, 'parcela paga', 'parcelas pagas')}${vis.length < ps.length ? ', veja todas em Clientes' : ''}`),
+        ...vis.map(({ p, i }) => ({ parc: i, rot: `${p.desc} · ${brl(p.pago ? Sis.comercial.recebidoDe(p) : p.valor)}`, sub: sit(p), pago: p.pago }))], []);
+      if (CB) {
+        lin('boleto', 'Boletos', boletos.map((b) => abrir('#/cobranca?aba=boletos&f=todos', `${brl(b.valor)} · vence ${dataBR(b.vencimento)}`, CB.sitBoleto(b).rot, { boleto: b.id })), prox ? [['Emitir boleto', 'boleto-emitir']] : [], prox ? `Para a próxima parcela em aberto: ${prox.p.desc}.` : 'Todas as parcelas já foram recebidas.');
+        lin('nota', 'Notas fiscais', nfs.map((n) => abrir('#/cobranca?aba=notas', `NF ${n.numero || ''} · ${brl(n.valor)}`, n.emitidaEm ? `Emitida em ${dataBR(String(n.emitidaEm).slice(0, 10))}` : '', { nota: n.id })), todas.some((o) => !temNota(o.p, nfs)) ? [['Emitir nota', 'nota-emitir']] : [], 'Já vai com o cliente, o serviço e o valor da parcela.');
+      }
     }
-    // obra (custos e receitas)
+    // custos, receitas e diário são só de obra (ou do que já foi ligado antes)
+    const obra = Sis.comercial.ehObra(s);
     const obrasLivres = c.obras.filter((o) => !o.servicoId);
-    lin('obras', 'Obra: custos e receitas', l.obras.map((o) => abrir(`#/obras/${o.id}/painel`, nomeObra(o), { em_andamento: 'Em andamento', a_iniciar: 'A iniciar', concluida: 'Concluída' }[o.status] || '', { tirar: ['obra', o.id] })),
+    if (obra || l.obras.length) lin('obras', 'Obra: custos e receitas', l.obras.map((o) => abrir(`#/obras/${o.id}/painel`, nomeObra(o), { em_andamento: 'Em andamento', a_iniciar: 'A iniciar', concluida: 'Concluída' }[o.status] || '', { tirar: ['obra', o.id] })),
       l.obras.length ? [] : [['Criar a obra', 'obra-criar'], ...(obrasLivres.length ? [['Ligar uma que já existe', 'obra-ligar']] : [])], 'As etapas vêm do orçamento e as receitas, das parcelas do contrato.');
     // diário, fiscalização e Área do cliente (projeto do Diário)
-    if (diarioFora()) lin('rdo', 'Diário, Área do cliente e Fiscalização', [], [['Conectar', 'conectar']], 'O Diário de obra não está conectado neste aparelho.');
+    if (diarioFora()) lin(obra ? 'rdo' : 'pasta', obra ? 'Diário, Área do cliente e Fiscalização' : 'Área do cliente', [], [['Conectar', 'conectar']], 'A conta do Diário não está conectada neste aparelho.');
     else if (rdo()) {
       const dl = c.diarios.filter((o) => !o.servicoId);
-      lin('rdo', 'Diário de obra', l.diarios.map((o) => abrir(`#/rdo/${o.id}`, nomeObra(o), o.situacao === 'concluida' ? 'Concluída' : 'Em andamento', { tirar: ['diario', o.id] })),
+      if (obra || l.diarios.length) lin('rdo', 'Diário de obra', l.diarios.map((o) => abrir(`#/rdo/${o.id}`, nomeObra(o), o.situacao === 'concluida' ? 'Concluída' : 'Em andamento', { tirar: ['diario', o.id] })),
         l.diarios.length ? [] : [['Criar no Diário', 'diario-criar'], ...(dl.length ? [['Ligar uma que já existe', 'diario-ligar']] : [])], 'Com o contratante, o endereço e os serviços do orçamento.');
       if (l.fiscal.length || /fiscaliza/i.test(s.tipo || '')) {
         const fl = c.fiscal.filter((o) => !o.servicoId);
@@ -132,9 +143,14 @@
     ui.abrirModal({
       titulo: s.tipo || 'Serviço', sub: esc(clientes.rotulo(s.clienteId) || 'Cliente'), largo: true,
       corpo: `<ul class="lg-lista">${ls.map((x) => `<li class="${x.feitos.length ? '' : 'falta'}"><span class="lg-ic">${icone(x.ic)}</span><div class="lg-t"><b>${esc(x.nome)}</b>
-          ${x.feitos.map((f) => `<div class="lg-f"><a href="${esc(f.rota)}" data-lgf>${esc(f.rot)}${f.sub ? `<small>${esc(f.sub)}</small>` : ''}</a>${f.tirar ? `<button class="btn icon sm" data-lgx="${esc(f.tirar.join('|'))}" title="Desligar deste serviço" aria-label="Desligar">${icone('fechar')}</button>` : ''}</div>`).join('') || `<small>${esc(x.dica || 'Ainda não existe.')}</small>`}</div>
-          ${x.acoes.length ? `<div class="lg-ac">${x.acoes.map(([r, a]) => `<button class="btn sm" data-lga="${a}">${esc(r)}</button>`).join('')}</div>` : ''}</li>`).join('')}</ul>`,
+          ${x.feitos.map((f) => (f.parc != null ? `<div class="lg-f lg-p ${f.pago ? 'pago' : ''}"><button type="button" data-lgp="${f.parc}">${esc(f.rot)}<small>${esc(f.sub)}</small></button></div>` : `<div class="lg-f"><a href="${esc(f.rota)}" data-lgf ${f.boleto ? `data-lgb="${esc(f.boleto)}"` : ''} ${f.nota ? `data-lgn="${esc(f.nota)}"` : ''}>${esc(f.rot)}${f.sub ? `<small>${esc(f.sub)}</small>` : ''}</a>${f.tirar ? `<button class="btn icon sm" data-lgx="${esc(f.tirar.join('|'))}" title="Desligar deste serviço" aria-label="Desligar">${icone('fechar')}</button>` : ''}</div>`)).join('') || `<small>${esc(x.dica || 'Ainda não existe.')}</small>`}</div>
+          ${x.acoes.length ? `<div class="lg-ac">${x.acoes.map(([r, a]) => `<button class="btn sm" data-lga="${a}">${esc(r)}</button>`).join('')}</div>` : ''}</li>`).join('')}</ul>
+        ${doServico(sid).obras.length || doServico(sid).diarios.length ? '' : Sis.comercial.naturezaHtml(s)}`,
       aoAbrir: (el, m) => el.addEventListener('click', async (e) => {
+        const lb = e.target.closest('[data-lgb]'), ln = e.target.closest('[data-lgn]'), lp = e.target.closest('[data-lgp]');
+        if (lb || ln) { e.preventDefault(); m.fechar(); A[lb ? 'cb-p-verb' : 'cb-p-vern']({ dataset: { id: lb ? lb.dataset.lgb : ln.dataset.lgn } }); return; }
+        if (lp) { m.fechar(); Sis.comercial.abrirParcela(sid, +lp.dataset.lgp); return; }
+        const nat = e.target.closest('[data-a="cl-natureza"]'); if (nat) { e.preventDefault(); e.stopPropagation(); m.fechar(); Sis.comercial.alterar(sid, { natureza: nat.dataset.n }); modalServico(sid); return; }
         if (e.target.closest('[data-lgf]')) { m.fechar(); return; }
         const x = e.target.closest('[data-lgx]'), a = e.target.closest('[data-lga]');
         if (x) { const [tipo, id] = x.dataset.lgx.split('|'); desligar(tipo, id); m.fechar(); modalServico(sid); return; }
@@ -169,6 +185,10 @@
     if (acao === 'orc-criar') Sis.orcamentos.criarPara(sid);
     if (acao === 'orc-ligar') escolherParaLigar(sid, 'Ligar um orçamento', Sis.orcamentos.soltosDe(s.clienteId).map((o) => ({ id: o.id, rot: `${o.codigo ? o.codigo + ' · ' : ''}${brl(o.total)}`, sub: `${o.titulo} · ${o.rot}` })), (id) => Sis.orcamentos.ligar(id, sid));
     if (acao === 'contrato') Sis.contratos.oferecer(sid, { direto: true });
+    if (acao === 'boleto-emitir' || acao === 'nota-emitir') {
+      const ps = (s.contrato && s.contrato.parcelas) || [], nfs = doServico(sid).notas.filter((n) => n.situacao !== 'cancelada'), i = acao === 'boleto-emitir' ? ps.findIndex((p) => !p.pago) : ps.findIndex((p) => !temNota(p, nfs));
+      if (i >= 0) A[acao === 'boleto-emitir' ? 'cb-p-boleto' : 'cb-p-nota']({ dataset: { sid, i: String(i) } });
+    }
     if (acao === 'obra-criar') Sis.obras.novaDoServico(sid);
     if (acao === 'obra-ligar') escolherParaLigar(sid, 'Ligar uma obra', c.obras.filter((o) => !o.servicoId).map((o) => ({ id: o.id, rot: nomeObra(o), sub: 'Custos e receitas' })), (id) => gravarObra(id, { servicoId: sid }));
     if (acao === 'diario-criar') Sis.rdoObra.novaDoServico(sid);
