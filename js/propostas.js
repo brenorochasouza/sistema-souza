@@ -30,7 +30,8 @@
       pagamentos: [{ forma: 'parcelado', n: 4 }, { forma: 'entrada', pct: 50 }],
       blocos: [
         ['Sobre o serviço', `Inspeção predial total e emissão de laudo técnico, baseado na NBR 16747/2020 e Lei de inspeção predial 5.907, com mapeamento das manifestações patológicas, utilizando câmera profissional, apresentando relatório fotográfico, diagnóstico, e orientações técnicas acerca dos serviços de manutenção.
-Registrar, documentar e avaliar as condições aparentes de conservação das áreas comuns, seus sistemas construtivos e as suas instalações funcionais, permitindo a implantação adequada dos planos de manutenção predial, bem como o fornecimento das orientações técnicas para as anomalias detectadas.`],
+Registrar, documentar e avaliar as condições aparentes de conservação das áreas comuns, seus sistemas construtivos e as suas instalações funcionais, permitindo a implantação adequada dos planos de manutenção predial, bem como o fornecimento das orientações técnicas para as anomalias detectadas.
+Acesso à Lei de Inspeção Predial: https://leis.org/municipais/ba/salvador/lei/decreto/2001/13251/decreto-n-13251-2001-dispoe-sobre-a-regulamentacao-da-lei-n%C2%BA-5907-de-23-de-janeiro-de-2001-e-da-outras-providencias`],
         ['O que tem em nosso laudo?', `- Descrição da Edificação
 - Check List das documentações
 - Itemização das Manifestações Patológicas
@@ -427,8 +428,9 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
       for (let y = 0; y < 34; y++) {
         const k2 = k * 0.955;
         for (let x = 0; x < n; x++) {
-          const m = (x * 31 + y * 17 + x * y * 7 + lado * 5) % 23, luz = lado ? 26 + (m % 9) * 3 : 52 + (m % 11) * 5;
-          const c = m === 4 ? 'rgb(196,150,118)' : `rgb(${luz},${luz + 1},${luz + 6})`;
+          // vidro: reflexo do céu em faixa diagonal, com variação pequena entre os panos
+          const m = (x * 31 + y * 17 + x * y * 7 + lado * 5) % 23, d = (x / n) * 9 - y * 0.62 + (lado ? 7 : 3.5), brilho = Math.exp(-d * d / 14);
+          const luz = Math.round((lado ? 30 + 34 * brilho : 58 + 92 * brilho) + (m % 7) * (lado ? 1.6 : 2.6)), c = `rgb(${luz},${luz + 4},${luz + 10})`;
           s += `<path d="M${pt(F, (x + 0.06) / n, k * 0.996)}L${pt(F, (x + 0.94) / n, k * 0.996)}L${pt(F, (x + 0.94) / n, k2 * 1.012)}L${pt(F, (x + 0.06) / n, k2 * 1.012)}Z" fill="${c}"/>`;
         }
         k = k2;
@@ -436,7 +438,7 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
     });
     return s;
   })();
-  const fachada = (cls) => `<svg class="${cls}" viewBox="0 0 794 1123" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="794" height="1123" fill="#1a1a1e"/>${/claro/.test(cls) ? TORRE.replace(/rgb\(196,150,118\)/g, '#55565c') : TORRE}</svg>`;
+  const fachada = (cls) => `<svg class="${cls}" viewBox="0 0 794 1123" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="794" height="1123" fill="#15171b"/>${TORRE}</svg>`;
   const foto = (id) => { const r = id && store.get(T, id); return r && r.tipo === 'proposta-foto' && !r.excluido ? r.dados.img : ''; };
   const logo = () => `<img src="img/logo.png?v=${Sis.VERSAO}" alt="Souza Engenharia">`;
 
@@ -445,14 +447,16 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
     const dado = (k, v) => (v ? `<div><small>${k}</small><span>${esc(v)}</span></div>` : '');
     return `<section class="pp-pag pp-capa">${f ? `<img class="pp-fundo" src="${esc(f)}" alt="">` : fachada('pp-fundo')}<div class="pp-veu"></div>
       <div class="pp-logo">${logo()}</div>
-      <div class="pp-tit"><small>Proposta comercial</small><h1>${esc(p.servico || 'Serviço')}</h1><p>${esc(cli || 'Cliente')}</p></div>
-      <div class="pp-dados">${dado('Proposta', o.codigo)}${dado('Data', Sis.util.dataBR(o.data))}${dado('Validade', nn(o.validade) ? `${o.validade} dias` : '')}${dado('Responsável', P0(o))}</div></section>`;
+      <div class="pp-base"><div class="pp-tit"><small>Proposta comercial</small><h1>${esc(p.servico || 'Serviço')}</h1><p>${esc(cli || 'Cliente')}</p></div>
+      <div class="pp-dados">${dado('Proposta', o.codigo)}${dado('Data', Sis.util.dataBR(o.data))}${dado('Validade', nn(o.validade) ? `${o.validade} dias` : '')}${dado('Responsável', P0(o))}</div></div></section>`;
   }
   /** Primeiro profissional da proposta, para a capa. */
   function P0(o) { const c = config(), x = c.profissionais.find((y) => y.id === o.proposta.profissionais[0]); return x ? x.nome.replace(/^Engenheir[oa]\s+/i, 'Eng. ') : ''; }
+  /** Linha que termina com um endereço vira QR code, que também abre com um toque no PDF. */
+  const qrLinha = (l) => { const u = l.match(/https:\/\/\S+$/)[0]; return `<div class="pp-qr pp-qrl"><a href="${esc(u)}" data-qr="${esc(u)}"></a><p><b>${esc(l.slice(0, -u.length).trim())}</b>Aponte a câmera ou toque no código.</p></div>`; };
   /** Texto do bloco em pedaços que podem mudar de página. */
   const linhas = (t) => String(t || '').split('\n').map((l) => l.trim()).filter(Boolean)
-    .map((l) => (/^[-•]\s*/.test(l) ? `<div class="pp-li">${esc(l.replace(/^[-•]\s*/, ''))}</div>` : /^#\s*/.test(l) ? `<h4 class="pp-h4">${esc(l.replace(/^#\s*/, ''))}</h4>` : `<p class="pp-p">${esc(l)}</p>`));
+    .map((l) => (/^[^-#].*https:\/\/\S+$/.test(l) ? qrLinha(l) : /^[-•]\s*/.test(l) ? `<div class="pp-li">${esc(l.replace(/^[-•]\s*/, ''))}</div>` : /^#\s*/.test(l) ? `<h4 class="pp-h4">${esc(l.replace(/^#\s*/, ''))}</h4>` : `<p class="pp-p">${esc(l)}</p>`));
   const tit = (t) => `<h2 class="pp-h">${esc(t)}</h2>`;
 
   function investimento(o) {
@@ -495,13 +499,13 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
     const c = config(), qr = o.proposta.certidoes && c.certidoes ? `<div class="pp-qr"><div data-qr="${esc(c.certidoes)}"></div><p><b>Certidões da empresa</b>Aponte a câmera para abrir as certidões da Souza Engenharia.</p></div>` : '';
     return `<section class="pp-pag pp-fim">${fachada('pp-fundo pp-claro')}<div class="pp-topo">${logo()}</div>
       <div class="pp-obr">Muito<b>Obrigado</b></div>${c.fecho ? `<p class="pp-p">${esc(c.fecho)}</p>` : ''}
-      <div class="pp-cont"><b>Para contato</b>${[['WhatsApp', e.telefone], ['E-mail', e.email], ['Site', e.site], ['Instagram', c.instagram]].filter((x) => x[1]).map(([k, v]) => `<span>${k}: ${esc(v)}</span>`).join('')}</div>${qr}<i class="pp-canto"></i></section>`;
+      <div class="pp-cont"><b>Para contato</b>${[['WhatsApp', e.telefone], ['E-mail', e.email], ['Site', e.site], ['Instagram', c.instagram]].filter((x) => x[1]).map(([k, v]) => `<span>${k}: ${esc(v)}</span>`).join('')}</div>${qr}</section>`;
   }
   /** Monta as páginas dentro de `raiz`, que precisa estar visível para medir. */
   function montar(raiz, o, empresa) {
     const cli = Sis.clientes.nome(o.clienteId);
     raiz.innerHTML = capa(o, cli);
-    const abrir = () => { raiz.insertAdjacentHTML('beforeend', `<section class="pp-pag">${fachada('pp-fundo pp-claro')}<div class="pp-topo">${logo()}</div><div class="pp-c"></div><i class="pp-canto"></i></section>`); return raiz.lastElementChild.querySelector('.pp-c'); };
+    const abrir = () => { raiz.insertAdjacentHTML('beforeend', `<section class="pp-pag">${fachada('pp-fundo pp-claro')}<div class="pp-topo">${logo()}</div><div class="pp-c"></div></section>`); return raiz.lastElementChild.querySelector('.pp-c'); };
     const cheio = (c) => c.scrollHeight > c.clientHeight + 1;
     partes(o).forEach((ps) => {
       let c = abrir();
@@ -606,7 +610,7 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
         ${card('Investimento', 'O valor fechado vai para Clientes. Mensalidade e opcional aparecem à parte.', `<div id="pr-itens">${htmlItens(p)}</div>`)}
         ${card('Pagamento e prazo', 'Coloque quantas opções quiser. As parcelas e o desconto à vista são calculados pelo valor.', `<div id="pr-pags">${htmlPags(p)}</div><div class="grid2 pr-prazo">
           <label class="f"><span>O saldo é pago</span><input class="inp" data-pp="marco" value="${esc(p.marco)}"></label><label class="f"><span>Prazo de entrega</span><input class="inp" data-pp="prazo" value="${esc(p.prazo)}"></label></div><div class="pr-mudou" data-mudou="pag" hidden><span></span><button type="button" class="btn sm" data-a="pr-padrao" data-o="pag">Manter para os próximos</button></div>`)}
-        ${card('Textos do serviço', 'Comece a linha com "-" para fazer um item e com "#" para um subtítulo.', `<div id="pr-blocos">${htmlBlocos(p)}</div><div class="pr-mudou" data-mudou="txt" hidden><span></span><button type="button" class="btn sm" data-a="pr-padrao" data-o="txt">Manter para os próximos</button></div>`)}
+        ${card('Textos do serviço', 'Comece a linha com "-" para fazer um item e com "#" para um subtítulo. Linha que termina com um link vira QR code.', `<div id="pr-blocos">${htmlBlocos(p)}</div><div class="pr-mudou" data-mudou="txt" hidden><span></span><button type="button" class="btn sm" data-a="pr-padrao" data-o="txt">Manter para os próximos</button></div>`)}
         ${card('Páginas e fotos', '', `<div id="pr-paginas">${htmlPaginas(p)}</div>`)}
       </div><div class="pr-ver"><div class="pr-folhas" id="pr-folhas"><div class="pp-doc"></div></div></div></div>`;
     ligar(el);
@@ -631,7 +635,7 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
   const fontes = () => Promise.all(['400', '600', '700'].map((w) => document.fonts.load(`${w} 20px Barlow`).catch(() => {})));
   let _qr = null;
   const qrLib = () => (window.qrcode ? Promise.resolve() : _qr || (_qr = new Promise((ok) => { const s = document.createElement('script'); s.src = 'js/lib/qrcode-1.4.4.js'; s.onload = ok; s.onerror = () => { _qr = null; ok(); }; document.head.appendChild(s); })));
-  const preparar = (p) => Promise.all([fontes(), p.certidoes && config().certidoes ? qrLib() : null]);
+  const preparar = (p) => Promise.all([fontes(), (p.certidoes && config().certidoes) || p.blocos.some((b) => /https:\/\//.test(b.texto || '')) ? qrLib() : null]);
   async function previa() {
     clearTimeout(tempo);
     const cx = raiz && $('#pr-folhas', raiz); if (!cx || !cx.clientWidth) return;
@@ -702,6 +706,8 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
     if (raiz.isConnected) { paginas(); depois(); }
   }
 
+  /** Proposta criada antes de haver apresentação: marca o que o tipo traz por padrão. */
+  function completar(p) { if (p.profissionais.length) return; const n = nova(p.tipo); p.profissionais = n.profissionais; p.certidoes = n.certidoes; if (!p.refs.length) p.refs = n.refs; }
   A['pr-criar'] = () => { P.orc().proposta = nova($('#pr-tipo0', raiz).value); P.salvar(); Sis.desenhar(true); };
   A['pr-ver'] = (b) => { verCel = !!b.dataset.v; $('.pr-grade', raiz).classList.toggle('ver', verCel); $$('.pr-seg button', raiz).forEach((x) => x.classList.toggle('on', x === b)); previa(); };
   A['pr-mais'] = (b) => { const l = b.dataset.l; pr()[l].push(l === 'blocos' ? { id: rid(), titulo: '', texto: '' } : l === 'itens' ? { id: rid(), desc: '', forma: 'unico', valor: null, de: null } : { id: rid(), forma: pr().pagamentos.some((g) => g.forma === 'avista') ? 'parcelado' : 'avista', pct: 50, n: 4, desc: null, valor: null, texto: '' }); repintar(l); depois(); };
@@ -727,6 +733,16 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
       } }],
     });
   };
+  /** Carrega um arquivo pronto com apresentação, foto, logos e referências. Devolve quantas imagens entraram. */
+  async function importar(f) {
+    let j = null; try { j = JSON.parse(await f.text()); } catch (e) { /* avisado abaixo */ }
+    const l = j && j.arquivo === 'souza-propostas' && Array.isArray(j.registros) ? j.registros : [];
+    const cfg = l.find((r) => r.id === ID_CFG && r.tipo === 'config-proposta' && r.dados && Array.isArray(r.dados.profissionais));
+    const fs = l.filter((r) => r.tipo === 'proposta-foto' && /^[\w-]{1,60}$/.test(r.id) && r.dados && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(r.dados.img));
+    if (!cfg || fs.length + 1 !== l.length) throw new Error('Este arquivo não é o de apresentação das propostas.');
+    fs.forEach((r) => store.salvar(T, r.id, 'proposta-foto', { img: r.dados.img, criadoEm: new Date().toISOString() }));
+    salvarConfig(Object.assign(copia(CFG), cfg.dados)); return fs.length;
+  }
   /** Apresentação, certidões e referências: valem para todas as propostas. */
   A['pr-config'] = () => {
     const c = config(); while (c.profissionais.length < 2) c.profissionais.push({ id: rid(), nome: '', texto: '' });
@@ -740,15 +756,20 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
     const mudados = Object.keys(c.tipos).filter((k) => TIPOS[k]);
     ui.abrirModal({
       titulo: 'Apresentação e referências', sub: 'Valem para todas as propostas, inclusive as já feitas.', largo: true,
-      corpo: `${c.profissionais.map((x, i) => `<div class="pr-cf"><span class="secao-form">Profissional ${i + 1}</span><label class="f"><span>Nome</span><input class="inp" data-cp="${i}" data-k="nome" value="${esc(x.nome)}"></label><label class="f"><span>Apresentação</span><textarea class="inp" rows="5" data-cp="${i}" data-k="texto">${esc(x.texto)}</textarea></label><div data-ip="${i}">${imgsPro(i)}</div></div>`).join('')}
+      corpo: `${c.profissionais.some((x) => x.nome) ? '' : `<div class="pr-cf"><span class="secao-form">Começar com tudo pronto</span><p class="small muted">Escolha o arquivo de apresentação que você recebeu. Foto, textos, logos e referências entram de uma vez.</p><div class="actions"><label class="btn sm primary">Carregar arquivo<input type="file" accept=".json,application/json" data-q="arq" hidden></label></div></div>`}${c.profissionais.map((x, i) => `<div class="pr-cf"><span class="secao-form">Profissional ${i + 1}</span><label class="f"><span>Nome</span><input class="inp" data-cp="${i}" data-k="nome" value="${esc(x.nome)}"></label><label class="f"><span>Apresentação</span><textarea class="inp" rows="5" data-cp="${i}" data-k="texto">${esc(x.texto)}</textarea></label><div data-ip="${i}">${imgsPro(i)}</div></div>`).join('')}
         <div class="pr-cf"><span class="secao-form">Logos dos principais clientes</span><p class="small muted">Saem numa página própria, 15 por página, nesta ordem.</p><div data-q="logos">${htmlLogos()}</div></div>
         <div class="pr-cf"><span class="secao-form">Serviços já executados, um por linha</span>${GRUPOS.map(([k, n]) => `<label class="f"><span>${n}</span><textarea class="inp" rows="4" data-cr="${k}">${esc(c.referencias[k] || '')}</textarea></label>`).join('')}<p class="small muted">Comece a linha com "#" para separar por bairro.</p></div>
         <div class="pr-cf"><span class="secao-form">Página final e capa</span><div class="grid2"><label class="f"><span>Link das certidões (vira QR code)</span><input class="inp" type="url" data-cc="certidoes" value="${esc(c.certidoes)}" placeholder="https://"></label><label class="f"><span>Instagram</span><input class="inp" data-cc="instagram" value="${esc(c.instagram)}" placeholder="@"></label></div>
         <label class="f"><span>Mensagem final</span><textarea class="inp" rows="3" data-cc="fecho">${esc(c.fecho)}</textarea></label>
         <div class="actions"><label class="btn sm">Foto padrão da capa<input type="file" accept="image/*" data-q="capa" hidden></label><span class="small muted" data-q="capa-st">${foto(capaFoto) ? 'Há uma foto padrão.' : 'Usa o desenho de fachada.'}</span><button type="button" class="btn sm ghost" data-q="capa-x">Usar o desenho</button></div></div>
         ${mudados.length ? `<div class="pr-cf"><span class="secao-form">Textos padrão que você alterou</span>${mudados.map((k) => `<label class="chk"><input type="checkbox" data-ct="${k}" checked> <span>${esc(TIPOS[k].nome)}</span></label>`).join('')}<p class="small muted">Desmarque para voltar ao texto original.</p></div>` : ''}`,
-      aoAbrir: (m) => {
-        const st = $('[data-q=capa-st]', m);
+      aoAbrir: (m, jan) => {
+        const st = $('[data-q=capa-st]', m), arq = $('[data-q=arq]', m);
+        if (arq) arq.addEventListener('change', async () => {
+          const f = arq.files[0]; if (!f) return;
+          try { const n = await importar(f); jan.fechar(); ui.toast(`Apresentação carregada, com ${n} imagens.`); if (raiz && raiz.isConnected && P && P.orc() && pr()) { completar(pr()); P.salvar(); editor(raiz, P); P.cliente(); } } catch (e) { ui.toast(e.message, 'erro'); }
+          arq.value = '';
+        });
         const pinta = (a) => { if (a === 'logos') $('[data-q=logos]', m).innerHTML = htmlLogos(); else { const i = +a.slice(-1); $(`[data-ip="${i}"]`, m).innerHTML = imgsPro(i); } };
         m.addEventListener('input', (ev) => { const i = ev.target.dataset.lg; if (i !== undefined) c.logos[+i].nome = ev.target.value; });
         m.addEventListener('change', async (ev) => {
