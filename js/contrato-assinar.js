@@ -57,13 +57,16 @@
 
   /** Leva para o contrato o que aconteceu no servidor. Devolve true se algum contrato mudou. */
   async function aplicar(envios) {
-    let mudou = false;
+    let mudou = false; const ultimo = new Map(); // o pedido mais recente de cada contrato (a lista vem do mais novo para o mais antigo)
+    envios.forEach((e) => { if (!e.teste && !ultimo.has(e.contrato)) ultimo.set(e.contrato, e.id); });
     for (const e of envios.slice().reverse()) {
       if (e.teste) continue;
       const ct = C.contrato(e.contrato); if (!ct) continue;
       const meu = ct.coleta && ct.coleta.envio === e.id, link = (e.drive && e.drive.url) || '';
       let m = null;
-      if (e.situacao === 'concluido' && meu) m = { situacao: 'assinado', assinadoEm: isoData(new Date(e.assinado_em)), coleta: null, envioPortal: e.id, linkAssinado: link };
+      // a trava pode não ter sido gravada (janela fechada na hora): vale o pedido mais recente. Reaberto de propósito já tem envioPortal
+      const solto = !ct.coleta && ct.situacao !== 'assinado' && ct.envioPortal !== e.id && ultimo.get(ct.id) === e.id;
+      if (e.situacao === 'concluido' && (meu || solto)) m = { situacao: 'assinado', assinadoEm: isoData(new Date(e.assinado_em)), coleta: null, envioPortal: e.id, linkAssinado: link };
       else if (e.situacao === 'concluido' && ct.envioPortal === e.id && link && !ct.linkAssinado) m = { linkAssinado: link };
       else if (e.situacao === 'cancelado' && meu) m = { coleta: null };
       else if ((e.situacao === 'aberto' || e.situacao === 'assinado') && !meu && ct.situacao !== 'assinado') m = { coleta: { envio: e.id, em: e.criado_em } }; // enviado em outro aparelho
@@ -89,7 +92,7 @@
   /** Lista de contratos: confere os que esperam assinatura (no máximo a cada 3 min). */
   async function conferir() {
     if (!pronto() || !navigator.onLine || Date.now() - E.geral < 180000) return;
-    if (!C.contratos().some((c) => c.coleta || (c.envioPortal && !c.linkAssinado))) return;
+    if (!C.contratos().some((c) => c.situacao !== 'assinado' || (c.envioPortal && !c.linkAssinado))) return;
     E.geral = Date.now();
     try { if (await aplicar((await chamar('lista')).envios)) Sis.desenhar(true); } catch { /* tenta na próxima */ }
   }
