@@ -340,20 +340,20 @@
           linha: r.linha || '', pix: r.pix || '', emitidoEm: new Date().toISOString(), ref: refOk, multa: corpo.multa, juros: corpo.juros });
         mm.fechar();
         Sis.desenhar(true);
-        modalBoletoPronto(id);
+        modalBoletoPronto(id, true);
       } }],
     });
     return m;
   }
 
-  function modalBoletoPronto(id) {
+  function modalBoletoPronto(id, novo = false) {
     const b = boleto(id); if (!b) return;
     ui.abrirModal({
-      titulo: 'Boleto emitido', sub: `${brl(b.valor)} · vence ${dataBR(b.vencimento)}`,
+      titulo: novo ? 'Boleto emitido' : 'Boleto', sub: `${brl(b.valor)} · vence ${dataBR(b.vencimento)}`,
       corpo: `${b.linha ? `<label class="f"><span>Linha digitável</span><input class="inp cb-cod" readonly value="${esc(linhaFmt(b.linha))}"></label>` : '<p class="small">O banco ainda está registrando. A linha digitável aparece em instantes na lista de boletos.</p>'}
         ${b.pix ? `<div class="cb-pix"><div class="cb-qr" data-q="qr"></div><label class="f"><span>Pix copia e cola</span><textarea class="inp cb-cod" rows="3" readonly>${esc(b.pix)}</textarea></label></div>` : ''}`,
       aoAbrir: (el) => { if (b.pix && window.Fiscal) window.Fiscal.qrSvg(b.pix).then((s) => { const q = $('[data-q=qr]', el); if (q) q.innerHTML = s; }).catch(() => {}); },
-      botoes: [{ rot: 'Fechar' }, { rot: 'PDF do banco', icone: 'baixar', acao: () => baixarPdf(id) }, { rot: 'Boleto Souza', icone: 'imprimir', acao: () => imprimirBoleto(id) }, { rot: 'Enviar pelo WhatsApp', classe: 'primary', icone: 'compartilhar', acao: () => window.open(whatsBoleto(b), '_blank', 'noopener') }],
+      botoes: [...(abertoB(b) ? [{ rot: 'Cancelar boleto', classe: 'danger', esq: true, acao: async (m) => { m.fechar(); await cancelarBoleto(id); } }] : []), { rot: 'Fechar' }, { rot: 'PDF do banco', icone: 'baixar', acao: () => baixarPdf(id) }, { rot: 'Boleto Souza', icone: 'imprimir', acao: () => imprimirBoleto(id) }, { rot: 'Enviar pelo WhatsApp', classe: 'primary', icone: 'compartilhar', acao: () => window.open(whatsBoleto(b), '_blank', 'noopener') }],
     });
   }
   const linhaFmt = (l) => { const d = dig(l); return d.length === 47 ? `${d.slice(0, 5)}.${d.slice(5, 10)} ${d.slice(10, 15)}.${d.slice(15, 21)} ${d.slice(21, 26)}.${d.slice(26, 32)} ${d.slice(32, 33)} ${d.slice(33)}` : l; };
@@ -448,24 +448,68 @@
       baixar(b64Bytes(r.pdf), `Boleto ${b.pagador && b.pagador.nome ? b.pagador.nome + ' ' : ''}${dataBR(b.vencimento).replace(/\//g, '-')}.pdf`, 'application/pdf');
     } catch (e) { ui.alerta({ titulo: 'Não deu para baixar o PDF', msg: e.message }); }
   }
-  /** Cancela no banco. Devolve true se cancelou. */
-  async function cancelarBoleto(id, { perguntar = true } = {}) {
-    const b = boleto(id); if (!b) return false;
-    if (perguntar && !(await ui.confirmar({ titulo: 'Cancelar o boleto?', msg: `${b.pagador ? b.pagador.nome + ', ' : ''}${brl(b.valor)}, vence ${dataBR(b.vencimento)}. O banco baixa o boleto e o Pix; quem tentar pagar não consegue.`, ok: 'Cancelar boleto', perigo: true }))) return false;
+  /** Boleto que o banco confirmou como pago: grava e dá baixa na parcela dele. */
+  function registrarPago(b) {
+    salvarBoleto(b);
+    const p = b.ref && parcelaDe(b.ref.sid, b.ref.pid);
+    if (p && !p.p.pago && Sis.comercial) Sis.comercial.marcarParcela(p.s.id, p.i, true, { data: b.dataSituacao || hojeISO(), valor: b.valorRecebido || b.valor });
+  }
+  const MOTIVOS = ['Emitido por engano', 'Não é mais necessário', 'Valor ou vencimento errado', 'Cliente pagou de outra forma'];
+  /** Pergunta o motivo. Devolve o texto, ou null se desistiu. */
+  const pedirMotivo = (b) => new Promise((res) => {
+    const x = b.ref && parcelaDe(b.ref.sid, b.ref.pid), n = [b.nfseId, x && x.p.nfseId].map((k) => k && nota(k)).find((k) => k && k.situacao !== 'cancelada' && k.ambiente === 'producao');
+    ui.abrirModal({
+      titulo: 'Cancelar o boleto?', sub: `${esc((b.pagador && b.pagador.nome) || clientes.nome(b.clienteId) || '')} · ${brl(b.valor)} · vence ${dataBR(b.vencimento)}`,
+      corpo: `<label class="f"><span>Motivo</span><select class="inp" name="motivo">${MOTIVOS.map((m) => `<option>${esc(m)}</option>`).join('')}</select></label>
+        <p class="small">O banco baixa o boleto e o Pix, e ninguém mais consegue pagar por eles. Não dá para desfazer.${x && !x.p.pago ? ' A parcela continua a receber e fica livre para outro boleto.' : ''}</p>
+        ${n ? `<p class="small aviso-campo">A nota fiscal nº ${esc(n.numero)} não é cancelada junto. Se ela também foi engano, cancele em Notas fiscais.</p>` : ''}`,
+      botoes: [{ rot: 'Voltar' }, { rot: 'Cancelar boleto', classe: 'danger', acao: (m) => { const v = $('[name=motivo]', m.el).value; m.fechar(); res(v); } }],
+      aoCancelar: () => res(null),
+    });
+  });
+  /** Cancela no banco e confere o resultado lá mesmo. Devolve true se cancelou (ou se o banco já tinha encerrado o boleto). */
+  const _cancelando = new Set();
+  async function cancelarBoleto(id, { perguntar = true, motivo = 'Cancelado pelo emissor' } = {}) {
+    let b = boleto(id); if (!b || _cancelando.has(id)) return false;
+    if (perguntar) { motivo = await pedirMotivo(b); if (!motivo) return false; }
+    _cancelando.add(id);
+    ui.toast('Cancelando no banco...');
     try {
-      const r = await chamar('boleto.cancelar', { codigo: b.codigo, motivo: 'Cancelado pelo emissor' });
-      if (!r.ok) throw new Error((r.erros || []).join(' '));
-      salvarBoleto(Object.assign(b, { situacao: 'CANCELADO', dataSituacao: hojeISO() }));
-      if (b.ref) { const x = parcelaDe(b.ref.sid, b.ref.pid); if (x && x.p.boletoId === id) ligarParcela(x.s.id, x.i, { boletoId: '' }); }
-      ui.toast('Boleto cancelado.'); Sis.desenhar(true);
+      let aceito = false, erro = '', sit = null;
+      try { const r = await chamar('boleto.cancelar', { codigo: b.codigo, motivo }); aceito = !!(r && r.ok); if (!aceito) erro = ((r && r.erros) || []).join(' '); }
+      catch (e) { erro = e.message; }
+      // a resposta pode se perder no caminho e o cliente pode ter pago neste minuto: quem diz como ficou é o banco
+      for (let k = 0; k < (aceito ? 3 : 1); k++) {
+        if (k) await new Promise((ok) => setTimeout(ok, 1500));
+        try { const x = await chamar('boleto.consultar', { codigo: b.codigo }); if (x && x.ok) sit = x; } catch { /* fica com o que já se sabe */ }
+        if (sit && (pagoB(sit) || FIM.includes(sit.situacao))) break;
+      }
+      b = boleto(id) || b; // pode ter mudado durante a espera
+      if (sit && pagoB(sit)) {
+        registrarPago(Object.assign({}, b, { situacao: sit.situacao, dataSituacao: sit.dataSituacao || hojeISO(), valorRecebido: sit.valorRecebido || 0, origem: sit.origem || '' }));
+        Sis.desenhar(true);
+        await ui.alerta({ titulo: 'Este boleto já foi pago', msg: `O banco recebeu ${brl(sit.valorRecebido || b.valor)}. O boleto não foi cancelado${b.ref ? ' e a parcela ficou como recebida' : ''}.` });
+        return false;
+      }
+      const encerrado = !!sit && FIM.includes(sit.situacao);
+      if (!aceito && !encerrado) {
+        await ui.alerta({ titulo: sit ? 'O banco não cancelou' : 'Não deu para confirmar', msg: `${erro || 'Erro desconhecido.'}${sit ? '\nO boleto continua valendo.' : '\nPode ser que o banco tenha cancelado mesmo assim. Tente de novo em alguns minutos ou confira no app do Inter.'}` });
+        return false;
+      }
+      // aceito mas ainda não baixado lá: `conferir` mantém a consulta até o banco encerrar
+      salvarBoleto(Object.assign({}, b, { situacao: encerrado ? sit.situacao : 'CANCELADO', dataSituacao: hojeISO(), motivoCanc: motivo, conferir: encerrado ? 0 : Date.now() }));
+      let livre = false;
+      const x = b.ref && parcelaDe(b.ref.sid, b.ref.pid);
+      if (x && x.p.boletoId === id) { ligarParcela(x.s.id, x.i, { boletoId: '' }); livre = !x.p.pago; }
+      ui.toast(`Boleto cancelado.${livre ? ' A parcela está livre para outro boleto.' : ''}`); Sis.desenhar(true);
       return true;
-    } catch (e) { await ui.alerta({ titulo: 'O banco não cancelou', msg: e.message }); return false; }
+    } finally { _cancelando.delete(id); }
   }
   /** Parcela recebida por fora (Pix direto, transferência) com o boleto ainda aberto: oferece cancelar no banco. */
   async function oferecerCancelar(id) {
     const b = boleto(id); if (!b || !abertoB(b)) return;
     const ok = await ui.confirmar({ titulo: 'Cancelar o boleto desta parcela?', msg: `A parcela já está como recebida, mas o boleto de ${brl(b.valor)}, com vencimento em ${dataBR(b.vencimento)}, continua valendo no banco. Se foi o próprio boleto que o cliente pagou, deixe como está: a confirmação do banco chega sozinha.`, ok: 'Cancelar o boleto' });
-    if (ok) await cancelarBoleto(id, { perguntar: false });
+    if (ok) await cancelarBoleto(id, { perguntar: false, motivo: 'Cliente pagou de outra forma' });
   }
 
   /** Baixa automática: pergunta ao banco a situação dos boletos em aberto e marca as parcelas pagas. */
@@ -473,7 +517,7 @@
   async function sincronizarBoletos({ silencioso = true, forcar = false } = {}) {
     if (_sinc) return _sinc;
     if (foraDoAr && !forcar) return 0;
-    const abertos = boletos().filter((b) => !pagoB(b) && !FIM.includes(b.situacao) && b.codigo);
+    const abertos = boletos().filter((b) => (abertoB(b) || b.conferir) && b.codigo && !_cancelando.has(b.id));
     if (!abertos.length || !navigator.onLine) return 0;
     if (!forcar && Date.now() - _ultimo < 5 * 60000) return 0;
     _ultimo = Date.now();
@@ -485,15 +529,20 @@
           for (const x of (r && r.lista) || []) {
             if (!x.ok) continue;
             const b = abertos.find((y) => y.codigo === x.codigo); if (!b) continue;
-            const novo = Object.assign({}, b, { situacao: x.situacao, dataSituacao: x.dataSituacao || b.dataSituacao || '', linha: x.linha || b.linha, pix: x.pix || b.pix,
-              nossoNumero: x.nossoNumero || b.nossoNumero, valorRecebido: x.valorRecebido || b.valorRecebido || 0, origem: x.origem || b.origem || '' });
-            if (JSON.stringify(novo) === JSON.stringify(b)) continue;
-            salvarBoleto(novo);
-            if (pagoB(novo)) {
-              pagos++;
-              const p = novo.ref && parcelaDe(novo.ref.sid, novo.ref.pid);
-              if (p && !p.p.pago && Sis.comercial) Sis.comercial.marcarParcela(p.s.id, p.i, true, { data: novo.dataSituacao || hojeISO(), valor: novo.valorRecebido || novo.valor });
+            if (b.conferir && !pagoB(x)) { // cancelamento pedido e ainda sem confirmação
+              if (FIM.includes(x.situacao)) salvarBoleto(Object.assign({}, b, { conferir: 0 }));
+              else if (Date.now() - b.conferir > 3600000) { // uma hora depois o banco ainda cobra: volta a valer
+                salvarBoleto(Object.assign({}, b, { situacao: x.situacao, conferir: 0 }));
+                const p = b.ref && parcelaDe(b.ref.sid, b.ref.pid); if (p && !p.p.boletoId) ligarParcela(p.s.id, p.i, { boletoId: b.id });
+                ui.toast(`O banco não concluiu o cancelamento do boleto de ${brl(b.valor)}. Ele continua valendo.`, 'erro');
+              }
+              continue;
             }
+            const novo = Object.assign({}, b, { conferir: 0, situacao: x.situacao, dataSituacao: x.dataSituacao || b.dataSituacao || '', linha: x.linha || b.linha, pix: x.pix || b.pix,
+              nossoNumero: x.nossoNumero || b.nossoNumero, valorRecebido: x.valorRecebido || b.valorRecebido || 0, origem: x.origem || b.origem || '' });
+            if (b.conferir === undefined) delete novo.conferir;
+            if (JSON.stringify(novo) === JSON.stringify(b)) continue;
+            if (pagoB(novo)) { pagos++; registrarPago(novo); } else salvarBoleto(novo);
           }
         }
         if (pagos) ui.toast(pagos === 1 ? 'Um boleto foi pago e a parcela já está como recebida.' : `${pagos} boletos foram pagos e as parcelas já estão como recebidas.`);
@@ -955,7 +1004,7 @@
       <span class="cb-acs">${b.linha && abertoB(b) ? bti('cb-b-linha', 'copiar', 'Copiar linha digitável', `data-id="${b.id}"`) : ''}${b.codigo && !FIM.includes(b.situacao) ? bti('cb-b-pdf', 'imprimir', 'Boleto com a marca da Souza', `data-id="${b.id}"`) : ''}
         ${abertoB(b) ? `<a class="btn icon sm" href="${esc(whatsBoleto(b))}" target="_blank" rel="noopener" aria-label="Enviar pelo WhatsApp" title="Enviar pelo WhatsApp">${icone('compartilhar')}</a>` : ''}
         ${pagoB(b) && !nf ? `<button class="btn sm" data-a="cb-b-nota" data-id="${b.id}">${icone('nota')}Emitir nota</button>` : ''}
-        ${abertoB(b) ? bti('cb-b-ver', 'pix', 'Ver linha e Pix', `data-id="${b.id}"`) + bti('cb-b-cancelar', 'lixo', 'Cancelar boleto', `data-id="${b.id}"`) : ''}</span></li>`;
+        ${abertoB(b) ? bti('cb-b-ver', 'pix', 'Ver linha e Pix', `data-id="${b.id}"`) + `<button type="button" class="btn sm" data-a="cb-b-cancelar" data-id="${b.id}">Cancelar</button>` : ''}</span></li>`;
   }
   function linhaNota(n) {
     const s = sitNota(n), cli = clientes.nome(n.clienteId) || n.tomador.nome;
@@ -1178,7 +1227,7 @@
     if (Sis.rota().mod === 'cobranca') testar();
   });
   /* Os passos de configuração ficam aqui na tela: o sistema mostra só o próximo, com o botão que leva até lá. */
-  const FUNCAO = '1.3.2'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
+  const FUNCAO = '1.3.3'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
   const CONFERINDO = '<p class="small muted">Conferindo a função, o certificado, o banco e a Sefin…</p>';
   const painelSb = (c) => { const r = /^https:\/\/([a-z0-9]+)\.supabase\./.exec((window.SOUZA_CONFIG || {}).supabaseUrl || ''); return r ? `https://supabase.com/dashboard/project/${r[1]}/${c}` : 'https://supabase.com/dashboard'; };
   let codigoFn = '';
