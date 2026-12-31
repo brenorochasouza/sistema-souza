@@ -35,18 +35,29 @@ window.Sis = (function () {
     if (l.length) out.push(l);
     return out;
   }
-  /** Envia um lote. Se o banco recusar, manda um por um, para um registro com problema não segurar os outros. */
+  /** Envia um lote. O banco responde quantas linhas gravou: se foi menos, ou se ele recusar o lote, divide até achar quais,
+      para um registro com problema não segurar os outros nem sair da fila sem ter subido.
+      recusados: deram erro. pulados: o banco não gravou (tem versão mais nova, ou não aceita mais mudança no registro). */
   async function enviarLote(lote, mandar) {
     const soUm = (e) => e.status === 413 || /timeout/i.test(e.message || '') || (e.status >= 400 && e.status < 500 && ![401, 403, 404, 408, 429].includes(e.status));
-    try { await mandar(lote); return { foi: lote, recusados: [] }; }
-    catch (e) {
+    try {
+      const n = await mandar(lote);
+      if (typeof n !== 'number' || n >= lote.length) return { foi: lote, recusados: [], pulados: [] };
+      if (!n) return { foi: [], recusados: [], pulados: lote };
+    } catch (e) {
       if (!soUm(e)) throw e;
-      if (lote.length === 1) return { foi: [], recusados: [{ x: lote[0], motivo: e.message }] };
+      if (lote.length === 1) return { foi: [], recusados: [{ x: lote[0], motivo: e.message }], pulados: [] };
     }
-    const r = { foi: [], recusados: [] };
-    for (const x of lote) { const u = await enviarLote([x], mandar); r.foi.push(...u.foi); r.recusados.push(...u.recusados); }
+    const r = { foi: [], recusados: [], pulados: [] }, meio = Math.ceil(lote.length / 2);
+    for (const l of [lote.slice(0, meio), lote.slice(meio)]) { const u = await enviarLote(l, mandar); Object.keys(r).forEach((c) => r[c].push(...u[c])); }
     return r;
   }
+  /** Próxima página do recebimento: continua depois da última linha, mesmo que outras tenham o mesmo instante. */
+  function depoisDaLinha(u) {
+    const q = (v) => '"' + String(v).replace(/(["\\])/g, '\\$1') + '"';
+    return 'or=' + encodeURIComponent(`(servidor_em.gt.${q(u.servidor_em)},and(servidor_em.eq.${q(u.servidor_em)},id.gt.${q(u.id)}))`);
+  }
+  const MOTIVO_PULADO = 'o banco não aceitou a alteração (o registro foi fechado, apagado ou mudou em outro lugar). Ela continua guardada neste aparelho.';
   /** Mesmo conteúdo, sem ligar para a ordem dos campos (o banco devolve em outra ordem). */
   function igual(a, b) {
     if (a === b) return true;
@@ -105,8 +116,9 @@ window.Sis = (function () {
     }
     return out;
   }
-  /** Data de uma edição nova: sempre depois da versão que ela substitui, mesmo que o relógio do outro aparelho esteja adiantado (o banco recusa versão mais velha). */
-  const depoisDe = (ant, em) => { const x = ant && ant.atualizado_em ? Date.parse(ant.atualizado_em) : 0; return x && Date.parse(em) <= x ? new Date(x + 1).toISOString() : em; };
+  /** Data de uma edição nova: sempre depois da versão que ela substitui, mesmo que o relógio do outro aparelho esteja adiantado (o banco recusa versão mais velha).
+      O sorteio evita que duas janelas deem a mesma data a edições diferentes. */
+  const depoisDe = (ant, em) => { const x = ant && ant.atualizado_em ? Date.parse(ant.atualizado_em) : 0; return x && Date.parse(em) <= x ? new Date(x + 1 + Math.floor(Math.random() * 90)).toISOString() : em; };
   /** Envia as edições uma a uma, cada uma só se o banco ainda estiver na versão em que ela se apoiou.
       Se outro aparelho gravou no meio tempo, a edição fica na fila, o sistema recebe a versão nova, junta e tenta de novo.
       `pedir` faz o PATCH e devolve as linhas alteradas. Sem versão de apoio (registro novo), vai pelo lote. */
@@ -220,6 +232,17 @@ window.Sis = (function () {
       t.onabort = () => rej(t.error);
     });
   }
+  /** Registro e fila gravados juntos: outra janela nunca vê um sem o outro. */
+  async function regEFila(modo, fn) {
+    const db = await idb();
+    return new Promise((res, rej) => {
+      const t = db.transaction(['reg', 'pend'], modo);
+      fn(t.objectStore('reg'), t.objectStore('pend'));
+      t.oncomplete = () => res();
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
+    });
+  }
   const kv = {
     get: (k) => idbOp('kv', 'readonly', (s) => s.get(k)).catch(() => undefined),
     set: (k, v) => idbOp('kv', 'readwrite', (s) => { s.put(v, k); }).catch(() => {}),
@@ -237,20 +260,27 @@ window.Sis = (function () {
   let versao = 0;
   const vers = {}; TABELAS.forEach((t) => { vers[t] = 0; }); // muda a cada registro gravado ou recebido na tabela
   let _filaIdb = Promise.resolve();
-  /** Antes de gravar por cima: a versão que está no aparelho é a última em comum com o servidor (ou a que outra janela já guardou). */
-  async function guardarBases(ks) {
-    if (!ks.length) return;
-    try {
-      const db = await idb();
-      const ler = (loja) => new Promise((ok, erro) => { const tx = db.transaction(loja, 'readonly'), s = tx.objectStore(loja), out = []; ks.forEach((k) => { const r = s.get(k); r.onsuccess = () => { if (r.result) out.push(r.result); }; }); tx.oncomplete = () => ok(out); tx.onerror = () => erro(tx.error); });
-      const [ps, rs] = await Promise.all([ler('pend'), ler('reg')]);
-      ps.forEach((p) => { if (p.base && pend.has(p.k) && !bases.has(p.k)) bases.set(p.k, p.base); });
-      const jaNaFila = new Set(ps.map((p) => p.k));
-      rs.forEach((r) => { if (pend.has(r.k) && !bases.has(r.k) && !jaNaFila.has(r.k)) bases.set(r.k, { em: r.atualizado_em, dados: r.dados, ex: !!r.excluido }); });
-    } catch (e) { /* sem a versão em comum, vale a mais nova */ }
+  /** O último conteúdo recebido ou enviado de cada registro, como ESTA janela viu. É nele que uma edição nova se apoia.
+      O que está gravado no aparelho não serve: outra janela pode já ter posto ali uma versão que esta ainda não mostrou. */
+  const vistas = new Map(); // "tabela|id" -> { em, j, ex }
+  const anotarVista = (k, r) => vistas.set(k, { em: r.atualizado_em, j: JSON.stringify(r.dados || {}), ex: !!r.excluido });
+  /** Guarda a versão em comum de cada edição nova. Se ela veio por cima de uma edição de outra janela que ainda não subiu, vale a base daquela,
+      e `her` guarda o que foi herdado: no mesmo campo, o herdado perde para a nuvem, porque a outra janela pode já ter mudado de novo. */
+  async function guardarBases(novos) {
+    if (!novos.length) return;
+    const naFilaDe = new Map();
+    try { await regEFila('readonly', (s, f) => { novos.forEach(({ k }) => { const q = f.get(k); q.onsuccess = () => { if (q.result) naFilaDe.set(k, q.result); }; }); }); } catch (e) { /* sem a fila das outras janelas */ }
+    novos.forEach(({ k, v }) => {
+      if (!pend.has(k) || bases.has(k)) return;
+      const p = naFilaDe.get(k);
+      if (p && v && p.em === v.em) { if (p.base) bases.set(k, Object.assign({}, p.base, { her: JSON.parse(v.j) })); }
+      else if (v) bases.set(k, { em: v.em, dados: JSON.parse(v.j), ex: v.ex });
+    });
   }
   /** Grava no aparelho na ordem em que as coisas aconteceram. */
   const naFila = (fn) => { const p = _filaIdb.then(fn); _filaIdb = p.catch(() => {}); return p; };
+  /** Tira da fila do aparelho só a edição que subiu: outra janela pode ter posto uma mais nova no lugar. */
+  const tirarDaFila = (p, l) => l.forEach(({ k, em }) => { const q = p.get(k); q.onsuccess = () => { if (q.result && q.result.em === em && !pend.has(k)) p.delete(k); }; });
   const cursores = {}; // até onde ESTA janela já baixou de cada tabela
 
   /* ---------------- janelas do mesmo aparelho ----------------
@@ -259,17 +289,20 @@ window.Sis = (function () {
      editar uma cópia velha. */
   let _carregado = false;
   const canal = typeof BroadcastChannel === 'function' ? new BroadcastChannel('souza-sistema') : null;
-  function repassar(t, rows) { if (canal && rows.length) { try { canal.postMessage({ t, rows }); } catch { /* sem canal */ } } }
+  function repassar(t, rows, nuvem = false, ants = []) { if (canal && rows.length) { try { canal.postMessage({ t, rows, nuvem, ants }); } catch { /* sem canal */ } } }
   if (canal) {
     canal.onmessage = (ev) => {
-      const { t, rows } = ev.data || {};
+      const { t, rows, nuvem, ants = [] } = ev.data || {};
       if (!_carregado || !mapas[t] || !Array.isArray(rows)) return;
       let mudou = false;
-      for (const row of rows) {
+      for (const [i, row] of rows.entries()) {
         const loc = mapas[t].get(row.id);
+        // editado aqui e ainda não enviado: só entra o que foi feito por cima desta edição. O resto se junta pela nuvem, como se fosse outro aparelho
+        if (pend.has(t + '|' + row.id) && (nuvem || !loc || ants[i] !== loc.atualizado_em)) continue;
         if (loc && Date.parse(loc.atualizado_em) >= Date.parse(row.atualizado_em)) continue; // esta janela já tem esta versão ou uma mais nova
         mapas[t].set(row.id, row); mudou = true; vers[t]++;
         const k = t + '|' + row.id;
+        anotarVista(k, row);
         if (pend.has(k)) pend.set(k, row.atualizado_em);
       }
       if (mudou) avisar(new Set([t]), 'remoto');
@@ -293,20 +326,20 @@ window.Sis = (function () {
     gravar(t, linhas, { silencioso = false } = {}) {
       if (!linhas.length) return;
       const agora = new Date().toISOString();
-      const regs = [], pends = [], novos = [];
+      const regs = [], pends = [], novos = [], ants = [], feitos = [];
       for (const l of linhas) {
+        ants.push((mapas[t].get(String(l.id)) || {}).atualizado_em || null);
         const row = { id: String(l.id), tipo: l.tipo, grupo: l.grupo ?? null, dados: l.dados || {}, atualizado_em: depoisDe(mapas[t].get(String(l.id)), l.atualizado_em || agora), excluido: !!l.excluido };
         const k = t + '|' + row.id;
-        if (!pend.has(k)) { bases.delete(k); novos.push(k); }
-        mapas[t].set(row.id, row); vers[t]++;
+        if (!pend.has(k)) { const v = vistas.get(k), a = mapas[t].get(row.id); bases.delete(k); novos.push({ k, v: v && a && v.em === a.atualizado_em ? v : null }); }
+        mapas[t].set(row.id, row); feitos.push(row); vers[t]++;
         pend.set(k, row.atualizado_em);
         regs.push(Object.assign({ k, t }, row));
         pends.push({ k, em: row.atualizado_em });
       }
-      _filaIdb = _filaIdb.then(() => guardarBases(novos)).then(() => idbOp('reg', 'readwrite', (s) => { regs.forEach((r) => s.put(r)); }))
-        .then(() => idbOp('pend', 'readwrite', (s) => { pends.forEach((p) => s.put(Object.assign(p, { base: bases.get(p.k) || null }))); }))
-        .catch((e) => ui.toast('Não foi possível gravar no aparelho: ' + e.message, 'erro'));
-      repassar(t, linhas.map((l) => mapas[t].get(String(l.id))));
+      _filaIdb = _filaIdb.then(() => guardarBases(novos)).then(() => regEFila('readwrite', (s, f) => { regs.forEach((r) => s.put(r)); pends.forEach((p) => f.put(Object.assign(p, { base: bases.get(p.k) || null }))); }))
+        .catch((e) => ui.toast('Não foi possível gravar no aparelho: ' + e.message, 'erro'))
+        .then(() => repassar(t, feitos, false, ants));
       if (!silencioso) avisar(new Set([t]), 'local'); else versao++;
       sync.agendar();
     },
@@ -341,20 +374,37 @@ window.Sis = (function () {
       const [regs, pends] = await Promise.all([idbOp('reg', 'readonly', (s) => s.getAll()), idbOp('pend', 'readonly', (s) => s.getAll())]);
       TABELAS.forEach((t) => { mapas[t].clear(); vers[t]++; });
       (regs || []).forEach((r) => { if (mapas[r.t]) mapas[r.t].set(r.id, { id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: r.excluido }); });
+      vistas.clear();
+      (regs || []).forEach((r) => { if (mapas[r.t]) anotarVista(r.k, r); });
       pend.clear();
       bases.clear();
       (pends || []).forEach((p) => { pend.set(p.k, p.em); if (p.base) bases.set(p.k, p.base); });
       _carregado = true;
     },
-    /** Pega a fila que outra janela deixou no aparelho (fechada antes de enviar). */
+    /** Pega as edições de outras janelas que ainda não subiram (podem ter sido fechadas antes de enviar).
+        Se esta janela já recebeu da nuvem uma versão mais nova do registro, junta as duas. */
     async adotarFila() {
       if (!_carregado) return;
-      const ps = (await idbOp('pend', 'readonly', (s) => s.getAll()).catch(() => null)) || [];
-      ps.forEach((p) => { const i = p.k.indexOf('|'), t = p.k.slice(0, i), r = mapas[t] && mapas[t].get(p.k.slice(i + 1)); if (r && !pend.has(p.k) && r.atualizado_em === p.em) { pend.set(p.k, p.em); if (p.base) bases.set(p.k, p.base); } });
+      const achados = [];
+      try {
+        await regEFila('readonly', (s, f) => {
+          const q = f.getAll();
+          q.onsuccess = () => (q.result || []).forEach((p) => { if (!pend.has(p.k)) { const g = s.get(p.k); g.onsuccess = () => { if (g.result && g.result.atualizado_em === p.em) achados.push([p, g.result]); }; } });
+        });
+      } catch (e) { return; }
+      for (const [p, r] of achados) {
+        const t = r.t, loc = mapas[t] && mapas[t].get(r.id);
+        if (!mapas[t] || pend.has(p.k)) continue;
+        const nova = !loc || loc.atualizado_em !== r.atualizado_em;
+        if (nova) { mapas[t].set(r.id, { id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: !!r.excluido }); vers[t]++; }
+        pend.set(p.k, p.em); if (p.base) bases.set(p.k, Object.assign({}, p.base, { her: JSON.parse(JSON.stringify(r.dados || {})) })); else bases.delete(p.k);
+        if (nova && loc && Date.parse(loc.atualizado_em) > Date.parse(r.atualizado_em)) { const ac = novoAc(); await receber(t, loc, ac); await guardarRecebidos(t, ac); }
+        if (nova) avisar(new Set([t]), 'remoto');
+      }
     },
     async limpar() {
       TABELAS.forEach((t) => { mapas[t].clear(); vers[t]++; cursores[t] = null; });
-      pend.clear(); bases.clear();
+      pend.clear(); bases.clear(); vistas.clear();
       await idbOp('reg', 'readwrite', (s) => { s.clear(); });
       await idbOp('pend', 'readwrite', (s) => { s.clear(); });
       try { localStorage.removeItem('souza.recentes'); } catch (e) { /* sem armazenamento */ }
@@ -572,6 +622,8 @@ window.Sis = (function () {
   async function enviarPendentes() {
     const recusados = [];
     for (const t of TABELAS) {
+      // edição feita durante o recebimento: espera a versão em que ela se apoia
+      for (let f = null; f !== _filaIdb;) { f = _filaIdb; await f; }
       const fila = [...pend.keys()].filter((k) => k.startsWith(t + '|')).map((k) => mapas[t].get(k.slice(t.length + 1))).filter(Boolean)
         .map((r) => ({ id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: !!r.excluido }));
       for (const lote of emLotes(fila)) {
@@ -579,19 +631,21 @@ window.Sis = (function () {
         try {
           // poucas edições: cada uma confere a versão do banco. Muitas (importação): em lote, vale a mais nova
           const c = lote.length <= 20 ? await enviarConferindo(lote, (x) => ((conflitos.get(t + '|' + x.id) || 0) < 5 ? bases.get(t + '|' + x.id) : null), (q, corpo) => sbFetch(`/rest/v1/${t}?${q}`, { method: 'PATCH', body: corpo, headers: { Prefer: 'return=representation' } })) : { foi: [], resto: lote, mudou: [] };
-          r = c.resto.length ? await enviarLote(c.resto, (l) => sbFetch('/rest/v1/rpc/sincronizar_lote', { method: 'POST', body: { p_tabela: t, p_lote: l } })) : { foi: [], recusados: [] };
+          r = c.resto.length ? await enviarLote(c.resto, (l) => sbFetch('/rest/v1/rpc/sincronizar_lote', { method: 'POST', body: { p_tabela: t, p_lote: l } })) : { foi: [], recusados: [], pulados: [] };
           r.foi = c.foi.concat(r.foi); r.foi.forEach((x) => conflitos.delete(t + '|' + x.id));
           c.mudou.forEach((x) => { const k = t + '|' + x.id; conflitos.set(k, (conflitos.get(k) || 0) + 1); S.deNovo = true; });
+          // o banco não gravou: a edição segue na fila. Recebe de novo, junta e tenta outra vez; se não resolver, avisa
+          r.pulados.forEach((x) => { const k = t + '|' + x.id, n = (conflitos.get(k) || 0) + 1; conflitos.set(k, n); if (n < 5) S.deNovo = true; else r.recusados.push({ x, motivo: MOTIVO_PULADO }); });
         } catch (e) { if (tabelaAusente(e)) { S.ausentes.add(t); break; } throw e; }
         r.recusados.forEach((y) => recusados.push(Object.assign({ t }, y)));
         const enviados = [], seguem = [];
         for (const x of r.foi) {
           const k = t + '|' + x.id;
-          if (pend.get(k) === x.atualizado_em) { pend.delete(k); bases.delete(k); enviados.push(k); }
+          if (pend.get(k) === x.atualizado_em) { pend.delete(k); bases.delete(k); anotarVista(k, x); enviados.push({ k, em: x.atualizado_em }); }
           // mudou de novo durante o envio: a edição nova se apoia na versão que acabou de subir
           else if (pend.has(k)) { const bs = { em: x.atualizado_em, dados: JSON.parse(JSON.stringify(x.dados)), ex: x.excluido }; bases.set(k, bs); seguem.push({ k, em: pend.get(k), base: bs }); }
         }
-        await naFila(() => idbOp('pend', 'readwrite', (s) => { enviados.forEach((k) => { if (!pend.has(k)) s.delete(k); }); seguem.forEach((p) => { if (pend.has(p.k)) s.put(Object.assign({}, p, { em: pend.get(p.k) })); }); }));
+        await naFila(() => idbOp('pend', 'readwrite', (s) => { tirarDaFila(s, enviados); seguem.forEach((p) => { if (pend.has(p.k)) s.put(Object.assign({}, p, { em: pend.get(p.k) })); }); }));
       }
     }
     return recusados;
@@ -605,54 +659,84 @@ window.Sis = (function () {
     }
     return mudou;
   }
+  const novoAc = () => ({ salvar: [], limpos: [], juntos: [], apagadas: [], mudou: false });
+  /** Recebe um registro da nuvem na memória, juntando com a edição daqui se houver. O que falta gravar no aparelho fica em `ac`. */
+  async function receber(t, rem, ac) {
+    const k = t + '|' + rem.id;
+    const loc = mapas[t].get(rem.id);
+    const tRem = Date.parse(rem.atualizado_em);
+    if (loc && Date.parse(loc.atualizado_em) === tRem && !!loc.excluido === !!rem.excluido && igual(loc.dados, rem.dados || {})) {
+      if (pend.has(k)) { ac.limpos.push({ k, em: pend.get(k) }); pend.delete(k); bases.delete(k); conflitos.delete(k); }
+      anotarVista(k, loc);
+      return;
+    }
+    if (loc && pend.has(k)) {
+      if (!bases.has(k)) await _filaIdb; // editado agora mesmo: espera a versão em comum
+      const bs = bases.get(k);
+      if (bs && Date.parse(bs.em) === tRem) return; // lá não mudou nada: a edição daqui sobe em seguida
+      if (bs && !bs.ex && !loc.excluido && !rem.excluido) {
+        // o mesmo registro mudou aqui e em outro aparelho: junta as duas mudanças
+        const la = bs.her ? mesclar(bs.dados, rem.dados || {}, bs.her) : rem.dados || {};
+        const dados = mesclar(bs.her || bs.dados, loc.dados, la);
+        if (!igual(dados, rem.dados || {})) {
+          const em = new Date(Math.max(Date.now(), tRem + 1, Date.parse(loc.atualizado_em) + 1)).toISOString(), base = { em: new Date(tRem).toISOString(), dados: JSON.parse(JSON.stringify(rem.dados || {})), ex: false };
+          if (bs.her) base.her = JSON.parse(JSON.stringify(la));
+          const row = { id: rem.id, tipo: loc.tipo, grupo: loc.grupo, dados, atualizado_em: em, excluido: false };
+          mapas[t].set(row.id, row); vers[t]++; const antes = pend.get(k); pend.set(k, em); bases.set(k, base);
+          ac.salvar.push(Object.assign({ k, t }, row)); ac.juntos.push({ k, antes, base }); ac.mudou = true;
+          return;
+        }
+      } else if (Date.parse(loc.atualizado_em) > tRem) {
+        // excluído de um lado e mexido do outro: vale o mais novo, agora apoiado na versão que está no banco
+        const base = { em: new Date(tRem).toISOString(), dados: JSON.parse(JSON.stringify(rem.dados || {})), ex: !!rem.excluido };
+        bases.set(k, base); ac.juntos.push({ k, antes: pend.get(k), base });
+        return;
+      }
+    }
+    const row = { id: rem.id, tipo: rem.tipo, grupo: rem.grupo, dados: rem.dados || {}, atualizado_em: new Date(tRem).toISOString(), excluido: !!rem.excluido };
+    mapas[t].set(row.id, row); vers[t]++; anotarVista(k, row);
+    ac.salvar.push(Object.assign({ k, t }, row));
+    if (pend.has(k)) { ac.limpos.push({ k, em: pend.get(k) }); pend.delete(k); bases.delete(k); conflitos.delete(k); }
+    ac.mudou = true;
+  }
+  /** Grava no aparelho o que foi recebido e avisa as outras janelas. Edição de outra janela que está na fila não é coberta: ela mesma junta. */
+  async function guardarRecebidos(t, ac) {
+    if (!ac.salvar.length && !ac.limpos.length && !ac.juntos.length) return;
+    const limpo = new Map(ac.limpos.map((x) => [x.k, x.em])), junto = new Map(ac.juntos.map((x) => [x.k, x]));
+    await naFila(() => regEFila('readwrite', (s, f) => {
+      const salvar = new Map(ac.salvar.map((r) => [r.k, r]));
+      new Set([...salvar.keys(), ...junto.keys()]).forEach((k) => {
+        const q = f.get(k);
+        q.onsuccess = () => {
+          const x = q.result, r = salvar.get(k), j = junto.get(k);
+          if (x && x.em !== (j ? j.antes : limpo.get(k)) && x.em !== pend.get(k)) return;
+          const m = r && mapas[t].get(r.id);
+          if (m && m.atualizado_em === r.atualizado_em) s.put(r);
+          if (j && pend.has(k)) f.put({ k, em: pend.get(k), base: j.base });
+        };
+      });
+      tirarDaFila(f, ac.limpos);
+    }));
+    repassar(t, ac.salvar.map((r) => mapas[t].get(r.id)).filter(Boolean), true);
+  }
   async function baixarTabela(t, mudou) {
     {
       const cursor = t in cursores ? cursores[t] : (await kv.get('cursor:' + t)) || null;
-      let desde = cursor ? new Date(Date.parse(cursor) - 120000).toISOString() : '1970-01-01T00:00:00Z';
-      let maior = cursor;
+      const desde = cursor ? new Date(Date.parse(cursor) - 120000).toISOString() : '1970-01-01T00:00:00Z';
+      let maior = cursor, onde = `servidor_em=gt.${encodeURIComponent(desde)}`;
       for (let pag = 0; pag < 100; pag++) {
-        const lista = await sbFetch(`/rest/v1/${t}?select=id,tipo,grupo,dados,atualizado_em,excluido,servidor_em&servidor_em=gt.${encodeURIComponent(desde)}&order=servidor_em.asc,id.asc&limit=1000`);
-        const salvar = [], limpos = [], juntos = [];
+        const lista = await sbFetch(`/rest/v1/${t}?select=id,tipo,grupo,dados,atualizado_em,excluido,servidor_em&${onde}&order=servidor_em.asc,id.asc&limit=1000`);
+        // o que outra janela editou e ainda não subiu entra na conta antes de aceitar a versão da nuvem
+        await store.adotarFila();
+        const ac = novoAc();
         for (const rem of lista) {
           if (!maior || Date.parse(rem.servidor_em) > Date.parse(maior)) maior = rem.servidor_em;
-          const k = t + '|' + rem.id;
-          const loc = mapas[t].get(rem.id);
-          const tRem = Date.parse(rem.atualizado_em);
-          if (loc && Date.parse(loc.atualizado_em) === tRem && !!loc.excluido === !!rem.excluido && igual(loc.dados, rem.dados || {})) {
-            if (pend.has(k)) { pend.delete(k); bases.delete(k); limpos.push(k); }
-            continue;
-          }
-          if (loc && pend.has(k)) {
-            if (!bases.has(k)) await _filaIdb; // editado agora mesmo: espera a versão em comum
-            const bs = bases.get(k);
-            if (bs && Date.parse(bs.em) === tRem) continue; // lá não mudou nada: a edição daqui sobe em seguida
-            if (bs && !bs.ex && !loc.excluido && !rem.excluido) {
-              // o mesmo registro mudou aqui e em outro aparelho: junta as duas mudanças
-              const dados = mesclar(bs.dados, loc.dados, rem.dados || {});
-              if (!igual(dados, rem.dados || {})) {
-                const em = new Date(Math.max(Date.now(), tRem + 1, Date.parse(loc.atualizado_em) + 1)).toISOString(), base = { em: new Date(tRem).toISOString(), dados: JSON.parse(JSON.stringify(rem.dados || {})), ex: false };
-                const row = { id: rem.id, tipo: loc.tipo, grupo: loc.grupo, dados, atualizado_em: em, excluido: false };
-                mapas[t].set(row.id, row); vers[t]++; pend.set(k, em); bases.set(k, base);
-                salvar.push(Object.assign({ k, t }, row)); juntos.push({ k, em, base }); mudou.add(t);
-                continue;
-              }
-            } else if (Date.parse(loc.atualizado_em) > tRem) {
-              // excluído de um lado e mexido do outro: vale o mais novo, agora apoiado na versão que está no banco
-              const base = { em: new Date(tRem).toISOString(), dados: JSON.parse(JSON.stringify(rem.dados || {})), ex: !!rem.excluido };
-              bases.set(k, base); juntos.push({ k, base });
-              continue;
-            }
-          }
-          const row = { id: rem.id, tipo: rem.tipo, grupo: rem.grupo, dados: rem.dados || {}, atualizado_em: new Date(tRem).toISOString(), excluido: !!rem.excluido };
-          mapas[t].set(row.id, row); vers[t]++;
-          salvar.push(Object.assign({ k, t }, row));
-          if (pend.has(k)) { pend.delete(k); bases.delete(k); limpos.push(k); }
-          mudou.add(t);
+          await receber(t, rem, ac);
         }
-        if (salvar.length) { await naFila(() => idbOp('reg', 'readwrite', (s) => { salvar.forEach((r) => { const m = mapas[t].get(r.id); if (m && m.atualizado_em === r.atualizado_em) s.put(r); }); })); repassar(t, salvar.map((r) => mapas[t].get(r.id))); }
-        if (limpos.length || juntos.length) await naFila(() => idbOp('pend', 'readwrite', (s) => { limpos.forEach((k) => { if (!pend.has(k)) s.delete(k); }); juntos.forEach((p) => { if (pend.has(p.k)) s.put(Object.assign({}, p, { em: pend.get(p.k) })); }); }));
+        await guardarRecebidos(t, ac);
+        if (ac.mudou) mudou.add(t);
         if (lista.length < 1000) break;
-        desde = lista[lista.length - 1].servidor_em;
+        onde = depoisDaLinha(lista[lista.length - 1]);
       }
       if (maior && maior !== cursor) {
         cursores[t] = maior;
@@ -1423,7 +1507,7 @@ window.Sis = (function () {
 
   return {
     VERSAO, TABELAS, mudar,
-    util: { compararBackup, $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome, casa, igual, mesclar, depoisDe, jsonSeguro, emLotes, enviarLote, enviarConferindo },
+    util: { depoisDaLinha, MOTIVO_PULADO, compararBackup, $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome, casa, igual, mesclar, depoisDe, jsonSeguro, emLotes, enviarLote, enviarConferindo },
     icone, ICONES, kv, store, sync, ui, acoes, clientes, empresa, usosCli, seletorCliente, editarCliente, funcao, cadastro,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },
