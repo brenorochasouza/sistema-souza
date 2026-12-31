@@ -717,7 +717,10 @@ window.RDOB = (function () {
     /** Guarda a foto no aparelho e coloca na fila de envio. */
     async adicionar({ id, obraId, diarioId, path, print, original, tipo }) {
       const rec = { id, obraId, diarioId, path, print, original, tipo: tipo || original.type || 'image/jpeg', printOk: false, driveOk: false, criadoEm: Date.now() };
-      await op('fotos', 'readwrite', (s) => { s.put(rec); });
+      // pede ao navegador para não descartar a fila quando faltar espaço
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch { /* navegador antigo */ }
+      try { await op('fotos', 'readwrite', (s) => { s.put(rec); }); }
+      catch (e) { throw (/quota/i.test(`${e && e.name} ${e && e.message}`) ? new Error('O aparelho está sem espaço. Conecte-se à internet para as fotos da fila subirem, libere espaço e adicione esta foto de novo.') : e || new Error('O aparelho não conseguiu guardar a foto.')); }
       F.recs.set(id, { id, obraId, diarioId, path, printOk: false, driveOk: false });
       locais.set(id, URL.createObjectURL(print));
       avisarEstado();
@@ -851,7 +854,7 @@ window.RDOB = (function () {
       await op('fotos', 'readwrite', (s) => { s.delete(rec.id); });
       F.recs.delete(rec.id);
     } else {
-      rec.original = rec.original || null;
+      if (rec.driveOk) rec.original = null; // já está no Drive: libera o espaço do aparelho
       await op('fotos', 'readwrite', (s) => { s.put(rec); });
       F.recs.set(rec.id, { id: rec.id, obraId: rec.obraId, diarioId: rec.diarioId, path: rec.path, printOk: rec.printOk, driveOk: rec.driveOk });
     }
