@@ -18,8 +18,8 @@
 //   PONTE_CHAVE          (opcional) a mesma chave do segredo PONTE_CHAVE da Netlify; sem ela, a ponte confere o certificado
 //   NFSE_LEIAUTE         (opcional) "1.01" para emitir em produção no leiaute antigo; o padrão é 1.02 (NT 009)
 //   ROTINA_CHAVE         (baixa automática) chave longa e aleatória, a mesma do cofre do banco e a do SQL da área
-//   AREA_URL             (baixa automática) endereço do projeto Supabase da Área do cliente
-//   AREA_ANON            (baixa automática) chave pública (anon) desse projeto
+//   AREA_URL             (opcional) endereço do projeto Supabase da Área do cliente; o padrão é o mesmo do js/config.js
+//   AREA_ANON            (opcional) chave pública desse projeto; o padrão é a mesma do js/config.js
 //   TLS_CA               (opcional) cadeia PEM extra para confiar no servidor, se algum usar AC própria
 
 // deno-lint-ignore-file no-explicit-any
@@ -635,9 +635,12 @@ async function tabela(caminho: string, init: { method?: string; body?: unknown; 
   const t = await r.text();
   return t ? JSON.parse(t) : null;
 }
+// públicos: os mesmos do js/config.js, que o portal entrega a qualquer visitante
+const AREA_URL = () => env("AREA_URL") || "https://vtdeumwhmmffzhxhmnur.supabase.co";
+const AREA_ANON = () => env("AREA_ANON") || "sb_publishable_C5bmB_nPWMFlxmCnDzIa8w_VVzGN02t";
 async function area(fn: string, corpo: Record<string, unknown>) {
-  const k = env("AREA_ANON");
-  const r = await fetch(`${env("AREA_URL").replace(/\/+$/, "")}/rest/v1/rpc/${fn}`, {
+  const k = AREA_ANON();
+  const r = await fetch(`${AREA_URL().replace(/\/+$/, "")}/rest/v1/rpc/${fn}`, {
     method: "POST", signal: AbortSignal.timeout(20000), body: JSON.stringify({ p_chave: env("ROTINA_CHAVE"), ...corpo }),
     headers: { apikey: k, ...(k.startsWith("eyJ") ? { Authorization: `Bearer ${k}` } : {}), "Content-Type": "application/json" },
   });
@@ -727,7 +730,7 @@ async function rotinaBaixa() {
 
   // Área do cliente: compara com o que está lá, então uma falha se conserta sozinha na conferência seguinte
   const sids = [...new Set(boletos.map((l) => l.dados.ref && l.dados.ref.sid).filter(Boolean))] as string[];
-  if (sids.length && env("AREA_URL")) {
+  if (sids.length) {
     try {
       const linhas = await area("baixa_ler", { p_contratos: sids }) as any[];
       if (linhas.length) {
