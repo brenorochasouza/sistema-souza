@@ -26,7 +26,7 @@
 import forge from "npm:node-forge@1.4.5";
 import { SignedXml } from "npm:xml-crypto@6.1.2";
 
-const VERSAO = "1.3.2"; // o sistema compara com esta para avisar que há código novo
+const VERSAO = "1.3.3"; // o sistema compara com esta para avisar que há código novo
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
 
 /* ------------------------------------------------------------------ respostas */
@@ -564,9 +564,9 @@ function errosInter(j: unknown, status: number): string[] {
 }
 
 // deno-lint-ignore no-explicit-any
-async function inter(metodo: string, caminho: string, corpo?: unknown, tentativa = 0): Promise<{ status: number; json: any }> {
+async function inter(metodo: string, caminho: string, corpo?: unknown, tentativa = 0, aceita = "application/json"): Promise<{ status: number; json: any }> {
   const t = interTls(), tok = await interToken();
-  const h: Record<string, string> = { Authorization: `Bearer ${tok}`, "Content-Type": "application/json", Accept: "application/json" };
+  const h: Record<string, string> = { Authorization: `Bearer ${tok}`, "Content-Type": "application/json", Accept: aceita };
   if (env("INTER_CONTA")) h["x-conta-corrente"] = dig(env("INTER_CONTA"));
   let r: Resp;
   try {
@@ -575,7 +575,7 @@ async function inter(metodo: string, caminho: string, corpo?: unknown, tentativa
     throw new Falha(`Sem resposta do Banco Inter: ${(e as Error).message}`, 502);
   }
   // token revogado ou vencido antes da hora: pede outro e tenta uma vez mais (com 401 o banco não processou nada)
-  if (r.status === 401) { _token = null; if (!tentativa) return inter(metodo, caminho, corpo, 1); }
+  if (r.status === 401) { _token = null; if (!tentativa) return inter(metodo, caminho, corpo, 1, aceita); }
   return { status: r.status, json: lerJson(r.texto) };
 }
 
@@ -832,7 +832,8 @@ const ACOES: Record<string, (c: Corpo) => Promise<unknown>> = {
     return { ok: false, status: r.status, erros: errosInter(r.json, r.status) };
   },
   async "boleto.cancelar"(c) {
-    const r = await inter("POST", `/cobrancas/${String(c.codigo)}/cancelar`, { motivoCancelamento: texto(c.motivo || "Cancelado pelo emissor", 50) });
+    // sucesso é 202 sem corpo; com Accept application/json o banco recusa o pedido (só declara application/problem+json)
+    const r = await inter("POST", `/cobrancas/${String(c.codigo)}/cancelar`, { motivoCancelamento: texto(c.motivo || "Cancelado pelo emissor", 50) }, 0, "*/*");
     if (r.status >= 200 && r.status < 300) return { ok: true };
     return { ok: false, status: r.status, erros: errosInter(r.json, r.status) };
   },
