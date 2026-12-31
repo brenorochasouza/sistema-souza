@@ -224,6 +224,13 @@ begin
 end
 $function$;
 
+create or replace function public.fis_foto_minha(p_path text, p_obra text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce(p_path ~ '^fiscal/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\.jpg$'
+    and split_part(p_path, '/', 2) = p_obra
+    and exists (select 1 from storage.objects o where o.bucket_id = 'rdo-fotos' and o.name = p_path and o.owner_id = (select auth.uid())::text), false)
+$$;
+
 CREATE OR REPLACE FUNCTION public.fis_movimento(p jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -260,8 +267,8 @@ begin
   if v_situacao = 'reaberta' then v_situacao := case when v_visitou then 'visita' else 'aberta' end; end if;
   if v_situacao = 'encerrada' then raise exception 'A fiscalização já deu baixa nesta ocorrência.'; end if;
   for f in select value from jsonb_array_elements(coalesce(p -> 'fotos', '[]'::jsonb)) loop
-    if coalesce(f ->> 'path', '') like 'fiscal/' || c.grupo || '/%' and jsonb_array_length(v_fotos) < 12 then
-      v_fotos := v_fotos || jsonb_build_array(jsonb_build_object('id', coalesce(f ->> 'id', md5(f ->> 'path')), 'path', f ->> 'path'));
+    if not fis_foto_minha(f ->> 'path', c.grupo) then raise exception 'Uma das fotos não chegou. Envie de novo.'; end if; if jsonb_array_length(v_fotos) < 12 then
+      v_fotos := v_fotos || jsonb_build_array(jsonb_build_object('id', split_part(split_part(f ->> 'path', '/', 4), '.', 1), 'path', f ->> 'path'));
     end if;
   end loop;
   if v_acao = 'visita' then
@@ -325,7 +332,7 @@ begin
   select dados into v_cfg from obras where id = 'config' and user_id = r.o_user;
   return jsonb_build_object(
     'papel', r.o_papel,
-    'obra', jsonb_build_object('id', r.o_id) || (r.o_dados - 'acessos'),
+    'obra', jsonb_build_object('id', r.o_id) || (r.o_dados - 'acessos' - 'drivePasta'),
     'empresa', coalesce(v_cfg -> 'empresa', '{}'::jsonb),
     'diarios', coalesce((select jsonb_agg(jsonb_build_object('id', d.id) || d.dados order by d.dados ->> 'data', d.dados ->> 'numero')
                            from diarios d
@@ -543,7 +550,7 @@ begin
   select dados into v_cfg from obras where id = 'config' and user_id = v_dono;
   return jsonb_build_object(
     'papel', 'cliente',
-    'obra', jsonb_build_object('id', p_obra) || (v_obra - 'acessos'),
+    'obra', jsonb_build_object('id', p_obra) || (v_obra - 'acessos' - 'drivePasta'),
     'empresa', coalesce(v_cfg -> 'empresa', '{}'::jsonb),
     'diarios', coalesce((select jsonb_agg(jsonb_build_object('id', d.id) || d.dados order by d.dados ->> 'data', d.dados ->> 'numero')
                            from diarios d
@@ -818,6 +825,7 @@ revoke all on function baixa_ler(text,text[]) from public, anon, authenticated;
 grant execute on function baixa_ler(text,text[]) to anon, authenticated, service_role;
 revoke all on function fis_area() from public, anon, authenticated;
 grant execute on function fis_area() to authenticated, service_role;
+revoke all on function fis_foto_minha(text, text) from public, anon, authenticated;
 revoke all on function fis_movimento(jsonb) from public, anon, authenticated;
 grant execute on function fis_movimento(jsonb) to authenticated, service_role;
 revoke all on function fis_obras_minhas() from public, anon, authenticated;
@@ -960,7 +968,8 @@ create policy rdo_fotos_ler on storage.objects as PERMISSIVE for SELECT to authe
   using (((bucket_id = 'rdo-fotos'::text) AND ((owner_id = (( SELECT auth.uid() AS uid))::text) OR rdo_pode_arquivo(name))));
 
 create policy rdo_fotos_trocar on storage.objects as PERMISSIVE for UPDATE to authenticated
-  using (((bucket_id = 'rdo-fotos'::text) AND rdo_pode_arquivo(name)));
+  using (bucket_id = 'rdo-fotos' and rdo_pode_arquivo(name)
+    and (split_part(name, '/', 1) <> 'fiscal' or owner_id = (select auth.uid())::text or (select rdo_eh_dono())));
 
 -- ---------- Permissões das tabelas ----------
 revoke all on table public.aprovacoes from anon, authenticated;
@@ -979,4 +988,4 @@ revoke all on table public.rdo_dono from anon, authenticated;
 revoke all on table public.rotina_chave from anon, authenticated;
 
 -- ---------- Pastas de arquivos ----------
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values ('rdo-fotos', 'rdo-fotos', true, null, null) on conflict (id) do nothing;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values ('rdo-fotos', 'rdo-fotos', true, 10485760, null) on conflict (id) do nothing;
