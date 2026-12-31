@@ -142,9 +142,11 @@ function autorizar() { MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 
 
   /* ---------- quem assina ---------- */
   async function gerarPdf(a, teste, nT) {
+    await Sis.pdfLibs();
+    const url = B.config().assinatura || '', larg = (kvLocal.get('assin.lugar', {}) || {}).ass || 60;
     const k = a.ct.contratante || {}, doc = String(k.doc || '').replace(/\D/g, ''), emp = Sis.empresa.dados();
     return ContratoPDF.gerar(a.html, {
-      codigo: a.ct.codigo || 'Contrato', rodape: window.ObraPainel.RODAPE, logo: C.LOGO(), assinatura: B.config().assinatura || '', teste,
+      codigo: a.ct.codigo || 'Contrato', rodape: window.ObraPainel.RODAPE, logo: C.LOGO(), altoAss: larg * 72 / 25.4 * (await ContratoPosicionar.proporcao(url)), teste,
       contratante: { nome: String(k.nome || '').trim().toUpperCase(), doc: doc ? `${doc.length === 11 ? 'CPF' : 'CNPJ'}: ${Sis.cadastro.docFmt(doc)}` : '', pj: doc.length !== 11 },
       contratada: { nome: emp.nome.toUpperCase(), razao: emp.razao, cnpj: emp.cnpj }, testemunhas: nT,
     });
@@ -170,16 +172,13 @@ function autorizar() { MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 
     ui.abrirModal({
       titulo: 'Quem assina', sub: esc(`${a.ct.codigo || 'Contrato'} · cada um só recebe a vez depois do anterior`), largo: true,
       corpo: `${lacuna ? `<div class="lg-faixa solto">${icone('info')}<span>O contrato tem um espaço em branco (documento ou endereço). Confira antes de assinar.</span></div>` : ''}
-        <div class="ca-p"><h4><span class="ca-n vez">1</span>Você, pela contratada</h4><p class="small muted" style="margin:0 0 8px">${esc([m0.nome, m0.cargo].filter(Boolean).join(', '))}. Assina agora, ao confirmar.</p>
+        <div class="ca-p"><h4><span class="ca-n vez">1</span>Você, pela contratada</h4><p class="small muted" style="margin:0 0 8px">${esc([m0.nome, m0.cargo].filter(Boolean).join(', '))}. Você assina no próximo passo, depois de pôr cada assinatura no lugar.</p>
           <div class="grid2">${f('cpf', 'Seu CPF', kvLocal.get('assin.cpf', ''), 'inputmode="numeric" placeholder="000.000.000-00"')}</div></div>
         ${pes('k', 'Contratante', 2, { nome: (k.rep || {}).nome || '', email: k.email || '', fone: k.fone || '' })}
         ${Array.from({ length: n }, (_, i) => pes('t' + i, n > 1 ? `${i + 1}ª testemunha` : 'Testemunha', 3 + i)).join('')}
         <p class="small muted">Nome completo, CPF, nascimento e cargo cada um preenche na hora de assinar. ${n ? '' : 'Este contrato não tem testemunhas; para incluir, use o campo Quantas testemunhas.'}</p>
         <label class="chk" style="align-items:flex-start;margin-top:12px"><input type="checkbox" name="teste"><span><b>É um teste</b><br><small class="muted">O PDF sai com a marca "sem valor", o contrato não é travado nem marcado como assinado, e depois você apaga tudo.</small></span></label>`,
-      botoes: [{ rot: 'Cancelar' }, { rot: 'Ver o PDF', acao: async (m) => {
-        const w = window.open('', '_blank'); if (!w) { ui.toast('O navegador bloqueou a janela do PDF.', 'erro'); return; }
-        try { const r = await gerarPdf(a, $('[name=teste]', m.el).checked, n); w.location.href = URL.createObjectURL(new Blob([r.bytes], { type: 'application/pdf' })); } catch (e) { w.close(); ui.toast(e.message, 'erro'); }
-      } }, { rot: 'Assinar e gerar o link', classe: 'primary', icone: 'assinar', acao: ocupado('Assinando…', async (m) => {
+      botoes: [{ rot: 'Cancelar' }, { rot: 'Continuar', classe: 'primary', acao: ocupado('Montando o PDF…', async (m) => {
         const v = (x) => $(`[name="${x}"]`, m.el).value.trim(), teste = $('[name=teste]', m.el).checked, cpf = v('cpf').replace(/\D/g, '');
         $$('.inp.erro', m.el).forEach((x) => x.classList.remove('erro'));
         const mal = (x, msg) => { const i = $(`[name="${x}"]`, m.el); i.classList.add('erro'); i.focus(); throw new Error(msg); };
@@ -192,15 +191,22 @@ function autorizar() { MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 
           vistos.add(e);
         });
         const r = await gerarPdf(a, teste, n);
-        const pessoas = [Object.assign({ papel: 'contratada', lugar: r.lugares[0] }, m0), ...outros.map((p, i) => ({ papel: i ? 'testemunha' : 'contratante', nome: v(p + '.nome'), email: v(p + '.email'), fone: v(p + '.fone'), lugar: r.lugares[i + 1] }))];
+        const pessoas = [Object.assign({ papel: 'contratada' }, m0), ...outros.map((p, i) => ({ papel: i ? 'testemunha' : 'contratante', nome: v(p + '.nome'), email: v(p + '.email'), fone: v(p + '.fone') }))];
         const titulo = [a.ct.codigo, 'Contrato', String(k.nome || '').trim()].filter(Boolean).join(' - ');
-        const j = await chamar('criar', { contrato: a.ct.id, titulo, teste, cpf, pessoas, pdf: await B.blobBase64(new Blob([r.bytes])) });
         kvLocal.set('assin.cpf', v('cpf'));
-        E.porCt.set(a.ct.id, [j.envio, ...(E.porCt.get(a.ct.id) || [])]);
-        if (!teste) await C.mudarContrato(a.ct.id, { coleta: { envio: j.envio.id, em: j.envio.criado_em } });
-        m.fechar(); ui.toast('Você assinou. Agora mande o link ao contratante.'); Sis.desenhar(true); window.scrollTo(0, 0);
+        const urls = { assinatura: B.config().assinatura || '', rubrica: B.config().rubrica || '' };
+        await ContratoPosicionar.abrir(Object.assign({ bytes: r.bytes, lugares: r.lugares, botao: 'Assinar e gerar o link',
+          pessoas: pessoas.map((p, i) => ({ papel: p.papel, nome: p.nome, rotulo: i < 2 ? PAPEL[p.papel] : n > 1 ? `${i - 1}ª testemunha` : 'Testemunha' })),
+          aoConfirmar: ocupado('Assinando…', async (m2) => { const x = m2.lugar; await enviar(a, { titulo, teste, cpf, pessoas: pessoas.map((p, i) => Object.assign({ lugar: x.lugares[i] }, p)) }, await ContratoPDF.marcar(r.bytes, x.meu, urls)); m2.fechar(); m2.limpar(); m.fechar(); }) }, urls));
       }) }],
     });
+  }
+  /** Manda ao servidor: a sua assinatura vale daqui em diante e o contrato fica travado. */
+  async function enviar(a, dados, pdf) {
+    const j = await chamar('criar', Object.assign({ contrato: a.ct.id, pdf: await B.blobBase64(new Blob([pdf])) }, dados));
+    E.porCt.set(a.ct.id, [j.envio, ...(E.porCt.get(a.ct.id) || [])]);
+    if (!dados.teste) await C.mudarContrato(a.ct.id, { coleta: { envio: j.envio.id, em: j.envio.criado_em } });
+    ui.toast('Você assinou. Agora mande o link ao contratante.'); Sis.desenhar(true); window.scrollTo(0, 0);
   }
 
   /* ---------- acompanhamento ---------- */

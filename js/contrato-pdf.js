@@ -7,7 +7,7 @@
    ========================================================= */
 (function () {
   const MM = 72 / 25.4, W = 595.28, H = 841.89;
-  const L = 18 * MM, R = 16 * MM, TOPO = 12 * MM, BASE = 17 * MM, LARG = W - L - R;
+  const L = 18 * MM, R = 16 * MM, TOPO = 12 * MM, BASE = 23 * MM, LARG = W - L - R;
   const ESPECIAIS = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
   const cabe = (c) => (c >= ' ' && c <= '~') || (c >= '\u00a0' && c <= '\u00ff') || ESPECIAIS.includes(c);
   const imp = (s) => Array.from(String(s == null ? '' : s).normalize('NFC')).map((c) => (cabe(c) ? c : /\s/.test(c) ? ' ' : Array.from(c.normalize('NFKD')).filter(cabe).join(''))).join('');
@@ -19,7 +19,7 @@
   }
   const bytes = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error('Não consegui baixar uma imagem do contrato.'); return new Uint8Array(await r.arrayBuffer()); };
 
-  /** html: o documento da tela; dados: { codigo, rodape, logo, assinatura, teste, contratante: { nome, doc, pj }, contratada: { nome, razao, cnpj }, testemunhas: n }. */
+  /** html: o documento da tela; dados: { codigo, rodape, logo, altoAss (altura da sua assinatura, para reservar o espaço), teste, contratante: { nome, doc, pj }, contratada: { nome, razao, cnpj }, testemunhas: n }. */
   async function gerar(html, dados) {
     await lib();
     const { PDFDocument, StandardFonts, rgb, degrees } = window.PDFLib;
@@ -27,7 +27,6 @@
     const F = { n: await doc.embedFont(StandardFonts.Helvetica), b: await doc.embedFont(StandardFonts.HelveticaBold), i: await doc.embedFont(StandardFonts.HelveticaOblique), bi: await doc.embedFont(StandardFonts.HelveticaBoldOblique) };
     const tinta = rgb(0.165, 0.141, 0.094), cinza = rgb(0.42, 0.39, 0.35), marca = rgb(0.769, 0.243, 0.314), clara = rgb(0.9, 0.88, 0.85);
     const logo = await doc.embedPng(await bytes(dados.logo));
-    const ass = dados.assinatura ? await doc.embedPng(await bytes(dados.assinatura)) : null;
     let pg, y;
     // letra por letra: a conta da biblioteca desconta o ajuste entre pares (AT, TA), que o desenho não aplica
     const LS = new Map();
@@ -133,9 +132,10 @@
 
     /* assinaturas: as linhas ficam em branco; quem assina entra depois, no lugar guardado */
     const lugares = [], meio = 26, col = (LARG - meio) / 2, nT = dados.testemunhas || 0;
-    caber(110 + (nT ? 118 : 0));
-    const quadro = (i, linhas) => {
-      const x = L + (i % 2) * (col + meio), yl = y - 62;
+    const alto = Math.max(62, Math.min(130, (dados.altoAss || 0) + 40)); // a linha desce para a sua assinatura caber
+    caber(alto + 48 + (nT ? 118 : 0));
+    const quadro = (i, linhas, sobe = 62) => {
+      const x = L + (i % 2) * (col + meio), yl = y - sobe;
       pg.drawLine({ start: { x, y: yl }, end: { x: x + col, y: yl }, thickness: 0.8, color: tinta });
       let k = yl - 12;
       linhas.forEach(([t, b]) => { quebrar([{ t: imp(t), b }], 8.5, col).linhas.forEach((ln) => { pg.drawText(ln.l.map((p) => p.partes.map((q) => q.t).join('')).join(' '), { x, y: k, size: 8.5, font: b ? F.b : F.n, color: tinta }); k -= 11; }); });
@@ -143,11 +143,10 @@
     };
     y -= 14;
     const kt = dados.contratante, kd = dados.contratada;
-    const lk = quadro(0, [['CONTRATANTE', true], [kt.nome, true], [kt.doc, false]].filter((x) => x[0]));
-    const ld = quadro(1, [[`CONTRATADA, ${kd.nome}`, true], [kd.razao, false], [`CNPJ: ${kd.cnpj}`, false]]);
-    if (ass) { const r = Math.min(110 / ass.width, 26 / ass.height); pg.drawImage(ass, { x: ld.x + (col - ass.width * r) / 2, y: ld.y + 34, width: ass.width * r, height: ass.height * r }); }
+    const lk = quadro(0, [['CONTRATANTE', true], [kt.nome, true], [kt.doc, false]].filter((x) => x[0]), alto);
+    const ld = quadro(1, [[`CONTRATADA, ${kd.nome}`, true], [kd.razao, false], [`CNPJ: ${kd.cnpj}`, false]], alto);
     lugares.push(ld, Object.assign(lk, { pj: !!kt.pj }));
-    y -= 112;
+    y -= alto + 50;
     if (nT) {
       pg.drawText(nT > 1 ? 'Testemunhas' : 'Testemunha', { x: L, y, size: 9.5, font: F.b, color: tinta });
       for (let i = 0; i < nT; i++) {
@@ -163,5 +162,13 @@
     doc.setTitle(imp(`${dados.codigo} - Contrato`)); doc.setProducer('Souza Engenharia');
     return { bytes: await doc.save(), paginas: ps.length, lugares };
   }
-  window.ContratoPDF = { gerar };
+  /** Carimba a imagem da assinatura e da rubrica de quem envia, nos lugares escolhidos. m: { ass: { pag, x, y, w, h }, rub: { pags, x, y, w, h } }. */
+  async function marcar(pdf, m, urls) {
+    const doc = await window.PDFLib.PDFDocument.load(pdf, { updateMetadata: false }), ps = doc.getPages();
+    const por = (pg, img, l) => pg.drawImage(img, { x: l.x, y: l.y, width: l.w, height: l.h });
+    if (m.ass) por(ps[m.ass.pag], await doc.embedPng(await bytes(urls.assinatura)), m.ass);
+    if (m.rub) { const r = await doc.embedPng(await bytes(urls.rubrica)); m.rub.pags.forEach((i) => por(ps[i], r, m.rub)); }
+    return doc.save();
+  }
+  window.ContratoPDF = { gerar, marcar };
 })();
