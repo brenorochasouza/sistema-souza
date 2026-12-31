@@ -1,4 +1,4 @@
--- Ajuste de segurança de 31/12/2026. Não mexe em dados. Pode rodar mais de uma vez.
+-- Ajuste de segurança de 31/12/2026, já aplicado nos dois bancos. Não mexe em dados. Pode rodar mais de uma vez.
 -- A função rls_auto_enable só serve ao gatilho que protege tabelas novas; ninguém precisa poder chamá-la de fora.
 
 -- 1) No banco principal (carteira-souza):

@@ -181,6 +181,7 @@ $function$;
 CREATE OR REPLACE FUNCTION public.marcar_servidor()
  RETURNS trigger
  LANGUAGE plpgsql
+ SET search_path TO ''
 AS $function$
 begin
   new.servidor_em := clock_timestamp();
@@ -263,7 +264,7 @@ grant execute on function cli_papel() to authenticated, service_role;
 revoke all on function marcar_servidor() from public, anon, authenticated;
 grant execute on function marcar_servidor() to public, anon, authenticated, service_role;
 revoke all on function rls_auto_enable() from public, anon, authenticated;
-grant execute on function rls_auto_enable() to public, anon, authenticated, service_role;
+grant execute on function rls_auto_enable() to service_role;
 revoke all on function sincronizar_lote(text,jsonb) from public, anon, authenticated;
 grant execute on function sincronizar_lote(text,jsonb) to authenticated, service_role;
 

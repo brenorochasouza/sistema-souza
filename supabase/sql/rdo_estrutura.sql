@@ -302,6 +302,7 @@ $function$;
 CREATE OR REPLACE FUNCTION public.marcar_servidor()
  RETURNS trigger
  LANGUAGE plpgsql
+ SET search_path TO ''
 AS $function$
 begin
   new.servidor_em := clock_timestamp();
