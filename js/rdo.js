@@ -122,12 +122,20 @@
     if (tipo === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); }
     ctx.drawImage(img, 0, 0, w, h);
     if (img.close) img.close();
-    const blob = await new Promise((res) => c.toBlob(res, tipo, q));
+    const gerar = (k) => new Promise((res) => c.toBlob(res, tipo, k));
+    let blob = await gerar(q);
+    // a cópia que fica no sistema tem sempre menos de 1 MB
+    if (tipo === 'image/jpeg' && max <= 1600) while (blob && blob.size > 1e6 && q > 0.3) blob = await gerar(q -= 0.12);
     if (!blob) throw new Error('Não consegui preparar a imagem.');
     return { blob, w, h };
   }
-  // a fiscalização (sistema e portal) reduz as fotos do mesmo jeito
-  window.RdoImagem = { reduzir };
+  /** A foto como saiu da câmera. Só refaz (em alta) a que passa do limite do envio ou, com soJpeg, a que está em outro formato. */
+  async function original(file, limite = 35e6, soJpeg = false) {
+    if (file.size <= limite && (!soJpeg || file.type === 'image/jpeg')) return file;
+    return (await reduzir(file, 4096, 'image/jpeg', 0.9)).blob;
+  }
+  // a fiscalização (sistema e portal) prepara as fotos do mesmo jeito
+  window.RdoImagem = { reduzir, original };
 
   /* ---------------- estado ---------------- */
   const est = { filtro: 'andamento', d: null, dId: null, sujo: false, timer: null, servFoto: null, rel: { de: '', ate: '', aprovados: true, serv: '' }, obraRel: null };
@@ -772,7 +780,8 @@
         const path = `${o.id}/${d.id}/${id}.jpg`;
         d.fotos.push({ id, servicoId: serv, legenda: leg, path, w: red.w, h: red.h, drive: null, em: new Date().toISOString() });
         est.sujo = true; salvarAgora();
-        await B.fotos.adicionar({ id, obraId: o.id, diarioId: d.id, path, print: red.blob, original: arq, tipo: arq.type });
+        try { const og = await original(arq); await B.fotos.adicionar({ id, obraId: o.id, diarioId: d.id, path, print: red.blob, original: og, tipo: og.type }); }
+        catch (e) { d.fotos = d.fotos.filter((x) => x.id !== id); est.sujo = true; salvarAgora(); throw e; } // não coube no aparelho: não deixa no diário uma foto que nunca vai subir
         n++;
       } catch (e) { ui.toast(`${arq.name}: ${e.message}`, 'erro'); }
     }
@@ -794,10 +803,12 @@
     ui.toast('Preparando a foto…');
     try {
       const red = await reduzir(arq, 1280, 'image/jpeg', 0.72);
+      const og = await original(arq);
       const id = uid(), path = `${o.id}/${d.id}/${id}.jpg`;
       d.fotos[i] = Object.assign({}, velha, { id, path, w: red.w, h: red.h, drive: null, em: new Date().toISOString() });
       est.sujo = true; salvarAgora();
-      await B.fotos.adicionar({ id, obraId: o.id, diarioId: d.id, path, print: red.blob, original: arq, tipo: arq.type });
+      try { await B.fotos.adicionar({ id, obraId: o.id, diarioId: d.id, path, print: red.blob, original: og, tipo: og.type }); }
+      catch (e) { d.fotos = d.fotos.map((x) => (x.id === id ? velha : x)); est.sujo = true; salvarAgora(); throw e; }
       await B.fotos.apagar(velha);
       repintar();
       ui.toast('Foto trocada. Ela já está subindo.');

@@ -142,7 +142,7 @@
       const cs = r.dados.contratoId ? Sis.comercial.servico(r.dados.contratoId) : null;
       // contrato que saiu da carteira: o cliente continua vendo o último retrato dos pagamentos
       const f = cs ? finDe(cs) : r.dados.financeiro || null;
-      const mudouFin = JSON.stringify(f) !== JSON.stringify(r.dados.financeiro || null);
+      const mudouFin = !Sis.util.igual(f, r.dados.financeiro || null); // o banco devolve os campos em outra ordem
       // o que só sai depois do pagamento total: libera ao quitar, trava de novo se uma parcela voltar a ficar em aberto
       const est = Array.isArray(r.dados.estrutura) ? JSON.parse(JSON.stringify(r.dados.estrutura)) : null;
       const mudouTrava = !!est && R.aplicarPagamento(est, R.quitado(f));

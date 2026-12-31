@@ -39,11 +39,12 @@
   /* ---------- fotos: direto para o Drive (as suas) ---------- */
   const pastaObra = (o) => `Fiscalização - ${o.codigo ? o.codigo + ' - ' : ''}${o.nome}`;
   const pastaOc = (o, c) => `Ocorrência ${F.p3(c.numero)} - ${F.nomeUnidade(o, c.unidade)}`;
+  const extDe = (b) => (/png/i.test(b.type) ? 'png' : /heic|heif/i.test(b.type) ? 'heic' : 'jpg');
   async function paraDrive(blob, o, c, nome) {
-    const r = await B.ponte({ acao: 'foto', obra: B.nomePasta(pastaObra(o)), dia: B.nomePasta(pastaOc(o, c)), nome: B.nomePasta(nome), base64: await B.blobBase64(blob), tipo: 'image/jpeg' });
+    const r = await B.ponte({ acao: 'foto', obra: B.nomePasta(pastaObra(o)), dia: B.nomePasta(pastaOc(o, c)), nome: B.nomePasta(nome), base64: await B.blobBase64(blob), tipo: blob.type || 'image/jpeg' });
     return { drive: r.id, url: r.url };
   }
-  /** Reduz e manda as fotos escolhidas para o Drive; devolve os registros das fotos. */
+  /** Manda as fotos originais para o Drive (as telas usam a miniatura de lá); devolve os registros das fotos. */
   async function subirFotos(arquivos, o, c, rotulo, aviso) {
     if (!arquivos.length) return [];
     if (!temPonte()) throw new Error('Para guardar fotos no Drive, configure a ponte do Google Drive nas Configurações do Diário de obra.');
@@ -51,9 +52,9 @@
     const out = [];
     for (let i = 0; i < arquivos.length; i++) {
       if (aviso) aviso(`Enviando foto ${i + 1} de ${arquivos.length}…`);
-      const { blob } = await window.RdoImagem.reduzir(arquivos[i], 1600, 'image/jpeg', 0.8);
+      const blob = await window.RdoImagem.original(arquivos[i]);
       const id = 'f' + uid().slice(0, 10);
-      out.push(Object.assign({ id }, await paraDrive(blob, o, c, `Ocorrência ${F.p3(c.numero)} - ${rotulo} - ${id}.jpg`)));
+      out.push(Object.assign({ id }, await paraDrive(blob, o, c, `Ocorrência ${F.p3(c.numero)} - ${rotulo} - ${id}.${extDe(blob)}`)));
     }
     return out;
   }
