@@ -955,11 +955,13 @@
         $('[data-q=pdf]', el).addEventListener('click', () => { m.fechar(); A['rdo-imprimir-diario'](); });
         if ($('[data-q=x]', el)) $('[data-q=x]', el).addEventListener('click', async () => {
           m.fechar();
-          const ok = await ui.confirmar({ titulo: `Excluir o RDO nº ${d.numero}?`, msg: `As ${d.fotos.length} fotos deste diário também serão apagadas (as originais vão para a lixeira do Drive).`, ok: 'Excluir', perigo: true });
+          const ok = await ui.confirmar({ titulo: `Excluir o RDO nº ${d.numero}?`, msg: `${d.fotos.length ? `${d.fotos.length === 1 ? 'A foto deste diário também será apagada' : `As ${d.fotos.length} fotos deste diário também serão apagadas`}. ` : ''}${d.drivePasta ? 'A pasta dele no Drive vai para a lixeira, onde fica por 30 dias.' : 'Esta ação não tem volta.'}`, ok: 'Excluir', perigo: true });
           if (!ok) return;
+          const pastaDrive = d.drivePasta || (B.store.get('diarios', d.id) || { dados: {} }).dados.drivePasta;
           for (const f of d.fotos) await B.fotos.apagar(f);
           clearTimeout(est.timer); est.sujo = false; est.dId = null; est.d = null;
           B.store.excluir('diarios', d.id);
+          if (pastaDrive) await B.fotos.apagarPasta(pastaDrive);
           location.hash = `#/rdo/${o.id}`;
           ui.toast('Diário excluído.');
         });

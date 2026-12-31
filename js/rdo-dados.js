@@ -748,7 +748,7 @@ window.RDOB = (function () {
     async carregar() {
       const recs = (await op('fotos', 'readonly', (s) => s.getAll())) || [];
       F.recs.clear();
-      recs.forEach((r) => { F.recs.set(r.id, { id: r.id, obraId: r.obraId, diarioId: r.diarioId, path: r.path, printOk: r.printOk, driveOk: r.driveOk, apagar: r.apagar }); if (r.print && !locais.has(r.id)) locais.set(r.id, URL.createObjectURL(comoBlob(r.print))); });
+      recs.forEach((r) => { F.recs.set(r.id, { id: r.id, obraId: r.obraId, diarioId: r.diarioId, path: r.path, printOk: r.printOk, driveOk: r.driveOk, apagar: r.apagar, pasta: r.pasta }); if (r.print && !locais.has(r.id)) locais.set(r.id, URL.createObjectURL(comoBlob(r.print))); });
     },
     contagem() {
       let enviar = 0, ponteN = 0, ilegiveis = 0;
@@ -801,6 +801,14 @@ window.RDOB = (function () {
       avisarEstado();
       setTimeout(() => fotos.processar(), 300);
     },
+    /** Diário excluído: a pasta dele no Drive vai para a lixeira (fica lá 30 dias). Entra na fila, então vale também sem internet. */
+    async apagarPasta(endereco) {
+      const id = idPasta(endereco); if (!id) return;
+      const rec = { id: 'pasta-' + id, driveId: id, pasta: true, apagar: true, printOk: true, driveOk: true };
+      await op('fotos', 'readwrite', (s) => { s.put(rec); });
+      F.recs.set(rec.id, rec);
+      setTimeout(() => fotos.processar(), 300);
+    },
     /** Envia a fila: primeiro a cópia reduzida (Supabase) de todas as fotos, depois as originais (Drive).
         As duas etapas andam separadas: uma original demorada não segura a cópia de uma foto nova. */
     async processar() { await rodarFase('print'); await rodarFase('drive'); },
@@ -823,6 +831,16 @@ window.RDOB = (function () {
       return { total: lista.length, faltam };
     },
   };
+  const idPasta = (u) => (String(u || '').match(/\/folders\/([\w-]{10,})/) || [])[1] || '';
+  /** Algum diário que não foi excluído ainda usa esta pasta? */
+  const pastaEmUso = (id) => [...mapas.diarios.values()].some((r) => !r.excluido && idPasta(r.dados && r.dados.drivePasta) === id);
+  /** Nome da pasta do dia. Se já houve um diário com a mesma data e o mesmo número, excluído antes de este nascer,
+      a pasta ganha um número: assim as fotos novas nunca caem na pasta que foi para a lixeira. */
+  function nomeDia(r) {
+    const d = r.dados, criado = Date.parse(d.criadoEm || '') || 0;
+    const antes = criado ? [...mapas.diarios.values()].filter((x) => x.excluido && x.id !== r.id && x.grupo === r.grupo && x.dados && x.dados.data === d.data && Number(x.dados.numero) === Number(d.numero) && x.dados.drivePasta && Date.parse(x.atualizado_em) <= criado).length : 0;
+    return `${d.data} - RDO nº ${p3(d.numero)}${antes ? ` (${antes + 1})` : ''}`;
+  }
   /** Uma etapa da fila. Uma foto com problema não segura as outras; o último erro fica no aviso. */
   async function rodarFase(fase) {
     if (F.rodando[fase] || !S.sessao || !S.sb || !navigator.onLine) return;
@@ -867,6 +885,12 @@ window.RDOB = (function () {
     if (!rec) { F.recs.delete(meta.id); return; }
     if (rec.apagar) {
       if (fase !== 'print') return;
+      if (rec.pasta) {
+        if (!cfg.ponte.url) return; // espera a ponte
+        if (!pastaEmUso(rec.driveId)) await (pelaFuncao(cfg) ? apagarNoDrive(rec.driveId) : ponte({ acao: 'apagar', ids: [rec.driveId] }, cfg));
+        await tirar(rec.id);
+        return;
+      }
       try { if (rec.path) await apagarArquivos([rec.path]); } catch (e) { if (e.status !== 404 && e.status !== 400) throw e; }
       if (rec.driveId && cfg.ponte.url) await apagarNoDrive(rec.driveId);
       await tirar(rec.id);
@@ -894,7 +918,7 @@ window.RDOB = (function () {
       resp = pelaFuncao(cfg) ? await ponteEquipe({ acao: 'foto', diario: rec.diarioId, foto: rec.id, nome, tipo: rec.tipo }, base64) : await ponte({
         acao: 'foto',
         obra: pasta(`${obra.contrato ? obra.contrato + ' - ' : ''}${obra.nome || 'Obra'}`),
-        dia: pasta(`${d.data} - RDO nº ${p3(d.numero)}`),
+        dia: pasta(nomeDia(dRec)),
         nome,
         tipo: rec.tipo,
         base64,
