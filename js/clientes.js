@@ -4,13 +4,13 @@
    e recebimentos) e o cadastro único de clientes.
    ========================================================= */
 (function () {
-  const { $, $$, esc, norm, r2, brl, hojeISO, deISO, isoData, dataCurta, dataBR, diasDesde, idCurto, kvLocal, casa } = Sis.util;
+  const { $, $$, esc, norm, r2, brl, hojeISO, deISO, isoData, MESES_LONGOS, dataCurta, dataBR, diasDesde, idCurto, kvLocal, casa } = Sis.util;
   const { store, ui, icone, clientes } = Sis;
   const T = 'comercial';
   const A = Sis.acoes;
   const TIPOS = ['Inspeção Predial', 'Inspeção de Fachada', 'AVCB', 'Impermeabilização'];
 
-  const est = { sub: 'carteira', aba: 'v', filtro: null, rascunho: null, aExcluir: null, contrato: null, obs: {}, ultimoC: null, busca: '' };
+  const est = { sub: 'carteira', aba: null, filtro: null, rascunho: null, aExcluir: null, contrato: null, obs: {}, ultimoC: null, busca: '', abertos: new Set(), fechadosFiltro: new Set() };
 
   /* ---------- dados ---------- */
   const servicos = () => store.dados(T, 'servico');
@@ -27,6 +27,7 @@
     if (d.contrato && d.contrato.parcelas) d.contrato.parcelas.forEach((p) => { if (!p.id) p.id = 'p' + Sis.util.uid().slice(0, 8); });
     if (mudouEtapa) d.mudouEm = new Date().toISOString();
     store.salvar(T, s.id, 'servico', d);
+    if (Sis.contratos && Sis.contratos.seguirServico) Sis.contratos.seguirServico(s.id); // o contrato em elaboração acompanha o pagamento
   }
   const parcelasDe = (s) => (s.contrato && s.contrato.parcelas) || [];
   const somaParc = (ps, so) => ps.filter((p) => !so || so(p)).reduce((t, p) => t + (Number(p.valor) || 0), 0);
@@ -42,6 +43,24 @@
   const valorContrato = (s) => { const ps = parcelasDe(s); return s.contrato && s.contrato.forma === 'medicao' ? Math.max(Number(s.contrato.valor) || 0, somaParc(ps)) : somaParc(ps); };
   const quitado = (s) => s.contrato && !s.contrato.pendente && parcelasDe(s).length && parcelasDe(s).every((p) => p.pago)
     && (s.contrato.forma !== 'medicao' || somaParc(parcelasDe(s)) >= valorContrato(s) - 0.005);
+  /** Valor da proposta: o do orçamento ligado (aprovado, enviado, depois o mais recente); sem ele, o digitado no serviço; por fim, o do contrato que já existiu. */
+  function proposta(s) {
+    const l = (Sis.orcamentos ? Sis.orcamentos.doServico(s.id) : []).filter((o) => o.status !== 'recusado' && o.total > 0);
+    const o = l.find((x) => x.status === 'aprovado') || l.find((x) => x.status === 'enviado') || l[0];
+    if (o) return { valor: o.total, mensal: Number(o.mensal) || 0, orc: o };
+    if (Number(s.valorProposta) > 0) return { valor: Number(s.valorProposta), mensal: 0, orc: null };
+    return { valor: s.contrato ? (s.contrato.pendente ? Number(s.contrato.valor) || 0 : valorContrato(s)) : 0, mensal: 0, orc: null };
+  }
+  const NAO_OBRA = /inspe|laudo|spda|avcb|projeto|consultoria|per[ií]cia|vistoria|parecer|assessoria|fiscaliza|\batc\b|treinamento/;
+  const OBRA = /obra|reforma|revitaliza|impermeabiliza|recupera|constru|pintura|retrofit|instala|execu|demoli|amplia|restaura|manuten/;
+  /** O serviço é uma obra (tem custos, receitas e diário)? Vale o que foi marcado; senão, a medição, o nome do serviço e o tipo do orçamento. */
+  function ehObra(s) {
+    if (s.natureza) return s.natureza === 'obra';
+    if (s.contrato && s.contrato.forma === 'medicao') return true;
+    const t = norm(s.tipo || '');
+    if (NAO_OBRA.test(t)) return false;
+    return OBRA.test(t) || (Sis.orcamentos ? Sis.orcamentos.doServico(s.id) : []).some((o) => !o.tecnico);
+  }
   function mudarEtapa(id, etapa) {
     const s = servico(id); if (!s) return;
     const antes = s.etapa;
@@ -142,7 +161,7 @@
   }
 
   Sis.comercial = { servicos, servico, visitasAgendadas, mudarEtapa, remarcar, parcelasVencidas, parcelasAVencer, marcarParcela, receberParcela: (sid, i) => modalParcela(sid, i, { receber: true }), abrirParcela: (sid, i) => modalParcela(sid, i), resumo, linkCobrar, visitasPassadas, visitaFeita: (sid) => etapaComDesfazer(sid, 'enviar'),
-    criar: (clienteId, tipo, extra) => criarServico(clienteId, tipo, extra), alterar: (id, campos, etapa) => { const s = servico(id); if (s) salvarServico(Object.assign(s, campos), !!etapa); }, doOrcamento, registrarContrato, recebidoDe, valorContrato, quitado, novo: novoServico };
+    criar: (clienteId, tipo, extra) => criarServico(clienteId, tipo, extra), alterar: (id, campos, etapa) => { const s = servico(id); if (s) salvarServico(Object.assign(s, campos), !!etapa); }, doOrcamento, registrarContrato, recebidoDe, valorContrato, quitado, novo: novoServico, proposta, ehObra };
 
   /* ---------- utilidades de contrato ---------- */
   function valorDe(txt) {
@@ -190,7 +209,7 @@
     if (f.forma === 'entrega') {
       const ms = f.marcos.filter((m) => m.desc.trim() || pctDe(m.pct));
       if (!ms.length) return { erro: 'Descreva ao menos um marco de entrega.' };
-      const ps = ms.map((m, i) => { const pct = pctDe(m.pct); return { desc: (m.desc.trim() || `Marco ${i + 1}`) + ` (${pct}%)`, valor: Math.round(total * pct) / 100, venc: '', pago: false, dataPago: '' }; });
+      const ps = ms.map((m, i) => { const pct = pctDe(m.pct); return { desc: (m.desc.trim() || `Marco ${i + 1}`) + ` (${String(pct).replace('.', ',')}%)`, valor: Math.round(total * pct) / 100, venc: '', pago: false, dataPago: '' }; });
       const falta = r2(100 - ms.reduce((a, m) => a + pctDe(m.pct), 0));
       if (Math.abs(falta) > FOLGA_PCT) return { parcelas: ps, falta };
       // o arredondamento fica no último marco: a soma é sempre o valor do contrato
@@ -214,6 +233,19 @@
     if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => ui.toast('Link do convite copiado.')).catch(() => ui.toast('Não foi possível copiar o link.'));
   }
 
+  /* ---------- grupos que recolhem ---------- */
+  const GRUPOS_PADRAO = { v: true, e: true, a: true, c: true, q: false, f: false };
+  const grupoDe = (s) => ({ agendar: 'v', agendada: 'v', enviar: 'e', aberto: 'a', recusado: 'f' }[s.etapa] || (quitado(s) ? 'q' : 'c'));
+  const gruposSalvos = () => Object.assign({}, GRUPOS_PADRAO, kvLocal.get('cl-grupos', {}));
+  /** Com um cliente filtrado tudo aparece aberto, sem mexer na preferência deste aparelho. */
+  const grupoAberto = (k) => (est.filtro ? !est.fechadosFiltro.has(k) : !!gruposSalvos()[k]);
+  function abrirGrupo(k, on = true) {
+    if (est.filtro) { if (on) est.fechadosFiltro.delete(k); else est.fechadosFiltro.add(k); return; }
+    const m = gruposSalvos(); if (!(k in m) || m[k] === on) return;
+    m[k] = on; kvLocal.set('cl-grupos', m);
+  }
+  const valorDoCartao = (s) => (!s.contrato ? 0 : s.contrato.pendente ? Number(s.contrato.valor) || 0 : valorContrato(s));
+
   /* ---------- render ---------- */
   function render(el, partes, params) {
     if (partes[0] === 'ficha' && Sis.ficha) { Sis.ficha(el, partes[1]); return; }
@@ -221,10 +253,10 @@
     if (!params.c) est.ultimoC = null;
     if (params.s && params.s !== est.ultimoS) {
       const s0 = servico(params.s); est.ultimoS = params.s;
-      if (s0) { est.filtro = s0.clienteId; est.aba = { agendar: 'v', agendada: 'v', enviar: 'e', aberto: 'a', recusado: 'a' }[s0.etapa] || 'c'; est.foco = s0.id; }
+      if (s0) { est.filtro = s0.clienteId; est.aba = grupoDe(s0); est.foco = s0.id; est.abertos.add(s0.id); }
     }
     if (!params.s) est.ultimoS = null;
-    if (params.aba && params.aba !== est.ultimoAba) { est.ultimoAba = params.aba; est.aba = params.aba; est.filtro = null; }
+    if (params.aba && params.aba !== est.ultimoAba) { est.ultimoAba = params.aba; est.aba = params.aba; est.filtro = null; const k = params.aba; setTimeout(() => { const x = $(`.cl-g[data-g="${CSS.escape(k)}"]`); if (x) x.scrollIntoView({ block: 'start' }); }, 60); }
     if (!params.aba) est.ultimoAba = null;
     est.sub = partes[0] === 'cadastro' ? 'cadastro' : 'carteira';
     const cab = `<div class="pagehead"><div><h1>Clientes</h1><p>${est.sub === 'cadastro' ? 'Cadastro único usado por todos os sistemas' : 'Visitas, orçamentos e contratos'}</p></div>
@@ -251,98 +283,121 @@
     const proxVenc = (s) => parcelasDe(s).filter((p) => !p.pago && p.venc).map((p) => p.venc).sort()[0] || '9999';
     const ativos = g.c.filter((s) => !quitado(s)).sort((a, b) => (proxVenc(a) < proxVenc(b) ? -1 : 1));
     const quites = g.c.filter(quitado);
-    const foco = quites.some((s) => (est.contrato && est.contrato.sid === s.id) || est.aExcluir === s.id || est.parcSid === s.id || est.foco === s.id);
-    // Recusados ficam recolhidos no fim de "Em aberto", como os contratos quitados
-    const focoRec = g.f.some((s) => est.aExcluir === s.id || est.obs[s.id] || est.foco === s.id);
-    if (est.aba === 'f') est.aba = 'a';
-    const recusados = g.f.length ? `<details class="quit" ${focoRec ? 'open' : ''}><summary>${g.f.length} ${g.f.length === 1 ? 'orçamento recusado' : 'orçamentos recusados'}</summary>${focoRec ? `<div class="cl-cards">${g.f.map(card).join('')}</div>` : '<div class="cl-cards" data-preg="f"></div>'}</details>` : '';
-    const VAZIO = {
-      v: 'Nenhuma visita na fila. Cadastre um serviço na barra acima.',
-      e: 'Nenhum orçamento esperando ser escrito. Quando uma visita for feita, ela aparece aqui.',
-      a: 'Nenhum orçamento aguardando resposta.',
-      c: 'Nenhum contrato ativo. Ao aprovar um orçamento, você registra o contrato e ele aparece aqui.',
+    // o que está sendo mexido fica à vista
+    [est.contrato && est.contrato.sid, est.aExcluir].forEach((id) => { const s = id && servico(id); if (s) est.aba = grupoDe(s); });
+    if (est.aba) { abrirGrupo(est.aba); est.aba = null; }
+    const soma = (l) => l.reduce((t, s) => t + proposta(s).valor, 0);
+    const semValor = (l) => l.filter((s) => !(proposta(s).valor > 0)).length;
+    const nota = {
+      v: g.v.filter((s) => s.etapa === 'agendar').length ? `${g.v.filter((s) => s.etapa === 'agendar').length} a marcar` : '',
+      a: [semValor(g.a) && `${semValor(g.a)} sem valor`].filter(Boolean).join(''),
+      c: vencido > 0.004 && !est.filtro ? `<span class="tarde">${brl(vencido)} vencido</span>` : '',
     };
-    const col = (k, cls, titulo, n, corpo) => `<section class="cl-col ${cls} ${est.aba === k ? 'sel' : ''}"><div class="cl-coltopo"><h2>${titulo}</h2><span>${n}</span></div>${corpo}</section>`;
-    const cartoes = (k) => (g[k].length ? `<div class="cl-cards">${g[k].map(card).join('')}</div>` : `<p class="cl-vazio">${VAZIO[k]}</p>`);
-
+    const grupo = (k, titulo, itens, linha, total = 0) => {
+      if (est.filtro && !itens.length) return '';
+      const on = itens.length && grupoAberto(k);
+      return `<section class="cl-g g-${k} ${on ? 'on' : ''}" data-g="${k}"><button type="button" class="cl-gt" data-a="cl-grupo" data-k="${k}" aria-expanded="${!!on}" ${itens.length ? '' : 'disabled'}>
+          ${icone('dir', 'seta')}<h2>${titulo}</h2><span class="cl-gn">${itens.length}</span><span class="cl-gi">${itens.length ? nota[k] || '' : ''}</span>${total > 0.004 ? `<b class="cl-gv">${brl(total)}</b>` : ''}</button>
+        ${on ? `<div class="cl-gc">${itens.map(linha).join('')}</div>` : ''}</section>`;
+    };
+    const totalAberto = soma(todos.a), nSem = semValor(todos.a), pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
     const fc = est.filtro ? clientes.get(est.filtro) : null;
     el.innerHTML = cab + `
-      <div class="cl-painel">
-        <div><b>${todos.v.length}</b><span>Visitas</span></div>
-        <div><b>${todos.e.length}</b><span>A enviar</span></div>
-        <div><b>${todos.a.length}</b><span>Em aberto</span></div>
-        <div><b class="din">${brl(contratado)}</b><span>Contratado</span></div>
-        <div><b class="din">${brl(aReceber)}</b><span>A receber${vencido > 0.004 ? `, ${brl(vencido)} vencido` : ''}</span></div>
-        <div><b class="din">${brl(recebidoMes)}</b><span>Recebido no mês</span></div>
+      <div class="cl-painel cl-kpi">
+        <div><span>Orçamentos em aberto</span><b>${brl(totalAberto)}</b><small>${pl(todos.a.length, 'proposta', 'propostas')}${nSem ? `, ${nSem} sem valor` : ''}</small></div>
+        <div><span>Contratado</span><b>${brl(contratado)}</b><small>${[[todos.c.filter((s) => !quitado(s)).length, 'ativo', 'ativos'], [todos.c.filter((s) => quitado(s)).length, 'quitado', 'quitados']].filter((x) => x[0]).map((x) => pl(...x)).join(', ') || 'nenhum contrato'}</small></div>
+        <div><span>A receber</span><b>${brl(aReceber)}</b><small>${vencido > 0.004 ? `<span class="tarde">${brl(vencido)} vencido</span>` : 'nada vencido'}</small></div>
+        <div><span>Recebido no mês</span><b class="ok">${brl(recebidoMes)}</b><small>${MESES_LONGOS[Number(mes.slice(5)) - 1]}</small></div>
       </div>
       <div class="cl-cmd">
-        <div class="cl-campo">${icone('busca')}<input id="cl-busca" placeholder="Nome do condomínio" autocomplete="off" spellcheck="false" value="${esc(est.busca)}">
+        <div class="cl-campo">${icone('busca')}<input id="cl-busca" placeholder="Buscar cliente ou criar um serviço" autocomplete="off" spellcheck="false" value="${esc(est.busca)}">
           <button class="btn icon" data-a="cl-mic" id="cl-mic" title="Ditar" aria-label="Ditar" hidden>${icone('mic')}</button>
           <button class="btn icon" data-a="cl-ia" id="cl-ia" title="Ditar um novo serviço com IA" aria-label="Ditar com IA" hidden>${icone('ia')}</button></div>
         <div class="cl-achados" id="cl-achados" hidden></div>
       </div>
       ${est.rascunho ? htmlNovo() : ''}
       ${fc ? `<div class="filtro">Mostrando só ${esc(fc.nome)}<button data-a="cl-semfiltro" aria-label="Remover filtro">${icone('fechar')}</button></div>` : ''}
-      <nav class="cl-abas">${[['v', 'Visitas', g.v.length], ['e', 'A enviar', g.e.length], ['a', 'Em aberto', g.a.length], ['c', 'Contratos', ativos.length]].map(([k, r, n]) => `<button class="cl-aba" data-a="cl-aba" data-k="${k}" aria-selected="${est.aba === k}">${r} ${n}</button>`).join('')}</nav>
-      <div class="cl-board">
-        ${col('v', 'v', 'Visitas', g.v.length, cartoes('v'))}
-        ${col('e', 'e', 'Orçamentos a enviar', g.e.length, cartoes('e'))}
-        ${col('a', 'a', 'Orçamentos em aberto', g.a.length, cartoes('a') + recusados)}
-        ${col('c', 'c larga', 'Contratos', ativos.length, (g.c.length ? `<div class="cl-resumo"><div><b>${brl(aReceber)}</b><span>A receber</span></div><div class="vc"><b>${brl(vencido)}</b><span>Vencido</span></div><div class="rc"><b>${brl(recebidoMes)}</b><span>Recebido no mês</span></div></div>` : '')
-          + (ativos.length ? `<div class="cl-cards">${ativos.map(contratoHtml).join('')}</div>` : `<p class="cl-vazio">${VAZIO.c}</p>`)
-          + (quites.length ? `<details class="quit" ${foco ? 'open' : ''}><summary>${quites.length} ${quites.length === 1 ? 'contrato quitado' : 'contratos quitados'}</summary>${foco ? `<div class="cl-cards">${quites.map(contratoHtml).join('')}</div>` : '<div class="cl-cards" data-preg="q"></div>'}</details>` : ''))}
+      <div class="cl-lista">
+        ${grupo('v', 'Visitas', g.v, card)}
+        ${grupo('e', 'Orçamentos a enviar', g.e, card, soma(g.e))}
+        ${grupo('a', 'Orçamentos em aberto', g.a, card, soma(g.a))}
+        ${grupo('c', 'Contratos ativos', ativos, contratoHtml, ativos.reduce((t, s) => t + valorDoCartao(s), 0))}
+        ${quites.length ? grupo('q', 'Contratos quitados', quites, contratoHtml, quites.reduce((t, s) => t + valorContrato(s), 0)) : ''}
+        ${g.f.length ? grupo('f', 'Orçamentos recusados', g.f, card) : ''}
       </div>`;
-    // listas recolhidas: os cartões entram quando você abre
-    $$('[data-preg]', el).forEach((x) => { const de = x.closest('details'), k = x.dataset.preg; de.addEventListener('toggle', () => { if (de.open && !x.childElementCount) x.innerHTML = (k === 'f' ? g.f.map(card) : quites.map(contratoHtml)).join(''); }); });
     ligarComando(el);
     if (est.rascunho) ligarNovo(el);
     if (est.contrato) { ligarContrato(el); atualizarPrevia(el); }
     if (est.foco) {
-      const c = $(`.cc[data-sv="${CSS.escape(est.foco)}"]`, el); est.foco = null;
-      if (c) { const d = c.closest('details'); if (d) d.open = true; c.classList.add('foco'); setTimeout(() => c.scrollIntoView({ block: 'center' }), 60); }
+      const c = $(`[data-sv="${CSS.escape(est.foco)}"]`, el); est.foco = null;
+      if (c) { c.classList.add('foco'); setTimeout(() => c.scrollIntoView({ block: 'center' }), 60); }
     }
   }
 
   /* ---------- cartões ---------- */
+  /** Linha do serviço: o essencial à vista; o resto abre na setinha. */
+  function linhaHtml(s, c, { info = '', valor = '', acoes = '', dentro = '', cls = '' } = {}) {
+    const on = est.abertos.has(s.id) || est.obs[s.id];
+    return `<article class="cr ${cls} ${on ? 'on' : ''}" data-sv="${esc(s.id)}"><div class="cr-l">
+        <button type="button" class="cr-t" data-a="cl-abrir" data-id="${s.id}" aria-expanded="${!!on}">${icone('dir', 'seta')}<span><b>${esc(c.nome)}</b><small>${esc(s.tipo)}</small></span></button>
+        <div class="cr-i">${info}</div><div class="cr-v">${valor}</div>
+        <div class="cr-a">${acoes}<button class="btn icon" data-a="cl-mais" data-id="${s.id}" title="Mudar de etapa ou excluir" aria-label="Mais opções">${icone('pontos')}</button></div></div>
+      ${on ? `<div class="cr-d">${dentro}${obsHtml(s)}
+        <div class="cr-pe">${s.clienteId ? `<a class="btn sm" href="#/clientes/ficha/${esc(s.clienteId)}">${icone('clientes')}Ficha do cliente</a>` : ''}${Sis.ligacoes ? `<button class="btn sm" data-a="lg-servico" data-id="${s.id}">${icone('vinculo')}Tudo deste serviço</button>` : ''}${est.obs[s.id] ? '' : `<button class="btn sm ghost" data-a="cl-obs" data-id="${s.id}">${icone('editar')}${s.obs ? 'Editar observação' : 'Observação'}</button>`}${c.endereco ? `<button class="btn sm ghost" data-a="cl-mapa" data-id="${s.id}">${icone('mapa')}Mapa</button>` : ''}</div></div>` : ''}</article>`;
+  }
+  const enderecoHtml = (c) => (c.endereco ? `<p class="cr-end">${esc(c.endereco)}</p>` : '');
   function card(s) {
     const c = clientes.get(s.clienteId) || { nome: '?', endereco: '' };
     if (est.aExcluir === s.id) return confirmaHtml(s, c);
     if (est.contrato && est.contrato.sid === s.id) return formContratoHtml(s, c);
-    const d = diasDesde(s.mudouEm);
-    const meta = [];
-    if (s.etapa === 'agendada') {
-      const atrasada = s.dataVisita && s.dataVisita < hojeISO();
-      meta.push(`<span class="${atrasada ? 'tarde' : ''}">Visita ${dataCurta(s.dataVisita)}${s.horaVisita ? ' às ' + s.horaVisita : ''}${atrasada ? ', já passou' : ''}</span>`);
-    } else if (s.etapa === 'recusado') meta.push('<span>Recusado</span>');
-    else if (s.etapa !== 'aprovado') {
-      const cobrar = s.etapa === 'aberto' && d >= 7;
-      meta.push(`<span class="${cobrar ? 'tarde' : ''}">Parado há ${d} ${d === 1 ? 'dia' : 'dias'}${cobrar ? ', cobrar' : ''}</span>`);
-    }
-    if (c.endereco) meta.push(`<span>${esc(c.endereco)}</span>`);
-    let acs = '';
-    const orcs = Sis.orcamentos ? Sis.orcamentos.doServico(s.id) : [];
+    const d = diasDesde(s.mudouEm), ha = d === 0 ? 'hoje' : `há ${d} ${d === 1 ? 'dia' : 'dias'}`;
+    const x = { dentro: enderecoHtml(c) + ligasHtml(s) }, p = proposta(s);
     if (s.etapa === 'agendar') {
-      acs = `<div class="agendar"><input class="inp" type="date" data-vdata="${s.id}" value="${hojeISO()}"><input class="inp" type="time" data-vhora="${s.id}" value="${esc(s.horaVisita || '09:00')}" style="max-width:120px"><button class="btn sm suave" data-a="cl-marcar" data-id="${s.id}">Marcar visita</button><button class="btn sm ghost" data-a="cl-etapa" data-e="enviar" data-id="${s.id}" title="Pular a visita: vai direto para os orçamentos a enviar">Sem visita</button></div>`;
+      x.info = `Visita a marcar, ${ha}`;
+      x.acoes = `<button class="btn sm suave" data-a="cl-abrir" data-id="${s.id}">Marcar visita</button>`;
+      x.dentro += `<div class="agendar"><input class="inp" type="date" data-vdata="${s.id}" value="${hojeISO()}" aria-label="Dia da visita"><input class="inp" type="time" data-vhora="${s.id}" value="${esc(s.horaVisita || '09:00')}" aria-label="Hora da visita"><button class="btn sm primary" data-a="cl-marcar" data-id="${s.id}">Marcar</button><button class="btn sm ghost" data-a="cl-etapa" data-e="enviar" data-id="${s.id}" title="Vai direto para os orçamentos a enviar">Sem visita</button></div>`;
     } else if (s.etapa === 'agendada') {
-      acs = `<button class="btn sm suave" data-a="cl-etapa" data-e="enviar" data-id="${s.id}">Visita feita</button><button class="btn sm" data-a="cl-etapa" data-e="agendar" data-id="${s.id}">Remarcar</button>`;
+      const passou = s.dataVisita && s.dataVisita < hojeISO();
+      x.info = `<span class="${passou ? 'tarde' : ''}">${dataCurta(s.dataVisita)}${s.horaVisita ? ' às ' + s.horaVisita : ''}${passou ? ', já passou' : ''}</span>`;
+      x.acoes = `<button class="btn sm suave" data-a="cl-etapa" data-e="enviar" data-id="${s.id}">Visita feita</button>`;
+      x.dentro += `<div class="linkrow"><button class="btn sm" data-a="cl-etapa" data-e="agendar" data-id="${s.id}">Remarcar</button><button class="btn sm" data-a="cl-convite" data-id="${s.id}">${icone('compartilhar')}Enviar convite</button></div>`;
     } else if (s.etapa === 'enviar') {
-      acs = `${orcs.length || !Sis.orcamentos ? '' : `<button class="btn sm" data-a="cl-orc-novo" data-id="${s.id}">${icone('orcamento')}Montar orçamento</button>`}<button class="btn sm suave" data-a="cl-etapa" data-e="aberto" data-id="${s.id}">Orçamento enviado</button>`;
+      const tem = !Sis.orcamentos || Sis.orcamentos.doServico(s.id).length;
+      x.info = `<span class="${d >= 7 ? 'tarde' : ''}">Esperando ${ha}</span>`; x.valor = p.valor > 0 ? valorHtml(s, p) : '';
+      x.acoes = `${tem ? '' : `<button class="btn sm" data-a="cl-orc-novo" data-id="${s.id}">Montar</button>`}<button class="btn sm suave" data-a="cl-etapa" data-e="aberto" data-id="${s.id}">Já enviei</button>`;
     } else if (s.etapa === 'aberto') {
-      acs = `<button class="btn sm suave" data-a="cl-aprovar" data-id="${s.id}">Aprovado</button><button class="btn sm" data-a="cl-etapa" data-e="recusado" data-id="${s.id}">Recusado</button>`;
+      x.info = `<span class="${d >= 30 ? 'tarde' : d >= 7 ? 'morno' : ''}">Sem resposta ${ha}</span>`; x.valor = valorHtml(s, p);
+      x.acoes = `<button class="btn sm ghost" data-a="cl-etapa" data-e="recusado" data-id="${s.id}">Recusado</button><button class="btn sm suave" data-a="cl-aprovar" data-id="${s.id}">Aprovado</button>`;
     } else {
-      acs = `<button class="btn sm" data-a="cl-etapa" data-e="aberto" data-id="${s.id}">Reabrir</button>`;
+      x.info = `Recusado ${ha}`; x.valor = p.valor > 0 ? brl(p.valor) : ''; x.cls = 'fim';
+      x.acoes = `<button class="btn sm" data-a="cl-etapa" data-e="aberto" data-id="${s.id}">Reabrir</button>`;
     }
-    const links = s.etapa === 'agendada' && s.dataVisita ? `<div class="linkrow"><button class="btn sm ghost" data-a="cl-convite" data-id="${s.id}">${icone('compartilhar')}Enviar convite</button>${c.endereco ? `<button class="btn sm ghost" data-a="cl-mapa" data-id="${s.id}">${icone('mapa')}Mapa</button>` : ''}</div>` : '';
-    return `<article class="cc ${s.etapa === 'recusado' ? 'fim' : ''}" data-sv="${esc(s.id)}">
-      ${tituloHtml(s, c)}<div class="srv">${esc(s.tipo)}</div>
-      <div class="meta">${meta.join('')}</div>${ligasHtml(s)}${links}
-      ${obsHtml(s)}
-      <div class="acs">${acs}${iconesHtml(s)}</div>
-    </article>`;
+    return linhaHtml(s, c, x);
   }
-  const tituloHtml = (s, c) => `<h4>${s.clienteId ? `<a href="#/clientes/ficha/${esc(s.clienteId)}" title="Abrir a ficha do cliente">${esc(c.nome)}</a>` : esc(c.nome)}</h4>`;
-  /** Ícones do canto do cartão: ligações, observação e o menu com as etapas e a exclusão. */
-  const iconesHtml = (s) => `<span class="dir">${Sis.ligacoes ? `<button class="btn icon" data-a="lg-servico" data-id="${s.id}" title="Tudo deste serviço: orçamento, contrato, obra, diário" aria-label="Tudo deste serviço">${icone('vinculo')}</button>` : ''}<button class="btn icon" data-a="cl-obs" data-id="${s.id}" title="Observação" aria-label="Observação">${icone('editar')}</button><button class="btn icon" data-a="cl-mais" data-id="${s.id}" title="Mudar de etapa ou excluir" aria-label="Mais opções">${icone('pontos')}</button></span>`;
+  /** Valor na linha: do orçamento do sistema abre o orçamento; o digitado abre a edição. */
+  function valorHtml(s, p) {
+    if (p.orc) return `<a href="#/orcamentos/${esc(p.orc.id)}" title="Abrir o orçamento ${esc(p.orc.codigo)}">${brl(p.valor)}</a>${p.mensal ? `<small>+ ${brl(p.mensal)} por mês</small>` : ''}`;
+    return p.valor > 0 ? `<button type="button" data-a="cl-valor" data-id="${s.id}" title="Mudar o valor">${brl(p.valor)}</button>` : `<button type="button" class="falta" data-a="cl-valor" data-id="${s.id}">Pôr valor</button>`;
+  }
+  /** Valor da proposta: liga um orçamento que já existe no sistema ou guarda o valor digitado. */
+  function pedirValor(id) {
+    const s = servico(id); if (!s) return;
+    const soltos = (Sis.orcamentos ? Sis.orcamentos.soltosDe(s.clienteId) : []).filter((o) => o.total > 0 && o.status !== 'recusado').slice(0, 5);
+    ui.abrirModal({
+      titulo: 'Valor do orçamento', sub: esc(`${clientes.nome(s.clienteId)} · ${s.tipo}`),
+      corpo: `${soltos.length ? `<p class="small muted" style="margin-top:0">Orçamentos deste cliente que já estão no sistema:</p><div class="lg-ops">${soltos.map((o) => `<button type="button" class="btn cl-usarorc" data-orc="${esc(o.id)}"><span>${esc([o.codigo, o.titulo].filter(Boolean).join(' · '))}</span><b>${brl(o.total)}</b></button>`).join('')}</div><p class="small muted">Ou digite o valor:</p>` : ''}
+        <label class="f"><span>Valor enviado (R$)</span><input class="inp money" name="valor" inputmode="decimal" value="${esc(valorTxt(s.valorProposta))}" placeholder="Ex.: 9.800,00" autofocus></label>`,
+      aoAbrir: (el, m) => $$('[data-orc]', el).forEach((b) => b.addEventListener('click', () => { m.fechar(); Sis.orcamentos.ligar(b.dataset.orc, id); ui.toast('Orçamento ligado: o valor vem dele.'); Sis.desenhar(true); })),
+      botoes: [{ rot: 'Agora não' }, { rot: 'Salvar', classe: 'primary', acao: (m) => {
+        const v = r2(valorDe($('[name=valor]', m.el).value)), s2 = servico(id); if (!s2) return;
+        if (v > 0) s2.valorProposta = v; else delete s2.valorProposta;
+        salvarServico(s2); m.fechar(); Sis.desenhar(true);
+      } }],
+    });
+  }
+  A['cl-valor'] = (b) => pedirValor(b.dataset.id);
+  A['cl-grupo'] = (b) => { const k = b.dataset.k; abrirGrupo(k, !grupoAberto(k)); Sis.desenhar(true); };
+  A['cl-abrir'] = (b) => { const id = b.dataset.id; if (est.abertos.has(id)) { est.abertos.delete(id); est.obs[id] = false; } else est.abertos.add(id); Sis.desenhar(true); };
   /** O que já existe deste serviço nos outros módulos, em etiquetas que abrem direto. */
   function ligasHtml(s) {
     if (!Sis.ligacoes) return '';
@@ -375,7 +430,7 @@
     return s.obs ? `<div class="obs">${esc(s.obs)}</div>` : '';
   }
   function confirmaHtml(s, c) {
-    return `<article class="cc"><h4>${esc(c.nome)}</h4><div class="srv">${esc(s.tipo)}</div>
+    return `<article class="cc cl-form"><h4>${esc(c.nome)}</h4><div class="srv">${esc(s.tipo)}</div>
       <div class="meta"><span class="tarde">Excluir este serviço da carteira?</span></div>
       <div class="acs"><button class="btn sm primary perigo" data-a="cl-excluir-ok" data-id="${s.id}">Excluir</button><button class="btn sm" data-a="cl-excluir-nao">Manter</button></div></article>`;
   }
@@ -385,9 +440,7 @@
     if (est.contrato && est.contrato.sid === s.id) return formContratoHtml(s, c);
     const ct = s.contrato;
     if (!ct || ct.pendente) {
-      return `<article class="cc" data-sv="${esc(s.id)}">${tituloHtml(s, c)}<div class="srv">${esc(s.tipo)}</div>
-        <div class="meta"><span class="tarde">Contrato ainda sem dados de pagamento</span></div>${ligasHtml(s)}${obsHtml(s)}
-        <div class="acs"><button class="btn sm suave" data-a="cl-contrato" data-id="${s.id}">Preencher contrato</button>${iconesHtml(s)}</div></article>`;
+      return linhaHtml(s, c, { info: '<span class="tarde">Falta a forma de pagamento</span>', valor: ct && Number(ct.valor) > 0 ? brl(ct.valor) : '', dentro: enderecoHtml(c) + ligasHtml(s), acoes: `<button class="btn sm suave" data-a="cl-contrato" data-id="${s.id}">Preencher</button>` });
     }
     const total = valorContrato(s);
     const rec = somaParc(ct.parcelas, (p) => p.pago);
@@ -395,19 +448,24 @@
     const hoje = hojeISO();
     const linhas = ct.parcelas.map((p, i) => {
       const atras = !p.pago && p.venc && p.venc < hoje;
-      const q = p.pago ? 'Recebido em ' + dataBR(p.dataPago) + (p.valorPago ? `, ${brl(p.valorPago)}` : '') : p.venc ? 'Vence ' + dataBR(p.venc) + (atras ? ', vencida' : '') : med ? 'A receber' : 'Aguardando a entrega';
+      const q = p.pago ? 'Recebido em ' + dataBR(p.dataPago) + (p.valorPago ? `, ${brl(p.valorPago)}` : '') : p.venc ? 'Vence ' + dataBR(p.venc) + (atras ? ', vencida' : '') : med ? 'A receber' : 'Sem data de vencimento';
       return `<li class="parc ${p.pago ? 'pago' : ''} ${atras ? 'venc' : ''}"><button class="ck ${p.pago ? 'on' : ''}" data-a="cl-parcela" data-id="${s.id}" data-i="${i}" aria-label="${p.pago ? `Desfazer o recebimento de ${esc(p.desc)}` : `Registrar o recebimento de ${esc(p.desc)}`}">${icone('check')}</button>
         <button type="button" class="pd" data-a="cl-parc-editar" data-id="${s.id}" data-i="${i}" title="Editar a parcela">${esc(p.desc)}<span class="pq">${q}</span>${Sis.cobranca ? `<span class="cb-pchips">${Sis.cobranca.chipsParcela(p)}</span>` : ''}</button><span class="pv">${brl(p.valor)}</span></li>`;
     }).join('');
     const FORMA = { parcelado: 'parcelado', entrada: 'entrada + parcelas', entrega: 'por entrega', medicao: 'por medição' };
-    return `<article class="cc" data-sv="${esc(s.id)}">${tituloHtml(s, c)}<div class="srv">${esc(s.tipo)}</div>
-      <div class="meta"><span>${brl(total)}, ${FORMA[ct.forma] || 'por entrega'}</span><span>Recebido ${brl(ct.parcelas.reduce((t, p) => t + recebidoDe(p), 0))}</span></div>
-      <div class="prog"><i style="width:${total ? Math.min(100, (rec / total) * 100) : 0}%"></i></div>
-      ${ligasHtml(s)}${linhas ? `<ul class="parcs">${linhas}</ul>` : `<p class="cl-vazio">Nenhuma medição lançada ainda.</p>`}
-      ${med && saldo > 0.005 ? `<p class="parc-saldo">Saldo a medir: <b>${brl(saldo)}</b></p>` : ''}
-      <button type="button" class="btn sm ghost parc-mais" data-a="cl-parc-nova" data-id="${s.id}">${icone('mais')}${med ? 'Lançar medição' : 'Adicionar parcela'}</button>${obsHtml(s)}
-      <div class="acs">${Sis.contratos ? `<button class="btn sm" data-a="ct-do-servico" data-id="${s.id}">${icone('contrato')}${Sis.contratos.doServico(s.id) ? 'Contrato' : 'Gerar contrato'}</button>` : ''}<button class="btn sm ghost" data-a="cl-contrato" data-id="${s.id}" title="Valor e parcelas">Refazer pagamento</button><button class="btn sm ghost" data-a="cl-renovar" data-id="${s.id}" title="Criar este serviço de novo para o próximo ciclo">${icone('repetir')}Renovar</button>
-        ${iconesHtml(s)}</div></article>`;
+    const recebido = ct.parcelas.reduce((t, p) => t + recebidoDe(p), 0), pc = total ? Math.min(100, (rec / total) * 100) : 0;
+    const abertas = ct.parcelas.map((p, i) => ({ p, i })).filter((o) => !o.p.pago).sort((a, b) => ((a.p.venc || '9999') < (b.p.venc || '9999') ? -1 : 1));
+    const prox = abertas[0], tarde = prox && prox.p.venc && prox.p.venc < hoje;
+    const situ = !prox ? (saldo > 0.005 ? `${brl(saldo)} a medir` : `Recebido ${brl(recebido)}`) : `<span class="${tarde ? 'tarde' : ''}">${brl(prox.p.valor)} ${prox.p.venc ? `${tarde ? 'venceu' : 'vence'} ${dataBR(prox.p.venc)}` : 'sem data'}</span>`;
+    return linhaHtml(s, c, {
+      info: `<div class="cr-pr"><div class="prog" title="Recebido ${brl(recebido)} de ${brl(total)}"><i style="width:${pc}%"></i></div><small>${Math.round(pc)}%</small></div>${situ}`,
+      valor: brl(total),
+      acoes: prox ? `<button class="btn sm" data-a="cl-parcela" data-id="${s.id}" data-i="${prox.i}" title="Registrar o recebimento de ${esc(prox.p.desc)}">Receber</button>` : '',
+      dentro: `<p class="cr-end">${FORMA[ct.forma] ? FORMA[ct.forma].charAt(0).toUpperCase() + FORMA[ct.forma].slice(1) : 'Por entrega'}. Recebido ${brl(recebido)} de ${brl(total)}.${c.endereco ? ` ${esc(c.endereco)}` : ''}</p>${ligasHtml(s)}
+        ${linhas ? `<ul class="parcs">${linhas}</ul>` : '<p class="cl-vazio">Nenhuma medição lançada ainda.</p>'}
+        ${med && saldo > 0.005 ? `<p class="parc-saldo">Saldo a medir: <b>${brl(saldo)}</b></p>` : ''}
+        <div class="linkrow"><button type="button" class="btn sm" data-a="cl-parc-nova" data-id="${s.id}">${icone('mais')}${med ? 'Lançar medição' : 'Adicionar parcela'}</button><button class="btn sm" data-a="cl-contrato" data-id="${s.id}" title="Valor e parcelas">Refazer pagamento</button>${Sis.contratos ? `<button class="btn sm" data-a="ct-do-servico" data-id="${s.id}">${icone('contrato')}${Sis.contratos.doServico(s.id) ? 'Contrato' : 'Gerar contrato'}</button>` : ''}<button class="btn sm ghost" data-a="cl-renovar" data-id="${s.id}" title="Criar este serviço de novo para o próximo ciclo">${icone('repetir')}Renovar</button></div>`,
+    });
   }
 
   /* ---------- contrato ---------- */
@@ -417,7 +475,7 @@
     const O = Sis.orcamentos, ligados = O ? O.doServico(s.id) : [], ops = ligados.concat(O && !ligados.length ? O.soltosDe(s.clienteId).filter((o) => o.status !== 'recusado') : []);
     const escolhido = ops.find((o) => o.id === (orcId || ct.orcamentoId)) || (ligados.length ? ligados.find((o) => o.status === 'aprovado') || ligados.find((o) => o.status === 'enviado') || ligados[0] : null);
     // o valor vem do contrato, e não do que ficou digitado antes: a soma das parcelas é o valor de hoje
-    const val = ct.pendente || !ps.length ? Number(ct.valor) || 0 : r2(valorContrato(s));
+    const val = (ct.pendente || !ps.length ? Number(ct.valor) || 0 : r2(valorContrato(s))) || (escolhido ? 0 : Number(s.valorProposta) || 0);
     est.contrato = { sid: s.id, orcs: ops, orcId: escolhido ? escolhido.id : '', valor: !val && escolhido ? String(escolhido.total).replace('.', ',') : val ? String(val).replace('.', ',') : '', forma: ct.pendente ? '' : ct.forma || '', n: '2', primeira: hojeISO(), marcos: [{ desc: '', pct: '' }], entrada: '', entradaData: hojeISO(), manter: true };
     // refazendo: volta com o que estava (com parcelas recebidas, a divisão é só do saldo)
     const abertas = ps.filter((p) => !p.pago), base = abertas.length && abertas.length < ps.length ? abertas : ps;
@@ -447,6 +505,8 @@
     const r = montarParcelas(Object.assign({}, f, { valor: String(resto).replace('.', ',') }));
     if (r.erro) return r;
     // a numeração segue a das que já entraram
+    // por entrega: os marcos dividem o saldo, mas o texto diz quanto cada um é do contrato inteiro
+    if (f.forma === 'entrega') r.parcelas.forEach((p) => { p.desc = `${p.desc.replace(/\s*\([\d.,]+%\)$/, '')} (${String(r2((p.valor / total) * 100)).replace('.', ',')}%)`; });
     const k = pagas.length, n = r.parcelas.length, num = /^Parcela \d+ de \d+$/;
     const ant = pagas.map((p, i) => (num.test(p.desc) ? Object.assign({}, p, { desc: `Parcela ${i + 1} de ${k + n}` }) : Object.assign({}, p)));
     return { parcelas: ant.concat(r.parcelas.map((p, i) => (num.test(p.desc) ? Object.assign(p, { desc: `Parcela ${k + i + 1} de ${k + n}` }) : p))), mantidas: k, falta: r.falta };
@@ -468,7 +528,7 @@
   }
   function formContratoHtml(s, c) {
     const f = est.contrato;
-    const pagas = recebidasDe(s, f);
+    const pagas = recebidasDe(s, f), sugere = ((f.orcs || []).find((o) => o.id === f.orcId) || {}).pagamentos || [];
     let corpo = '';
     if (f.forma === 'entrada') {
       corpo = `<div class="grid2"><label class="f"><span>Entrada (R$ ou %)</span><input class="inp" id="cf-ent" inputmode="decimal" value="${esc(f.entrada || '')}" placeholder="Ex.: 3.000,00 ou 30%"></label>
@@ -479,14 +539,15 @@
       corpo = `<div class="grid2"><label class="f"><span>Quantas parcelas</span><input class="inp" id="cf-n" inputmode="numeric" value="${esc(f.n)}"></label>
         <label class="f"><span>Primeiro pagamento</span><input class="inp" type="date" id="cf-data" value="${esc(f.primeira)}"></label></div>`;
     } else if (f.forma === 'entrega') {
-      corpo = `<div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">Marcos de entrega</span><div class="marcos" id="cf-marcos">${f.marcos.map((m, i) => `<div class="mrc"><input class="inp md" data-i="${i}" value="${esc(m.desc)}" placeholder="Assinatura do contrato"><input class="inp mp" data-i="${i}" value="${esc(m.pct)}" inputmode="decimal" placeholder="%"><button type="button" class="btn icon" data-a="cl-cf-tiramarco" data-i="${i}" aria-label="Remover marco">${icone('fechar')}</button></div>`).join('')}</div>
+      corpo = `<div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">${pagas.length && f.manter ? `Marcos de entrega: divisão do saldo de ${brl(Math.max(0, valorDe(f.valor) - somaParc(pagas)))}` : 'Marcos de entrega'}</span><div class="marcos" id="cf-marcos">${f.marcos.map((m, i) => `<div class="mrc"><input class="inp md" data-i="${i}" value="${esc(m.desc)}" placeholder="Assinatura do contrato"><input class="inp mp" data-i="${i}" value="${esc(m.pct)}" inputmode="decimal" placeholder="%"><button type="button" class="btn icon" data-a="cl-cf-tiramarco" data-i="${i}" aria-label="Remover marco">${icone('fechar')}</button></div>`).join('')}</div>
         <button type="button" class="btn sm" data-a="cl-cf-maismarco">${icone('mais')}Adicionar marco</button></div>`;
     }
-    return `<article class="cc" style="border-color:var(--brand-100)"><h4>${esc(c.nome)}</h4><div class="srv">${esc(s.tipo)}</div>
+    return `<article class="cc cl-form"><h4>${esc(c.nome)}</h4><div class="srv">${esc(s.tipo)}</div>
       <div class="meta"><span>${s.contrato && !s.contrato.pendente ? 'Refazer o pagamento do contrato.' : 'Orçamento aprovado. Registre o contrato.'}</span></div>
  ${(f.orcs || []).length ? `<label class="f"><span>Orçamento aprovado</span><select class="inp" id="cf-orc"><option value="">Nenhum destes</option>${f.orcs.map((o) => `<option value="${esc(o.id)}" ${o.id === f.orcId ? 'selected' : ''}>${esc([o.codigo, brl(o.total)].filter(Boolean).join(' · '))}</option>`).join('')}</select></label>` : ''}
       <label class="f"><span>Valor do contrato</span><input class="inp" id="cf-valor" inputmode="decimal" value="${esc(f.valor)}" placeholder="0,00"></label>
       <div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">Forma de pagamento</span><div class="tipos"><button type="button" class="tipo ${f.forma === 'parcelado' ? 'on' : ''}" data-a="cl-cf-forma" data-f="parcelado">Parcelado</button><button type="button" class="tipo ${f.forma === 'entrada' ? 'on' : ''}" data-a="cl-cf-forma" data-f="entrada">Entrada + parcelas</button><button type="button" class="tipo ${f.forma === 'entrega' ? 'on' : ''}" data-a="cl-cf-forma" data-f="entrega">Por entrega</button><button type="button" class="tipo ${f.forma === 'medicao' ? 'on' : ''}" data-a="cl-cf-forma" data-f="medicao">Por medição</button></div></div>
+      ${sugere.length ? `<div class="cl-sug"><span>Na proposta</span>${sugere.map((x) => `<p><b>${esc(x.titulo || '')}</b>${x.texto ? ` ${esc(x.texto)}` : ''}${x.valor ? ` <button type="button" class="btn sm" data-a="cl-cf-usar" data-v="${esc(x.valor)}">Usar ${brl(x.valor)}</button>` : ''}</p>`).join('')}</div>` : ''}
       ${corpo}
       ${pagas.length ? `<label class="chk"><input type="checkbox" id="cf-manter" ${f.manter ? 'checked' : ''}><span>Manter ${pagas.length === 1 ? 'a parcela já recebida' : `as ${pagas.length} parcelas já recebidas`} (${brl(somaParc(pagas))}) e dividir só o saldo</span></label>` : ''}
       <p class="previa" id="cf-previa"></p>
@@ -518,8 +579,8 @@
     if (est.contrato.forma === 'entrega') {
       const soma = Math.round(est.contrato.marcos.reduce((a, m) => a + pctDe(m.pct), 0) * 100) / 100;
       const falta = Math.round((100 - soma) * 100) / 100;
-      txt += `\nSoma dos marcos: ${soma}%`;
-      if (r.falta) { txt += falta > 0 ? `, faltam ${falta}%` : `, passou ${-falta}%`; el.classList.add('erro'); }
+      txt += `\nSoma dos marcos: ${String(soma).replace('.', ',')}%${r.mantidas ? ' do saldo' : ''}`;
+      if (r.falta) { txt += falta > 0 ? `, faltam ${String(falta).replace('.', ',')}%` : `, passou ${String(-falta).replace('.', ',')}%`; el.classList.add('erro'); }
     }
     el.textContent = txt;
   }
@@ -527,9 +588,10 @@
     $$('.cc input', el).forEach((i) => i.addEventListener('input', atualizarPrevia));
     const so = $('#cf-orc', el);
     if (so) so.addEventListener('change', () => {
-      est.contrato.orcId = so.value;
+      capturar(); est.contrato.orcId = so.value;
       const o = est.contrato.orcs.find((x) => x.id === so.value);
-      if (o && o.total > 0) { $('#cf-valor', el).value = String(o.total).replace('.', ','); atualizarPrevia(); }
+      if (o && o.total > 0) est.contrato.valor = String(o.total).replace('.', ',');
+      Sis.desenhar(true);
     });
   }
 
@@ -657,7 +719,6 @@
   }
 
   /* ---------- ações ---------- */
-  A['cl-aba'] = (b) => { est.aba = b.dataset.k; Sis.desenhar(true); };
   A['cl-ver'] = (b) => { est.filtro = b.dataset.id; est.busca = ''; Sis.desenhar(true); };
   A['cl-semfiltro'] = () => { est.filtro = null; if (location.hash.includes('?c=')) location.hash = '#/clientes'; else Sis.desenhar(true); };
   A['cl-novo'] = (b) => {
@@ -702,7 +763,7 @@
     ui.toast('Visita marcada. Ela já aparece na agenda.');
     Sis.desenhar(true);
   };
-  const DITO = { agendar: 'Voltou para as visitas a marcar.', enviar: 'Foi para os orçamentos a enviar.', aberto: 'Orçamento em aberto, aguardando a resposta.', recusado: 'Marcado como recusado. Fica no fim de "Em aberto".' };
+  const DITO = { agendar: 'Voltou para as visitas a marcar.', enviar: 'Foi para os orçamentos a enviar.', aberto: 'Orçamento em aberto, aguardando a resposta.', recusado: 'Marcado como recusado. Fica em "Orçamentos recusados", no fim da tela.' };
   /** Muda a etapa e deixa desfazer (o orçamento ligado volta junto). */
   function etapaComDesfazer(id, etapa) {
     const r = store.get(T, id); if (!r) return;
@@ -711,7 +772,11 @@
     if (etapa === 'enviar' && de === 'agendada' && !orcs.length && Sis.orcamentos) { ui.toast('Visita feita. Falta o orçamento.', '', { rot: 'Montar orçamento', fn: () => Sis.orcamentos.criarPara(id) }); return; }
     if (DITO[etapa]) ui.toast(DITO[etapa], '', { rot: 'Desfazer', fn: () => { store.salvar(T, id, 'servico', r.dados, r.grupo); orcs.forEach(([o, st]) => Sis.orcamentos.porStatus(o, st)); Sis.desenhar(true); } });
   }
-  A['cl-etapa'] = (b) => etapaComDesfazer(b.dataset.id, b.dataset.e);
+  A['cl-etapa'] = (b) => {
+    const s = servico(b.dataset.id), de = s && s.etapa;
+    etapaComDesfazer(b.dataset.id, b.dataset.e);
+    if (de === 'enviar' && b.dataset.e === 'aberto' && !(proposta(servico(b.dataset.id)).valor > 0)) pedirValor(b.dataset.id);
+  };
   A['cl-aprovar'] = (b) => abrirContrato(servico(b.dataset.id));
   A['cl-contrato'] = (b) => abrirContrato(servico(b.dataset.id));
   A['cl-cf-forma'] = (b) => {
@@ -720,6 +785,7 @@
     if (b.dataset.f === 'entrada' && f.forma !== 'entrada' && f.primeira === hojeISO()) f.primeira = maisMeses(hojeISO(), 1);
     f.forma = b.dataset.f; Sis.desenhar(true);
   };
+  A['cl-cf-usar'] = (b) => { capturar(); est.contrato.valor = String(b.dataset.v).replace('.', ','); Sis.desenhar(true); };
   A['cl-cf-maismarco'] = () => { capturar(); est.contrato.marcos.push({ desc: '', pct: '' }); Sis.desenhar(true); };
   A['cl-cf-tiramarco'] = (b) => { capturar(); est.contrato.marcos.splice(+b.dataset.i, 1); if (!est.contrato.marcos.length) est.contrato.marcos.push({ desc: '', pct: '' }); Sis.desenhar(true); };
   A['cl-cf-cancelar'] = () => { est.contrato = null; Sis.desenhar(true); };
