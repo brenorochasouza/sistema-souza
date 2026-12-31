@@ -674,24 +674,52 @@ window.RDOB = (function () {
   /* ---------------- ponte do Google Drive ---------------- */
   async function ponte(payload, cfg = config()) {
     if (!cfg.ponte.url) throw new Error('A ponte do Google Drive ainda não foi configurada.');
-    let res;
-    try { res = await fetch(cfg.ponte.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ senha: cfg.ponte.senha }, payload)) }); }
-    catch (e) { throw new Error('Não foi possível falar com a ponte do Drive. Confira o endereço e a internet.'); }
-    const txt = await res.text();
+    let txt;
+    try { txt = await comPrazo((payload.base64 || '').length, async (signal) => { const x = await fetch(cfg.ponte.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ senha: cfg.ponte.senha }, payload)), signal }); return x.text(); }); }
+    catch (e) { throw new Error(e.parou || 'Não foi possível falar com a ponte do Drive. Confira o endereço e a internet.'); }
     let j;
     try { j = JSON.parse(txt); } catch { throw new Error('A ponte do Drive não respondeu como esperado. Confira se ela foi implantada como "App da Web" com acesso "Qualquer pessoa".'); }
     if (!j.ok) throw new Error(j.erro || 'A ponte do Drive recusou o envio.');
     return j;
   }
+  /* O celular congela a página quando a pessoa sai do app, e o envio que estava no meio pode nunca mais responder.
+     Todo envio ao Drive tem prazo, e o que ficou parado enquanto o app esteve fechado recomeça na volta. */
+  const envios = new Set(); let saiuEm = 0;
+  async function comPrazo(tamanho, fn) {
+    const c = typeof AbortController === 'function' ? new AbortController() : null;
+    const env = { parar() { env.parou = 'O envio parou no meio e vai recomeçar. Deixe o app aberto até terminar.'; if (c) c.abort(); } };
+    const t = setTimeout(env.parar, 90000 + tamanho / 25); // no mínimo 25 KB por segundo
+    envios.add(env);
+    try { return await fn(c ? c.signal : undefined); }
+    catch (e) { if (env.parou) throw Object.assign(new Error(env.parou), { parou: env.parou }); throw e; }
+    finally { clearTimeout(t); envios.delete(env); }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { saiuEm = Date.now(); return; }
+    manterAcesa();
+    if (!saiuEm || Date.now() - saiuEm < 20000) return;
+    const parados = [...envios]; // 8 s para a resposta que já estava a caminho
+    if (parados.length) setTimeout(() => parados.forEach((x) => { if (envios.has(x)) x.parar(); }), 8000);
+  });
+  /** Tela acesa enquanto uma original sobe: se ela apaga, o celular interrompe o envio. */
+  let trava = null;
+  async function manterAcesa() {
+    if (!F.rodando.drive || trava || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+    try {
+      const x = await navigator.wakeLock.request('screen');
+      if (!F.rodando.drive) { x.release().catch(() => {}); return; }
+      trava = x; x.addEventListener('release', () => { if (trava === x) trava = null; });
+    } catch { /* bateria fraca ou navegador sem o recurso */ }
+  }
+  const soltarTela = () => { if (trava) { trava.release().catch(() => {}); trava = null; } };
   /** Equipe: a original vai pela função ponte-drive, que confere o login e guarda a senha da ponte.
       Vale quando o banco responde url 'funcao' (acesso_externo_rdo_senha.sql); até lá, o envio é o de sempre. */
   const pelaFuncao = (cfg) => cfg.ponte.url === 'funcao';
   async function ponteEquipe(dados, corpo) {
     await renovar(false);
-    let res;
-    try { res = await fetch(url('/functions/v1/ponte-drive'), { method: 'POST', headers: { apikey: S.sb.chave, Authorization: 'Bearer ' + S.sessao.access_token, 'Content-Type': 'text/plain', 'x-dados': encodeURIComponent(JSON.stringify(dados)) }, body: corpo || '' }); }
-    catch (e) { throw new Error('Não foi possível falar com a ponte do Drive. Confira a internet.'); }
-    const j = await res.json().catch(() => null);
+    let j;
+    try { j = await comPrazo((corpo || '').length, async (signal) => { const x = await fetch(url('/functions/v1/ponte-drive'), { method: 'POST', headers: { apikey: S.sb.chave, Authorization: 'Bearer ' + S.sessao.access_token, 'Content-Type': 'text/plain', 'x-dados': encodeURIComponent(JSON.stringify(dados)) }, body: corpo || '', signal }); return JSON.parse(await x.text() || 'null'); }); }
+    catch (e) { if (e instanceof SyntaxError) j = null; else throw new Error(e.parou || 'Não foi possível falar com a ponte do Drive. Confira a internet.'); }
     if (!j || !j.ok) throw new Error((j && j.erro) || 'A ponte do Drive não respondeu como esperado.');
     return j;
   }
@@ -710,24 +738,30 @@ window.RDOB = (function () {
 
   /* ---------------- fila de fotos ---------------- */
   const locais = new Map(); // id da foto -> URL local da cópia reduzida
-  const F = { recs: new Map(), rodando: false, erro: null };
+  const F = { recs: new Map(), rodando: { print: false, drive: false }, erros: { print: null, drive: null }, get erro() { return this.erros.print || this.erros.drive; } };
+  /* As fotos ficam no aparelho como bytes. Guardadas como arquivo, o iPhone às vezes não consegue mais abri-las depois que o app fecha. */
+  const bytes = (b) => new Promise((ok, erro) => { const l = new FileReader(); l.onload = () => ok(l.result); l.onerror = () => erro(l.error); l.readAsArrayBuffer(b); });
+  const comoBlob = (x, tipo) => (x instanceof ArrayBuffer ? new Blob([x], { type: tipo || 'image/jpeg' }) : x);
   const pasta = (s) => String(s || '').replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
   const p3 = (n) => String(n || 0).padStart(3, '0');
   const fotos = {
     async carregar() {
       const recs = (await op('fotos', 'readonly', (s) => s.getAll())) || [];
       F.recs.clear();
-      recs.forEach((r) => { F.recs.set(r.id, { id: r.id, obraId: r.obraId, diarioId: r.diarioId, path: r.path, printOk: r.printOk, driveOk: r.driveOk, apagar: r.apagar }); if (r.print && !locais.has(r.id)) locais.set(r.id, URL.createObjectURL(r.print)); });
+      recs.forEach((r) => { F.recs.set(r.id, { id: r.id, obraId: r.obraId, diarioId: r.diarioId, path: r.path, printOk: r.printOk, driveOk: r.driveOk, apagar: r.apagar }); if (r.print && !locais.has(r.id)) locais.set(r.id, URL.createObjectURL(comoBlob(r.print))); });
     },
     contagem() {
-      let enviar = 0, ponteN = 0;
+      let enviar = 0, ponteN = 0, ilegiveis = 0;
       const temPonte = !!config().ponte.url;
-      F.recs.forEach((r) => { if (r.apagar) return; if (!r.printOk || (temPonte && !r.driveOk)) enviar++; else if (!r.driveOk) ponteN++; });
-      return { enviar, ponte: ponteN, erro: F.erro };
+      F.recs.forEach((r) => { if (r.apagar) return; if (r.ilegivel && r.printOk) ilegiveis++; else if (!r.printOk || (temPonte && !r.driveOk)) enviar++; else if (!r.driveOk) ponteN++; });
+      return { enviar, ponte: ponteN, ilegiveis, erro: F.erro };
     },
     /** Guarda a foto no aparelho e coloca na fila de envio. */
     async adicionar({ id, obraId, diarioId, path, print, original, tipo }) {
-      const rec = { id, obraId, diarioId, path, print, original, tipo: tipo || original.type || 'image/jpeg', printOk: false, driveOk: false, criadoEm: Date.now() };
+      let pb, ob;
+      try { [pb, ob] = await Promise.all([bytes(print), bytes(original)]); if (!ob.byteLength) throw new Error('vazia'); }
+      catch (e) { throw new Error('o celular não conseguiu ler esta foto. Escolha de novo; se ela estiver na nuvem, abra na galeria antes.'); }
+      const rec = { id, obraId, diarioId, path, print: pb, original: ob, tipo: tipo || original.type || 'image/jpeg', printOk: false, driveOk: false, criadoEm: Date.now() };
       // pede ao navegador para não descartar a fila quando faltar espaço
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch { /* navegador antigo */ }
       try { await op('fotos', 'readwrite', (s) => { s.put(rec); }); }
@@ -738,7 +772,7 @@ window.RDOB = (function () {
       setTimeout(() => fotos.processar(), 300);
     },
     src(f) { return locais.get(f.id) || (f.path ? urlPublica(f.path) : ''); },
-    pendente(f) { const r = F.recs.get(f.id); return r ? { print: !r.printOk, drive: !r.driveOk } : null; },
+    pendente(f) { const r = F.recs.get(f.id); return r ? { print: !r.printOk, drive: !r.driveOk, ilegivel: !!r.ilegivel } : null; },
     /** Fotos desta obra ainda na fila deste aparelho (sem contar as marcadas para apagar). */
     daObra(obraId) { return [...F.recs.values()].filter((r) => r.obraId === obraId && !r.apagar); },
     async purgarObra(obraId) {
@@ -768,40 +802,8 @@ window.RDOB = (function () {
       setTimeout(() => fotos.processar(), 300);
     },
     /** Envia a fila: primeiro a cópia reduzida (Supabase) de todas as fotos, depois as originais (Drive).
-        Uma foto com problema não segura as outras; o último erro fica no aviso. */
-    async processar() {
-      if (F.rodando || !S.sessao || !S.sb || !navigator.onLine || !F.recs.size) return;
-      F.rodando = true;
-      const inicio = new Set(F.recs.keys());
-      let erro = null, semRede = false;
-      try {
-        const cfg = config();
-        for (const fase of ['print', 'drive']) {
-          if (fase === 'drive' && !cfg.ponte.url) break;
-          let falhas = 0;
-          for (const meta of [...F.recs.values()]) {
-            if (!F.recs.has(meta.id)) continue;
-            try { await passoFoto(meta, fase, cfg); }
-            catch (e) {
-              if (semConexao(e)) { semRede = true; break; }
-              erro = (fase === 'drive' ? 'Drive: ' : '') + (e.message || String(e));
-              // a ponte com problema costuma falhar em todas: depois de 3 erros seguidos, espera a próxima rodada
-              if (++falhas >= 3) break;
-              continue;
-            }
-            falhas = 0;
-          }
-          if (semRede) break;
-        }
-        F.erro = erro;
-      } finally {
-        F.rodando = false;
-        F.ultimaVez = Date.now();
-        avisarEstado();
-        // fotos que entraram na fila durante o envio (importação, várias fotos de uma vez)
-        if (!F.erro && !semRede && navigator.onLine && [...F.recs.keys()].some((k) => !inicio.has(k))) setTimeout(() => fotos.processar(), 500);
-      }
-    },
+        As duas etapas andam separadas: uma original demorada não segura a cópia de uma foto nova. */
+    async processar() { await rodarFase('print'); await rodarFase('drive'); },
     /** Confere no Supabase se a cópia de cada foto das obras existe. Devolve as que faltam. */
     async conferir(progresso) {
       const lista = [];
@@ -821,36 +823,75 @@ window.RDOB = (function () {
       return { total: lista.length, faltam };
     },
   };
+  /** Uma etapa da fila. Uma foto com problema não segura as outras; o último erro fica no aviso. */
+  async function rodarFase(fase) {
+    if (F.rodando[fase] || !S.sessao || !S.sb || !navigator.onLine) return;
+    const cfg = config();
+    if (fase === 'drive' && !cfg.ponte.url) { F.erros.drive = null; return; }
+    const falta = (m) => (fase === 'print' ? m.apagar || !m.printOk : !m.apagar && !m.driveOk);
+    if (![...F.recs.values()].some(falta)) { if (F.erros[fase]) { F.erros[fase] = null; avisarEstado(); } return; }
+    F.rodando[fase] = true;
+    if (fase === 'drive') manterAcesa();
+    avisarEstado();
+    const inicio = new Set(F.recs.keys());
+    let erro = null, semRede = false, falhas = 0;
+    try {
+      for (const meta of [...F.recs.values()].filter(falta)) {
+        if (!F.recs.has(meta.id)) continue;
+        try { await passoFoto(meta, fase, cfg); }
+        catch (e) {
+          if (semConexao(e)) { semRede = true; break; }
+          if (e.ilegivel) continue; // tem aviso próprio
+          erro = (fase === 'drive' ? 'Drive: ' : '') + (e.message || String(e));
+          // a ponte com problema costuma falhar em todas: depois de 3 erros seguidos, espera a próxima rodada
+          if (++falhas >= 3) break;
+          continue;
+        }
+        falhas = 0;
+      }
+      F.erros[fase] = erro;
+    } finally {
+      F.rodando[fase] = false;
+      F.ultimaVez = Date.now();
+      if (fase === 'drive') soltarTela();
+      avisarEstado();
+      // fotos que entraram na fila durante o envio (importação, várias fotos de uma vez)
+      if (!erro && !semRede && navigator.onLine && [...F.recs.keys()].some((k) => !inicio.has(k))) setTimeout(() => fotos.processar(), 500);
+    }
+  }
   /** Um passo da fila para uma foto: 'print' (exclusão e cópia reduzida) ou 'drive' (original). */
   async function passoFoto(meta, fase, cfg) {
+    const tirar = async (id) => { await op('fotos', 'readwrite', (s) => { s.delete(id); }); F.recs.delete(id); };
+    const apagarNoDrive = (id) => (pelaFuncao(cfg) ? ponteEquipe({ acao: 'apagar', id }) : ponte({ acao: 'apagar', ids: [id] }, cfg)).catch(() => { /* fica no Drive */ });
     const rec = await op('fotos', 'readonly', (s) => s.get(meta.id));
     if (!rec) { F.recs.delete(meta.id); return; }
     if (rec.apagar) {
       if (fase !== 'print') return;
       try { if (rec.path) await apagarArquivos([rec.path]); } catch (e) { if (e.status !== 404 && e.status !== 400) throw e; }
-      if (rec.driveId && cfg.ponte.url) { try { await (pelaFuncao(cfg) ? ponteEquipe({ acao: 'apagar', id: rec.driveId }) : ponte({ acao: 'apagar', ids: [rec.driveId] }, cfg)); } catch { /* fica no Drive */ } }
-      await op('fotos', 'readwrite', (s) => { s.delete(rec.id); });
-      F.recs.delete(rec.id);
+      if (rec.driveId && cfg.ponte.url) await apagarNoDrive(rec.driveId);
+      await tirar(rec.id);
       return;
     }
     const dRec = store.get('diarios', rec.diarioId);
-    if (!dRec) { await op('fotos', 'readwrite', (s) => { s.delete(rec.id); }); F.recs.delete(rec.id); return; }
-    if (fase === 'print' && !rec.printOk) {
-      await enviarArquivo(rec.path, rec.print, 'image/jpeg');
-      rec.printOk = true;
-    }
-    if (fase === 'drive' && !rec.driveOk && cfg.ponte.url) {
+    if (!dRec) { await tirar(rec.id); return; }
+    let resp = null;
+    if (fase === 'print' && !rec.printOk) await enviarArquivo(rec.path, comoBlob(rec.print), 'image/jpeg');
+    if (fase === 'drive' && !rec.driveOk) {
       const d = dRec.dados, oRec = store.get('obras', rec.obraId);
       const obra = (oRec && oRec.dados) || {};
       const lista = window.RDO.servicos(obra);
       const f = (d.fotos || []).find((x) => x.id === rec.id);
-      if (!f) { await op('fotos', 'readwrite', (s) => { s.delete(rec.id); }); F.recs.delete(rec.id); return; }
+      if (!f) { await tirar(rec.id); return; }
       const sv = lista.find((x) => x.id === f.servicoId);
       const seq = (d.fotos || []).indexOf(f) + 1;
       const ext = /png/i.test(rec.tipo) ? 'png' : /heic|heif/i.test(rec.tipo) ? 'heic' : 'jpg';
       const nome = pasta(`RDO ${p3(d.numero)} - ${sv ? `${sv.num ? sv.num + ' ' : ''}${sv.desc}` : String(f.legenda || '').trim().slice(0, 60) || 'Geral da obra'} - ${String(seq).padStart(2, '0')} (${rec.id.slice(0, 6)})`) + '.' + ext;
-      const base64 = await blobBase64(rec.original);
-      const resp = pelaFuncao(cfg) ? await ponteEquipe({ acao: 'foto', diario: rec.diarioId, foto: rec.id, nome, tipo: rec.tipo }, base64) : await ponte({
+      let base64 = '';
+      try { base64 = await blobBase64(comoBlob(rec.original, rec.tipo)); } catch { /* o aparelho não abre mais o arquivo */ }
+      const m = F.recs.get(rec.id);
+      if (m) m.ilegivel = !base64;
+      if (!base64) { avisarEstado(); throw Object.assign(new Error('A original não pôde ser lida neste aparelho.'), { ilegivel: true }); }
+      resp = pelaFuncao(cfg) ? await ponteEquipe({ acao: 'foto', diario: rec.diarioId, foto: rec.id, nome, tipo: rec.tipo }, base64) : await ponte({
         acao: 'foto',
         obra: pasta(`${obra.contrato ? obra.contrato + ' - ' : ''}${obra.nome || 'Obra'}`),
         dia: pasta(`${d.data} - RDO nº ${p3(d.numero)}`),
@@ -858,17 +899,27 @@ window.RDOB = (function () {
         tipo: rec.tipo,
         base64,
       }, cfg);
-      marcarDrive(rec.diarioId, rec.obraId, rec.id, resp);
-      rec.driveOk = true;
     }
-    if (rec.printOk && rec.driveOk) {
-      await op('fotos', 'readwrite', (s) => { s.delete(rec.id); });
-      F.recs.delete(rec.id);
-    } else {
-      if (rec.driveOk) rec.original = null; // já está no Drive: libera o espaço do aparelho
-      await op('fotos', 'readwrite', (s) => { s.put(rec); });
-      F.recs.set(rec.id, { id: rec.id, obraId: rec.obraId, diarioId: rec.diarioId, path: rec.path, printOk: rec.printOk, driveOk: rec.driveOk });
+    // relê e grava de uma vez: a outra etapa pode ter avançado, ou a foto pode ter sido excluída durante o envio
+    let at = null;
+    await op('fotos', 'readwrite', (s) => {
+      const q = s.get(rec.id);
+      q.onsuccess = () => {
+        at = q.result || null;
+        if (!at || at.apagar) return;
+        if (fase === 'print') at.printOk = true;
+        if (resp) { at.driveOk = true; at.original = null; } // já está no Drive: libera o espaço do aparelho
+        if (at.printOk && at.driveOk) s.delete(at.id); else s.put(at);
+      };
+    });
+    if (!at || at.apagar) {
+      if (resp && resp.id) await apagarNoDrive(resp.id);
+      else if (fase === 'print') await apagarArquivos([rec.path]).catch(() => {});
+      return;
     }
+    if (resp) marcarDrive(rec.diarioId, rec.obraId, rec.id, resp);
+    if (at.printOk && at.driveOk) F.recs.delete(at.id);
+    else { const m = F.recs.get(at.id); if (m) Object.assign(m, { printOk: at.printOk, driveOk: at.driveOk }); }
     avisarEstado();
   }
   /** Grava no diário o endereço da original no Drive (sem mexer no resto do diário). */

@@ -8,7 +8,7 @@
 (function () {
   const cfg = window.SOUZA_CONFIG || {};
   const FUNCAO = String(cfg.rdoUrl || '').replace(/\/+$/, '') + '/functions/v1/assinar', CHAVE = cfg.rdoChave || '';
-  const LOGO = '../img/logo.png?v=1.4.74', FONE = '(71) 99723-7168';
+  const LOGO = '../img/logo.png?v=1.4.75', FONE = '(71) 99723-7168';
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ic = (p) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
