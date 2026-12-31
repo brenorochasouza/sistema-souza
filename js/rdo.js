@@ -1761,13 +1761,19 @@
     return d <= 0 ? 'Entrou hoje' : d === 1 ? 'Entrou ontem' : d < 60 ? `Entrou há ${d} dias` : `Entrou em ${dataBR(String(iso).slice(0, 10))}`;
   };
   const GRUPOS_AC = [['cliente', 'Clientes', ['cliente']], ['equipe', 'Equipe', ['engenharia']], ['fiscal', 'Fiscalização', ['construtora', 'condominio']]];
+  const obrasDoCliente = (ids) => obras().filter((o) => o.areaCliente && ids.includes(o.areaCliente));
+  /** Obras em andamento que nenhum cliente consegue abrir (o login que vê vários clientes não conta). */
+  function obrasSemCliente() {
+    const logins = (ACS.lista || []).filter((a) => a.perfil === 'cliente' && a.ativo && a.ativado && (a.clientes || []).length < 2);
+    return obras().filter((o) => o.situacao !== 'concluida' && !logins.some((a) => (a.obras || []).includes(o.id) || (o.areaCliente && a.clientes.includes(o.areaCliente))));
+  }
   /** Uma linha por acesso e uma por cliente que ainda não tem acesso só dele. */
   function linhasAcessos() {
     const lista = ACS.lista || [], out = [];
     for (const a of lista) {
       const cs = a.clientes || [], varios = a.perfil === 'cliente' && cs.length > 1;
       const soUm = a.perfil === 'cliente' && cs.length === 1;
-      const ve = a.perfil === 'cliente' ? cs.map(nomeClienteArea).concat((a.obras || []).map((id) => (obra(id) || { nome: 'Obra excluída' }).nome))
+      const ve = a.perfil === 'cliente' ? cs.map(nomeClienteArea).concat(obrasDoCliente(cs).map((o) => `Obra: ${o.nome} (diários aprovados)`), (a.obras || []).filter((id) => !obrasDoCliente(cs).some((o) => o.id === id)).map((id) => (obra(id) || { nome: 'Obra excluída' }).nome))
         : ehFiscal(a.perfil) ? (a.fiscal || []).map(nomeObraFiscal) : (a.obras || []).map((id) => (obra(id) || { nome: 'Obra excluída' }).nome);
       const st = !a.ativo ? ['Desativado', 'neutro'] : !a.ativado ? ['Sem login', 'atencao'] : !a.ultimo_acesso ? ['Nunca entrou', 'atencao'] : [haDias(a.ultimo_acesso), 'ok'];
       out.push({
@@ -1779,7 +1785,10 @@
     }
     // o login que vê vários clientes não conta: cada condomínio tem o seu
     const comAcesso = new Set(lista.filter((a) => a.perfil === 'cliente' && (a.clientes || []).length === 1).map((a) => a.clientes[0]));
-    clientesArea().filter((c) => !comAcesso.has(c.id)).forEach((c) => out.push({ cli: c.id, perfil: 'cliente', ve: [], tit: nomeClienteArea(c.id), sub: 'Sem acesso ao portal', st: ['Sem acesso', 'estourado'], resolver: true }));
+    clientesArea().filter((c) => !comAcesso.has(c.id)).forEach((c) => out.push({ cli: c.id, perfil: 'cliente', ve: [], tit: nomeClienteArea(c.id), sub: obrasDoCliente([c.id]).length ? `Sem acesso ao portal: não vê a obra ${obrasDoCliente([c.id]).map((o) => o.nome).join(', ')}` : 'Sem acesso ao portal', st: ['Sem acesso', 'estourado'], resolver: true }));
+    // obra ligada a um cliente já aparece na linha dele; aqui só a que não está com cliente nenhum
+    const naArea = new Set(clientesArea().map((c) => c.id));
+    obrasSemCliente().filter((o) => !naArea.has(o.areaCliente)).forEach((o) => out.push({ obra: o.id, perfil: 'cliente', ve: [], tit: o.nome, sub: 'Obra em andamento que nenhum cliente vê', st: ['Sem cliente', 'estourado'], resolver: true }));
     return out;
   }
   function telaAcessos(el, { modulo = false } = {}) {
@@ -1804,10 +1813,10 @@
       const q = norm(ACS.q || ''), f = ACS.filtro || '', g = GRUPOS_AC.find((x) => x[0] === f);
       const vis = todas.filter((x) => (!q || norm([x.tit, x.sub, x.a ? x.a.usuario : '', x.a ? x.a.nome : ''].concat(x.ve).join(' ')).includes(q)) && (!f || (g ? g[2].includes(x.perfil) : x.resolver)));
       const linha = (x) => `<div class="us-l${x.off ? ' off' : ''}">
-        <button type="button" class="us-ab" ${x.a ? `data-a="rdo-ac-ficha" data-id="${esc(x.id)}"` : `data-a="rdo-ac-criar" data-c="${esc(x.cli)}"`}>
+        <button type="button" class="us-ab" ${x.a ? `data-a="rdo-ac-ficha" data-id="${esc(x.id)}"` : x.obra ? `data-a="rdo-ac-obra" data-id="${esc(x.obra)}"` : `data-a="rdo-ac-criar" data-c="${esc(x.cli)}"`}>
           <span class="us-t"><b>${esc(x.tit)}</b><small>${esc(x.sub)}</small></span>
           ${x.a ? `<span class="chip ${x.st[1]}">${esc(x.st[0])}</span>` : ''}</button>
-        ${x.a ? `<span class="us-ir" aria-hidden="true">${icone('dir')}</span>` : `<button class="btn sm primary" data-a="rdo-ac-criar" data-c="${esc(x.cli)}">Criar acesso</button>`}</div>`;
+        ${x.a ? `<span class="us-ir" aria-hidden="true">${icone('dir')}</span>` : x.obra ? `<button class="btn sm primary" data-a="rdo-ac-obra" data-id="${esc(x.obra)}">Escolher cliente</button>` : `<button class="btn sm primary" data-a="rdo-ac-criar" data-c="${esc(x.cli)}">Criar acesso</button>`}</div>`;
       const ord = (l) => l.sort((a, b) => (b.resolver ? 1 : 0) - (a.resolver ? 1 : 0) || (a.off ? 1 : 0) - (b.off ? 1 : 0) || String(a.tit).replace(/^\d+\. /, '').localeCompare(String(b.tit).replace(/^\d+\. /, ''), 'pt-BR'));
       $('[data-us-lista]', el).innerHTML = vis.length ? GRUPOS_AC.map(([, n, ps]) => { const l = ord(vis.filter((x) => ps.includes(x.perfil))); return l.length ? `<section class="us-g"><h3>${n}</h3><div class="card us-c">${l.map(linha).join('')}</div></section>` : ''; }).join('')
         : `<div class="card"><div class="empty">${q ? 'Nada encontrado com essa busca.' : 'Nenhum acesso aqui ainda.'}</div></div>`;
@@ -1817,6 +1826,32 @@
   }
   A['rdo-ac-filtro'] = (b) => { ACS.filtro = b.dataset.k; Sis.desenhar(true); };
   A['rdo-ac-criar'] = (b) => modalAcesso(null, { perfil: 'cliente', clientes: [b.dataset.c] });
+  /** Diz de qual cliente é a obra. Se ele ainda não está na Área do cliente, entra agora, com o nome e o número do cadastro. */
+  A['rdo-ac-obra'] = (b) => {
+    const o = obra(b.dataset.id); if (!o) return;
+    const cad = o.clienteId && Sis.clientes && Sis.clientes.get(o.clienteId) ? o.clienteId : '';
+    const clis = clientesArea(), jaTem = clis.find((c) => cad && c.carteiraId === cad);
+    const criar = cad && !jaTem ? `<option value="+" selected>${esc(Sis.clientes.nome(cad))} (do cadastro)</option>` : '';
+    ui.abrirModal({
+      titulo: 'De qual cliente é esta obra?', sub: esc(o.nome),
+      corpo: `<label class="f"><span>Cliente</span><select class="inp" name="cliente"><option value="">Escolha o cliente</option>${criar}${clis.map((c) => `<option value="${esc(c.id)}" ${jaTem === c ? 'selected' : ''}>${esc(nomeClienteArea(c.id))}</option>`).join('')}</select><small class="muted">Ele passa a ver a obra e os diários aprovados. Rascunhos e diários em revisão não aparecem.</small></label>`,
+      botoes: [{ rot: 'Cancelar' }, { rot: 'Ligar a obra', classe: 'primary', acao: (m) => {
+        let id = $('[name=cliente]', m.el).value;
+        if (!id) { ui.toast('Escolha o cliente desta obra.'); return; }
+        if (id === '+') {
+          const num = String(Sis.clientes.numero(cad) || ''), dup = num && clis.find((c) => String(c.numero) === num);
+          if (dup) { ui.toast(`O número ${num} já é de ${dup.nome} na Área do cliente. Escolha ele na lista ou corrija o número no cadastro.`); return; }
+          id = Sis.util.uid();
+          B.store.salvar('portal', id, 'cliente', { nome: Sis.clientes.nome(cad), numero: num, obs: '', carteiraId: cad }, null);
+        }
+        const r = B.store.get('obras', o.id);
+        B.store.salvar('obras', o.id, 'obra', Object.assign({}, r.dados, { areaCliente: id }), r.grupo);
+        m.fechar();
+        const tem = (ACS.lista || []).some((a) => a.perfil === 'cliente' && a.ativo && (a.clientes || []).length === 1 && a.clientes[0] === id);
+        if (tem) { ui.toast('Pronto: o cliente já vê esta obra.'); Sis.desenhar(true); } else { Sis.desenhar(true); modalAcesso(null, { perfil: 'cliente', clientes: [id] }); }
+      } }],
+    });
+  };
   A['rdo-ac-recarregar'] = () => { ACS.lista = null; ACS.erro = ''; Sis.desenhar(true); };
   /** Tudo de um acesso num lugar só: o que vê, quando entrou e o que dá para fazer. */
   A['rdo-ac-ficha'] = (b) => {
