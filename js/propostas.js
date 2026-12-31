@@ -1,0 +1,478 @@
+'use strict';
+/* =========================================================
+   Propostas de serviço: o documento que vai para o cliente,
+   no padrão visual da Souza (capa, apresentação, escopo,
+   investimento, pagamento e prazo), para inspeção, laudo,
+   projeto, consultoria e fiscalização. Obra usa a planilha.
+   A proposta mora dentro do orçamento (campo "proposta") e as
+   fotos em registros próprios (tipo "proposta-foto").
+   Apresentação, certidões e referências ficam na configuração
+   (tipo "config-proposta"), e não no código: têm nomes de clientes.
+   ========================================================= */
+(function () {
+  const { $, $$, esc, brl } = Sis.util;
+  const { store } = Sis;
+  const T = 'orcamentos', ID_CFG = 'cfg-proposta';
+  const rid = () => Math.random().toString(36).slice(2, 10);
+  const nn = (v) => (isFinite(Number(v)) ? Number(v) : 0);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const copia = (x) => JSON.parse(JSON.stringify(x));
+
+  /* ---------------- tipos de proposta ----------------
+     Texto: "- " no começo da linha vira item; "# " vira subtítulo.
+     marco: quando o saldo é pago. refs: grupos de referência que vão primeiro. */
+  const TIPOS = {
+    ip: {
+      nome: 'Inspeção predial', sigla: 'IP', servico: 'Laudo Técnico de Inspeção Predial, conforme NBR 16747', prazo: '60 dias.', marco: 'na entrega do laudo', refs: ['pericias'],
+      blocos: [
+        ['Sobre o serviço', 'Inspeção predial total e emissão de laudo técnico, com base na ABNT NBR 16747 e na Lei municipal nº 5.907, com mapeamento das manifestações patológicas, relatório fotográfico, diagnóstico e orientações técnicas de manutenção.\nO trabalho registra, documenta e avalia as condições aparentes de conservação das áreas comuns, dos sistemas construtivos e das instalações, e dá base para o plano de manutenção do condomínio.'],
+        ['O que tem no laudo', '- Descrição da edificação\n- Checklist da documentação\n- Itemização das manifestações patológicas\n- Recomendações técnicas\n- Tabela classificada por ordem de prioridade\n- Mapeamento da fachada com drone (brinde)'],
+        ['Escopo', '# Levantamento documental\n- Análise dos projetos disponíveis\n- Verificação de manuais, ARTs/RRTs e registros de manutenção\n# Áreas comuns\n- Hall de entrada, circulação, garagens e subsolos\n- Áreas técnicas e áreas de lazer\n# Estrutura\n- Pilares, vigas, lajes e elementos aparentes\n- Fissuras, trincas, desplacamentos e corrosão de armaduras\n# Fachada (apenas fotográfico)\n- Revestimentos, juntas, esquadrias, peitoris e pingadeiras\n- Fixação de equipamentos\n# Cobertura e impermeabilização\n- Lajes, telhados, rufos, calhas e drenagem pluvial\n- Áreas molhadas, jardineiras, subsolos e reservatórios\n# Instalações\n- Bombas e casas de máquinas\n- Quadros de distribuição, iluminação e tomadas das áreas comuns\n- SPDA (avaliação visual)\n- Extintores, hidrantes, iluminação e sinalização de emergência, rotas de fuga\n# Acessibilidade\n- Circulações, rampas, corrimãos e guarda-corpos\n# Conclusão técnica\n- Classificação das anomalias quanto à origem, gravidade e evolução\n- Priorização das intervenções e diretrizes de correção\n- Síntese do estado geral da edificação'],
+      ],
+    },
+    if: {
+      nome: 'Inspeção de fachadas', sigla: 'IF', servico: 'Laudo Técnico de Inspeção de Fachadas', prazo: '60 dias.', marco: 'na entrega do laudo', refs: ['fachadas', 'pericias'], custos: 'fachada',
+      blocos: [
+        ['Escopo da inspeção', 'Inspeção das fachadas com acesso direto por alpinistas e registro fotográfico, para verificação de:\n- Som cavo e aderência do revestimento, por teste de percussão\n- Falhas nas juntas de movimentação e nos selantes\n- Fissuras, trincas, manchas, eflorescências e indícios de infiltração\n- Armaduras expostas e desagregação do concreto\n- Condição de peitoris, pingadeiras, rufos e platibandas\n- Classificação das anomalias por grau de prioridade\n- Causas prováveis e recomendações de correção'],
+        ['Entregáveis', '- Laudo técnico em PDF, com registro fotográfico de cada manifestação patológica\n- Localização das anomalias nas elevações das fachadas\n- Planilha com escopo de correção e quantitativo das falhas\n- Pasta digital com todas as fotos em alta resolução'],
+      ],
+    },
+    drone: {
+      nome: 'Inspeção de fachadas só com drone', sigla: 'IF', servico: 'Laudo Técnico de Inspeção de Fachadas - Apenas drone', prazo: '20 dias.', marco: 'na entrega do laudo', refs: ['fachadas', 'pericias'],
+      blocos: [
+        ['Escopo da inspeção', 'Varredura de todas as fachadas acessíveis ao voo, com fotos gerais e aproximadas, para verificação de:\n- Falhas aparentes nas juntas de movimentação e nos selantes\n- Fissuras e trincas visíveis\n- Manchas, eflorescências e indícios de infiltração\n- Armaduras expostas e desagregação aparente do concreto\n- Condição aparente de peitoris, pingadeiras, rufos e platibandas\n- Classificação das anomalias por grau de prioridade\n- Causas prováveis e recomendações de correção\n- Áreas que exigem investigação complementar com acesso direto'],
+        ['Entregáveis', '- Laudo técnico em PDF, com registro fotográfico de cada manifestação patológica\n- Localização das anomalias visíveis nas elevações das fachadas\n- Planilha com escopo de correção e quantitativo estimado das falhas visíveis\n- Pasta digital com todas as fotos em alta resolução'],
+        ['Limitações', 'A inspeção com drone é exclusivamente visual e não substitui a inspeção com acesso direto à fachada. Sem o teste de percussão, não é possível identificar som cavo nem atestar a aderência do revestimento, portanto a ausência de anomalias nas imagens não afasta o risco de queda de peças.\nNão estão inclusos ensaios, remoção de peças soltas ou confirmação da origem de infiltrações. Trechos encobertos ou sem distância segura de voo podem ficar sem registro, o que será informado no laudo.\nO quantitativo é estimado e poderá aumentar após o teste de percussão. Havendo indícios de desplacamento, será recomendada inspeção complementar com alpinistas, orçada à parte.'],
+      ],
+    },
+    avcb: {
+      nome: 'Projeto de incêndio (AVCB)', sigla: 'AVCB', servico: 'Projeto de Combate a Incêndio', prazo: 'Projeto finalizado em até 30 dias após o pagamento do sinal.', marco: 'na entrega do projeto', refs: ['incendio'],
+      blocos: [['Escopo', '- Elaboração do projeto de combate a incêndio com base nas plantas de arquitetura enviadas previamente\n- Protocolo, acompanhamento e aprovação do projeto no Corpo de Bombeiros']],
+    },
+    spda: {
+      nome: 'Laudo de SPDA', sigla: 'SPDA', servico: 'Laudo Técnico de Inspeção do SPDA, conforme NBR 5419', prazo: '20 dias corridos.', marco: 'na entrega do laudo', refs: ['pericias'],
+      blocos: [['Escopo da inspeção do SPDA', '- Sistema de captação: conservação, fixação, continuidade elétrica e ângulo de proteção\n- Condutores de descida: quantidade, distribuição, material, seção, fixação e proteção mecânica\n- Aterramento: eletrodos, interligação com o aterramento elétrico e resistência medida e registrada\n- Dispositivos de proteção contra surtos (DPS): presença, classe e estado\n- Equipotencialização: barramentos, massas metálicas e linhas entrantes\n- Documentação e plano de manutenção do sistema']],
+    },
+    eletrica: {
+      nome: 'Laudo elétrico para AVCB', sigla: 'ELE', servico: 'Laudo de Instalações Elétricas para o AVCB', prazo: '20 dias corridos.', marco: 'na entrega do laudo', refs: ['pericias'],
+      blocos: [['Escopo da inspeção elétrica', '- Condutores e circuitos: instalação, bitola, isolação e proteção contra sobrecorrente\n- Aterramento e proteção contra choques: condutor de proteção, tomadas e dispositivos DR\n- Partes vivas e risco de incêndio: isolamento, barreiras e invólucros\n- Quadros de distribuição: acesso, sinalização e identificação dos circuitos\n- Sistemas de segurança contra incêndio: independência e proteção dos circuitos\n- Documentação técnica e ART do sistema elétrico']],
+    },
+    fis: {
+      nome: 'Fiscalização de obra', sigla: 'FIS', servico: 'Fiscalização de Obra', prazo: 'Durante toda a execução da obra, até o Termo de Recebimento Definitivo.', marco: 'na entrega do Relatório de Análise de Propostas', refs: ['fiscalizacao', 'fachadas'],
+      itens: [['Etapa 01: Consultoria preliminar', 'unico'], ['Etapas 02 e 03: Fiscalização e recebimento da obra', 'mensal']],
+      blocos: [
+        ['Etapa 01 | Consultoria preliminar', '- Consolidação do Termo de Referência: escopo, especificações, critérios de medição e condições contratuais\n- Envio a empresas especializadas, esclarecimento de dúvidas e organização das visitas técnicas\n- Análise técnica e documental das propostas\n- Relatório de Análise de Propostas, com quadro comparativo e as três empresas mais bem classificadas\n- Participação em uma assembleia para apresentar o relatório\n- Análise técnica da minuta do contrato e do cronograma físico-financeiro\n# Entregáveis\nTermo de Referência, Relatório de Análise de Propostas e parecer técnico sobre contrato e cronograma.'],
+        ['Etapa 02 | Fiscalização da obra', '- Reunião de início com a construtora, o síndico e o conselho\n- Treinamento técnico da equipe da construtora\n- Fichas de Verificação de Serviços (FVS) com critérios de aceitação de cada etapa\n- Visitas técnicas com registro fotográfico: [X] por semana\n- Conferência dos materiais entregues em obra\n- Acompanhamento físico-financeiro e análise das medições\n- Notificação das não conformidades e verificação das correções\n- Relatório mensal ao síndico e ao conselho\n# Entregáveis\nFVS, relatórios de visita, relatórios mensais e aprovações de medição.'],
+        ['Etapa 03 | Recebimento da obra', '- Vistoria final e lista de pendências\n- Termos de Recebimento Provisório e Definitivo\n- Conferência de garantias, notas fiscais dos materiais e ART de execução\n- Auxílio no Manual de Uso, Operação e Manutenção, conforme ABNT NBR 14037 e NBR 5674'],
+        ['Condições gerais', '- A remuneração mensal é devida durante todo o período de execução da obra, inclusive se o prazo for prorrogado\n- Frações de mês são cobradas proporcionalmente aos dias de serviço\n- Os valores incluem os tributos e a ART de fiscalização'],
+      ],
+    },
+    con: {
+      nome: 'Consultoria AVCB', sigla: 'CON', servico: 'Consultoria para obtenção do AVCB', prazo: '30 dias após o pagamento do sinal.', marco: 'na entrega do relatório', refs: ['incendio', 'fiscalizacao'],
+      blocos: [['Escopo', '- Avaliação do projeto aprovado no Corpo de Bombeiros\n- Confronto entre o projeto e o que existe hoje no condomínio\n- Levantamento de todos os serviços que precisam ser executados\n- Planilha com o escopo dos serviços para obter o AVCB\n- Previsão orçamentária da adequação']],
+    },
+    cest: {
+      nome: 'Consultoria ou parecer estrutural', sigla: 'CON', servico: 'Consultoria de Avaliação Estrutural', prazo: '20 dias após o pagamento do sinal.', marco: 'na entrega do parecer', refs: ['pericias', 'projetos'],
+      blocos: [['Escopo', '- Visita técnica de avaliação, com confronto entre o executado, as normas e os projetos\n- Registro fotográfico das áreas indicadas\n- Parecer técnico de conformidade\n- Solução técnica, com escopo do serviço, para o que não estiver conforme']],
+    },
+    prj: {
+      nome: 'Projeto de engenharia', sigla: 'PRJ', servico: 'Projeto Estrutural', prazo: '30 dias.', marco: 'na entrega dos projetos', refs: ['projetos'],
+      blocos: [['Escopo', '- Levantamento e análise dos dados de entrada\n- Elaboração do projeto conforme as normas ABNT aplicáveis\n- Memorial e pranchas em PDF\n- ART de projeto']],
+    },
+    lt: {
+      nome: 'Laudo ou vistoria técnica', sigla: 'LT', servico: 'Laudo Técnico de Engenharia', prazo: '15 dias após a vistoria.', marco: 'na entrega do laudo', refs: ['pericias'],
+      blocos: [
+        ['Sobre o serviço', 'Vistoria em campo com registro fotográfico, análise da documentação disponível e emissão de laudo técnico, acompanhado da respectiva ART.'],
+        ['O que tem no laudo', '- Descrição da área avaliada\n- Análise da documentação\n- Itemização das não conformidades\n- Recomendações técnicas\n- Tabela classificada por ordem de prioridade'],
+      ],
+    },
+    livre: { nome: 'Outro serviço', sigla: '', servico: '', prazo: '30 dias.', marco: 'na entrega do serviço', refs: [], blocos: [['Escopo', '']] },
+  };
+  const GRUPOS = [['pericias', 'Inspeções e perícias'], ['fachadas', 'Inspeção de fachadas'], ['incendio', 'Projetos de combate a incêndio'], ['projetos', 'Projetos de engenharia'], ['fiscalizacao', 'Fiscalização e gestão']];
+
+  /* ---------------- configuração ---------------- */
+  const CFG = { profissionais: [], certidoes: '', instagram: '', fecho: 'A Souza Engenharia se coloca à disposição para participar da assembleia que tratar do assunto e esclarecer dúvidas, sem custo e sem compromisso de contratação, desde que avisada com pelo menos 5 dias úteis de antecedência.', referencias: {}, capaFoto: '', tipos: {} };
+  function config() {
+    const r = store.get(T, ID_CFG);
+    return Object.assign(copia(CFG), (r && copia(r.dados)) || {});
+  }
+  const salvarConfig = (c) => store.salvar(T, ID_CFG, 'config-proposta', c);
+  /** O tipo com os textos que o Breno salvou como padrão. */
+  function tipo(k) { const t = TIPOS[k] || TIPOS.livre, m = config().tipos[k]; return Object.assign({}, t, m || {}); }
+
+  function nova(k) {
+    const t = tipo(k), c = config();
+    return {
+      tipo: TIPOS[k] ? k : 'livre', servico: t.servico, prazo: t.prazo, marco: t.marco,
+      blocos: t.blocos.map(([titulo, texto]) => ({ id: rid(), titulo, texto })),
+      itens: (t.itens || [['', 'unico']]).map(([desc, forma]) => ({ id: rid(), desc, forma, valor: null, de: null })),
+      pagamentos: [{ id: rid(), forma: 'entrada', pct: 50, n: 4, valor: null, texto: '' }],
+      refs: t.refs.filter((g) => (c.referencias[g] || '').trim()), profissionais: c.profissionais.slice(0, 1).map((p) => p.id),
+      certidoes: !!c.certidoes, capaFoto: '', fotos: [],
+    };
+  }
+  function normalizar(p) {
+    if (!p) return null;
+    ['blocos', 'itens', 'pagamentos', 'refs', 'profissionais', 'fotos'].forEach((k) => { p[k] = Array.isArray(p[k]) ? p[k] : []; });
+    return p;
+  }
+
+  /* ---------------- valores ---------------- */
+  const soma = (p, forma) => r2(p.itens.filter((i) => i.forma === forma).reduce((s, i) => s + nn(i.valor), 0));
+  const total = (p) => soma(p, 'unico');
+  const mensal = (p) => soma(p, 'mensal');
+  /** Texto de uma forma de pagamento. A conta fecha no centavo: a última parcela leva a diferença. */
+  function textoPag(g, p) {
+    const v = nn(g.valor) || total(p);
+    if (g.forma === 'livre') return (g.texto || '').trim();
+    if (g.forma === 'parcelado') {
+      const n = Math.max(1, Math.round(nn(g.n)) || 1);
+      if (!v) return `${n}x sem juros`;
+      const base = Math.floor(Math.round(v * 100) / n) / 100, ult = r2(v - base * (n - 1));
+      if (n === 1) return `Pagamento único de ${brl(v)}`;
+      return Math.abs(ult - base) < 0.005 ? `${n}x de ${brl(base)} sem juros` : `${n - 1}x de ${brl(base)} e a última de ${brl(ult)}, sem juros`;
+    }
+    const pct = Math.min(100, Math.max(0, nn(g.pct)));
+    const pc = String(pct).replace('.', ','), rs = String(r2(100 - pct)).replace('.', ',');
+    const e = r2(v * pct / 100), marco = p.marco || 'na entrega';
+    if (pct >= 100) return `Pagamento integral no aceite${v ? `: ${brl(v)}` : ''}`;
+    if (!pct) return `Pagamento integral ${marco}${v ? `: ${brl(v)}` : ''}`;
+    return v ? `Entrada de ${pc}% (${brl(e)}) e ${rs}% ${marco} (${brl(r2(v - e))})` : `Entrada de ${pc}% e ${rs}% ${marco}`;
+  }
+  /** Lista que Clientes e Contratos leem como sugestão. */
+  const pagamentos = (p) => p.pagamentos.map((g, i) => ({ id: g.id, titulo: p.pagamentos.length > 1 ? `Opção ${String(i + 1).padStart(2, '0')}` : '', texto: textoPag(g, p), valor: nn(g.valor) || null, forma: g.forma, pct: g.forma === 'entrada' ? nn(g.pct) : null, n: g.forma === 'parcelado' ? Math.max(1, Math.round(nn(g.n)) || 1) : null }));
+
+  /** O que ainda impede a proposta de sair. */
+  function faltas(o) {
+    const p = o.proposta, f = [];
+    if (!o.clienteId) f.push('escolher o cliente');
+    if (!(p.servico || '').trim()) f.push('dizer o nome do serviço');
+    if (!p.itens.some((i) => i.forma !== 'opcional' && nn(i.valor) > 0)) f.push('informar o valor');
+    const marca = [p.servico, p.prazo].concat(p.blocos.map((b) => b.titulo + '\n' + b.texto), p.pagamentos.map((g) => g.texto)).join('\n').match(/\[[^\]\n]{1,40}\]/);
+    if (marca) f.push(`completar o trecho ${marca[0]}`);
+    return f;
+  }
+
+  /* ---------------- documento A4 ---------------- */
+  const PREDIO = (() => { // fachada desenhada, para a capa sem foto e o fundo das páginas
+    let s = '';
+    for (let x = 0; x < 13; x++) for (let y = 0; y < 26; y++) { const c = [62, 74, 88, 104, 126][(x * 7 + y * 5 + x * y) % 5]; s += `<rect x="${x * 66}" y="${y * 50}" width="58" height="40" fill="rgb(${c},${c},${c + 3})"/>`; }
+    return s;
+  })();
+  const fachada = (cls) => `<svg class="${cls}" viewBox="0 0 794 1123" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="794" height="1123" fill="#2f2f32"/><g transform="skewY(-24) translate(-20 60)">${PREDIO}</g></svg>`;
+  const foto = (id) => { const r = id && store.get(T, id); return r && r.tipo === 'proposta-foto' && !r.excluido ? r.dados.img : ''; };
+  const logo = () => `<img src="img/logo.png?v=${Sis.VERSAO}" alt="Souza Engenharia">`;
+
+  function capa(o, cli) {
+    const p = o.proposta, f = foto(p.capaFoto) || foto(config().capaFoto);
+    return `<section class="pp-pag pp-capa">${f ? `<img class="pp-fundo" src="${esc(f)}" alt="">` : fachada('pp-fundo')}
+      <svg class="pp-formas" viewBox="0 0 794 1123" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M794 80V1123H760L275 600Z" fill="#C43E50" opacity=".8"/><path d="M0 330V460L275 600Z" fill="#fff" opacity=".55"/><path d="M0 400V1123H640Z" fill="#dcdce0" opacity=".72"/>
+        <path d="M0 520V920L300 780Z" fill="#26262a" opacity=".85"/><path d="M0 400V500L620 1123H720Z" fill="#C43E50"/><path d="M740 690V970L592 830Z" fill="#26262a" opacity=".8"/><path d="M328 500V594L378 547Z" fill="#fff" opacity=".6"/></svg>
+      <div class="pp-cab"><b><span>${esc(cli || 'Cliente')}</span></b><p><span>${esc(p.servico || 'Serviço')}</span></p></div>
+      <div class="pp-tit">Proposta<b>Comercial</b><small>${o.codigo ? `Nº ${esc(o.codigo)} · ` : ''}${esc(Sis.util.dataBR(o.data))}</small></div>
+      <div class="pp-logo">${logo()}</div>
+</section>`;
+  }
+  /** Texto do bloco em pedaços que podem mudar de página. */
+  const linhas = (t) => String(t || '').split('\n').map((l) => l.trim()).filter(Boolean)
+    .map((l) => (/^[-•]\s*/.test(l) ? `<div class="pp-li">${esc(l.replace(/^[-•]\s*/, ''))}</div>` : /^#\s*/.test(l) ? `<h4 class="pp-h4">${esc(l.replace(/^#\s*/, ''))}</h4>` : `<p class="pp-p">${esc(l)}</p>`));
+  const tit = (t) => `<h2 class="pp-h">${esc(t)}</h2>`;
+
+  function investimento(o) {
+    const p = o.proposta, ext = (v) => (v > 0 && Sis.orcamentos.extenso ? ` <i>(${esc(Sis.orcamentos.extenso(v))})</i>` : '');
+    const its = p.itens.filter((i) => nn(i.valor) > 0 || (i.desc || '').trim()), out = [];
+    const val = (i) => `${nn(i.de) > nn(i.valor) ? `<s>${brl(i.de)}</s> ` : ''}<b>${nn(i.valor) ? brl(i.valor) : 'A definir'}</b>${i.forma === 'mensal' ? ' por mês' : ''}`;
+    if (its.length === 1 && !(its[0].desc || '').trim()) out.push(`<p class="pp-valor">${val(its[0])}${ext(nn(its[0].valor))}</p>`);
+    else {
+      its.forEach((i) => out.push(`<div class="pp-item"><span>${esc(i.desc || p.servico)}${i.forma === 'opcional' ? ' <em>(opcional)</em>' : ''}</span><span>${val(i)}</span></div>`));
+      if (its.filter((i) => i.forma === 'unico').length > 1) out.push(`<div class="pp-item pp-tot"><span>Total</span><span><b>${brl(total(p))}</b></span></div>`);
+    }
+    return out;
+  }
+  function partes(o) {
+    const p = o.proposta, c = config(), out = []; // cada parte começa em página nova; dentro dela, os pedaços correm
+    const apres = []; // profissional e referências correm juntos
+    p.profissionais.map((id) => c.profissionais.find((x) => x.id === id)).filter(Boolean)
+      .forEach((x, i) => apres.push(...(i ? [] : [tit('Sobre o profissional')]), `<h3 class="pp-nome">${esc(x.nome)}</h3>`, ...linhas(x.texto)));
+    const refs = p.refs.filter((g) => (c.referencias[g] || '').trim());
+    if (refs.length) apres.push(tit('Referências'), ...refs.flatMap((g) => [`<h4 class="pp-h4">${esc((GRUPOS.find((x) => x[0] === g) || [])[1] || g)}</h4>`, ...String(c.referencias[g]).split('\n').map((l) => l.trim().replace(/^[-•]\s*/, '')).filter(Boolean).map((l) => (/^#/.test(l) ? `<h5 class="pp-h5">${esc(l.replace(/^#\s*/, ''))}</h5>` : `<div class="pp-li pp-ref">${esc(l)}</div>`))]));
+    out.push(apres);
+    out.push(p.blocos.filter((b) => (b.texto || '').trim()).flatMap((b) => [tit(b.titulo || 'Escopo'), ...linhas(b.texto)]));
+    const pg = pagamentos(p).filter((g) => g.texto), fs = p.fotos.map(foto).filter(Boolean);
+    out.push([tit('Investimento'), ...investimento(o),
+      ...(pg.length ? [tit('Forma de pagamento'), ...pg.map((g) => `<p class="pp-p">${g.titulo ? `<b>${g.titulo}:</b> ` : ''}${esc(g.texto)}${g.valor ? `. <b>Total de ${brl(g.valor)}.</b>` : ''}</p>`)] : []),
+      ...((p.prazo || '').trim() ? [tit('Prazo de entrega'), ...linhas(p.prazo)] : []),
+      ...(nn(o.validade) ? [tit('Validade da proposta'), `<p class="pp-p">${o.validade} dias a partir de ${esc(Sis.util.dataBR(o.data))}.</p>`] : []),
+      ...(fs.length ? [`<div class="pp-fotos n${Math.min(fs.length, 4)}">${fs.slice(0, 4).map((f) => `<img src="${esc(f)}" alt="">`).join('')}</div>`] : [])]);
+    return out.filter((x) => x.length);
+  }
+  function fim(o, e) {
+    const c = config(), qr = o.proposta.certidoes && c.certidoes ? `<div class="pp-qr"><div data-qr="${esc(c.certidoes)}"></div><p><b>Certidões da empresa</b>Aponte a câmera para abrir as certidões da Souza Engenharia.</p></div>` : '';
+    return `<section class="pp-pag pp-fim">${fachada('pp-fundo pp-claro')}<div class="pp-topo">${logo()}</div>
+      <div class="pp-obr">Muito<b>Obrigado</b></div>${c.fecho ? `<p class="pp-p">${esc(c.fecho)}</p>` : ''}
+      <div class="pp-cont"><b>Para contato</b>${[['WhatsApp', e.telefone], ['E-mail', e.email], ['Site', e.site], ['Instagram', c.instagram]].filter((x) => x[1]).map(([k, v]) => `<span>${k}: ${esc(v)}</span>`).join('')}</div>${qr}<i class="pp-canto"></i></section>`;
+  }
+  /** Monta as páginas dentro de `raiz`, que precisa estar visível para medir. */
+  function montar(raiz, o, empresa) {
+    const cli = Sis.clientes.nome(o.clienteId);
+    raiz.innerHTML = capa(o, cli);
+    const abrir = () => { raiz.insertAdjacentHTML('beforeend', `<section class="pp-pag">${fachada('pp-fundo pp-claro')}<div class="pp-topo">${logo()}</div><div class="pp-c"></div><i class="pp-canto"></i></section>`); return raiz.lastElementChild.querySelector('.pp-c'); };
+    const cheio = (c) => c.scrollHeight > c.clientHeight + 1;
+    partes(o).forEach((ps) => {
+      let c = abrir();
+      ps.forEach((h) => {
+        c.insertAdjacentHTML('beforeend', h);
+        if (!cheio(c) || c.children.length === 1) return;
+        // o pedaço vai para a página seguinte e leva o título que ficaria sozinho no fim desta
+        const leva = [c.lastElementChild];
+        while (leva[0].previousElementSibling && /^H[2-5]$/.test(leva[0].previousElementSibling.tagName)) leva.unshift(leva[0].previousElementSibling);
+        if (leva[0] === c.firstElementChild) return;
+        const n = abrir(); leva.forEach((x) => n.appendChild(x)); c = n;
+      });
+    });
+    raiz.insertAdjacentHTML('beforeend', fim(o, empresa));
+    const pags = $$('.pp-pag', raiz);
+    pags.forEach((s, i) => { if (i && i < pags.length - 1) s.insertAdjacentHTML('beforeend', `<span class="pp-pe">${esc(o.codigo || '')}${o.codigo ? ' · ' : ''}${i + 1}/${pags.length}</span>`); });
+    $$('[data-qr]', raiz).forEach((d) => { if (!window.qrcode) return; const q = window.qrcode(0, 'M'); q.addData(d.dataset.qr); q.make(); d.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); });
+    return pags.length;
+  }
+
+  /** Tipo de proposta que combina com o nome do serviço. Vazio: é obra, vai para a planilha. */
+  function tipoDe(nome) {
+    const t = Sis.util.norm(nome || '');
+    if (/fiscaliz/.test(t)) return 'fis';
+    if (/\b(obra|reforma|execucao|revitalizacao|recuperacao)\b/.test(t) && !/laudo|inspe|consult|projeto|parecer/.test(t)) return '';
+    const regras = [[/drone/, 'drone'], [/consult.*(estrut|avaliac)|parecer/, 'cest'], [/consult/, 'con'], [/fachada/, 'if'], [/predial/, 'ip'], [/spda|para-?raio/, 'spda'], [/eletric/, 'eletrica'], [/avcb|incendio/, 'avcb'], [/projeto/, 'prj'], [/laudo|vistoria|pericia|inspe|auditoria/, 'lt']];
+    return (regras.find(([r]) => r.test(t)) || [0, ''])[1];
+  }
+
+  /* =========================================================
+     Tela de preenchimento, com a proposta pronta ao lado
+     ========================================================= */
+  const { ui, icone } = Sis, A = Sis.acoes;
+  let P = null; // ponte com o orçamento aberto: { orc, salvar, topo, empresa, lerNumero, cru, calculado, status }
+  let raiz = null, tempo = null, verCel = false;
+  const pr = () => P.orc().proposta;
+  const opc = (l, v) => l.map(([k, n]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  const tipos = () => Object.keys(TIPOS).map((k) => [k, TIPOS[k].nome]);
+  const card = (t, sub, corpo, dir = '') => `<section class="card"><div class="hd"><div><h3>${t}</h3>${sub ? `<p>${sub}</p>` : ''}</div>${dir}</div><div class="bd">${corpo}</div></section>`;
+  const bt = (a, id, ic, rot, extra = '') => `<button type="button" class="btn icon sm" data-a="${a}" data-id="${esc(id)}" ${extra} aria-label="${rot}" title="${rot}">${icone(ic)}</button>`;
+  const din = (lista, x, k, ph, rot) => `<input class="inp money n" data-pl="${lista}" data-id="${esc(x.id)}" data-pk="${k}" inputmode="decimal" value="${esc(P.cru(x[k]))}" placeholder="${ph}" aria-label="${rot}">`;
+
+  const htmlBlocos = (p) => p.blocos.map((b, i) => `<div class="pr-bl"><div class="pr-bl-t"><input class="inp" data-pl="blocos" data-id="${esc(b.id)}" data-pk="titulo" value="${esc(b.titulo)}" placeholder="Título" aria-label="Título do trecho">
+      ${bt('pr-sobe', b.id, 'cima', 'Subir', i ? '' : 'disabled')}${bt('pr-desce', b.id, 'baixo', 'Descer', i < p.blocos.length - 1 ? '' : 'disabled')}${bt('pr-tira', b.id, 'fechar', 'Tirar o trecho', 'data-l="blocos"')}</div>
+      <textarea class="inp" data-pl="blocos" data-id="${esc(b.id)}" data-pk="texto" rows="${Math.min(16, Math.max(4, String(b.texto).split('\n').length + 2))}" aria-label="Texto">${esc(b.texto)}</textarea></div>`).join('')
+    + `<div class="actions"><button type="button" class="btn sm" data-a="pr-mais" data-l="blocos">${icone('mais')}Trecho</button><button type="button" class="btn sm ghost" data-a="pr-padrao">Salvar como padrão de ${esc(TIPOS[p.tipo].nome)}</button></div>`;
+  const htmlItens = (p) => p.itens.map((x) => `<div class="pr-it"><input class="inp pr-d" data-pl="itens" data-id="${esc(x.id)}" data-pk="desc" value="${esc(x.desc)}" placeholder="${p.itens.length > 1 ? 'Descrição' : 'Descrição (opcional)'}" aria-label="Descrição">
+      ${din('itens', x, 'valor', 'Valor', 'Valor')}${din('itens', x, 'de', 'De (riscado)', 'Preço anterior, riscado')}
+      <select class="inp" data-pl="itens" data-id="${esc(x.id)}" data-pk="forma" aria-label="Como cobra">${opc([['unico', 'Valor fechado'], ['mensal', 'Por mês'], ['opcional', 'Opcional']], x.forma)}</select>${bt('pr-tira', x.id, 'fechar', 'Tirar o item', `data-l="itens" ${p.itens.length > 1 ? '' : 'disabled'}`)}</div>`).join('')
+    + `<div class="pr-tot" id="pr-tot"></div><div class="actions"><button type="button" class="btn sm" data-a="pr-mais" data-l="itens">${icone('mais')}Item</button><button type="button" class="btn sm ghost" data-a="pr-usar" id="pr-usar" hidden></button></div>`;
+  const htmlPags = (p) => p.pagamentos.map((g, i) => `<div class="pr-pg"><div class="pr-pg-l"><select class="inp" data-pl="pagamentos" data-id="${esc(g.id)}" data-pk="forma" aria-label="Forma">${opc([['entrada', 'Entrada e saldo'], ['parcelado', 'Parcelado'], ['livre', 'Texto livre']], g.forma)}</select>
+      ${g.forma === 'entrada' ? `<label class="pr-un">${din('pagamentos', g, 'pct', '50', 'Entrada em %')}<span>% de entrada</span></label>` : g.forma === 'parcelado' ? `<label class="pr-un">${din('pagamentos', g, 'n', '4', 'Número de parcelas')}<span>parcelas</span></label>` : ''}
+      <label class="pr-un">${din('pagamentos', g, 'valor', 'Mesmo total', 'Total desta opção, se for diferente')}<span>total</span></label>${bt('pr-tira', g.id, 'fechar', 'Tirar a opção', `data-l="pagamentos" ${p.pagamentos.length > 1 ? '' : 'disabled'}`)}</div>
+      ${g.forma === 'livre' ? `<input class="inp" data-pl="pagamentos" data-id="${esc(g.id)}" data-pk="texto" value="${esc(g.texto)}" placeholder="Ex.: mensalidade com vencimento no dia 10" aria-label="Texto da forma de pagamento">` : `<p class="small muted" data-pgt="${esc(g.id)}"></p>`}</div>`).join('')
+    + `<div class="actions"><button type="button" class="btn sm" data-a="pr-mais" data-l="pagamentos">${icone('mais')}Opção de pagamento</button></div>`;
+  function htmlPaginas(p) {
+    const c = config(), chk = (l, id, n, on, dis) => `<label class="chk"><input type="checkbox" data-pc="${l}" value="${esc(id)}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}> <span>${esc(n)}${dis ? ' <small class="muted">(vazio)</small>' : ''}</span></label>`;
+    const mini = (id, l) => { const f = foto(id); return f ? `<span class="pr-foto"><img src="${esc(f)}" alt="">${bt('pr-foto-x', id, 'fechar', 'Tirar a foto', `data-l="${l}"`)}</span>` : ''; };
+    return `<div class="pr-chks"><div><b>Profissionais</b>${c.profissionais.length ? c.profissionais.map((x) => chk('profissionais', x.id, x.nome, p.profissionais.includes(x.id))).join('') : '<p class="small muted">Nenhum cadastrado ainda.</p>'}</div>
+        <div><b>Referências</b>${GRUPOS.map(([k, n]) => chk('refs', k, n, p.refs.includes(k), !(c.referencias[k] || '').trim())).join('')}</div>
+        <div><b>Certidões</b>${chk('certidoes', '1', 'QR code das certidões', p.certidoes, !c.certidoes)}</div></div>
+      <div class="actions"><button type="button" class="btn sm" data-a="pr-config">Editar apresentação e referências</button></div>
+      <div class="pr-fotos"><div><b>Foto da capa</b><p class="small muted">Sem foto, a capa usa ${foto(c.capaFoto) ? 'a foto padrão' : 'o desenho de fachada'}.</p>${mini(p.capaFoto, 'capa')}<label class="btn sm">${icone('mais')}Escolher<input type="file" accept="image/*" data-pf="capa" hidden></label></div>
+        <div><b>Fotos junto do preço</b><p class="small muted">Até quatro.</p>${p.fotos.map((f) => mini(f, 'fotos')).join('')}${p.fotos.length < 4 ? `<label class="btn sm">${icone('mais')}Adicionar<input type="file" accept="image/*" multiple data-pf="fotos" hidden></label>` : ''}</div></div>`;
+  }
+  /** Desenha a tela dentro de `el`. */
+  function editor(el, ponte) {
+    P = ponte; raiz = el;
+    const o = P.orc(), p = o.proposta;
+    if (!p) {
+      el.innerHTML = `<div class="card"><div class="empty"><b>Este orçamento ainda não tem proposta</b>Escolha o tipo e a proposta já vem com os textos padrão.
+        <div class="actions pr-criar"><select class="inp" id="pr-tipo0" aria-label="Tipo de serviço">${opc(tipos(), o.servico.modelo === 'fachada' ? 'if' : tipoDe(o.titulo) || 'livre')}</select><button class="btn primary" data-a="pr-criar">Montar proposta</button></div></div></div>`;
+      return;
+    }
+    el.innerHTML = `<div class="seg pr-seg"><button type="button" data-a="pr-ver" data-v="" class="${verCel ? '' : 'on'}">Preencher</button><button type="button" data-a="pr-ver" data-v="1" class="${verCel ? 'on' : ''}">Ver a proposta</button></div>
+      <div class="pr-grade ${verCel ? 'ver' : ''}"><div class="pr-form">
+        <div class="pr-falta" id="pr-falta" hidden></div>
+        ${card('Dados', '', `<div class="grid2">
+          <label class="f"><span>Tipo de serviço</span><select class="inp" data-a2="tipo">${opc(tipos(), p.tipo)}</select></label>
+          <label class="f req"><span>Número</span><input class="inp" data-sf="codigo" value="${esc(o.codigo || '')}" autocapitalize="characters" spellcheck="false"></label>
+          <div class="span2" id="sv-cli"></div>
+          <label class="f req span2"><span>Serviço, como sai na capa</span><input class="inp" data-pp="servico" value="${esc(p.servico)}"></label>
+          <label class="f req span2"><span>Nome do orçamento (só no sistema)</span><input class="inp" data-sf="titulo" value="${esc(o.titulo || '')}"></label>
+          <label class="f"><span>Data</span><input class="inp" type="date" data-sf="data" value="${esc(o.data || '')}"></label>
+          <label class="f"><span>Validade (dias)</span><input class="inp n" data-pv inputmode="numeric" value="${esc(o.validade ?? '')}" placeholder="Sem validade"></label></div>`)}
+        ${card('Investimento', 'O valor fechado vai para Clientes. Mensalidade e opcional aparecem à parte.', `<div id="pr-itens">${htmlItens(p)}</div>`)}
+        ${card('Pagamento e prazo', 'As parcelas são calculadas pelo valor.', `<div id="pr-pags">${htmlPags(p)}</div><div class="grid2 pr-prazo">
+          <label class="f"><span>O saldo é pago</span><input class="inp" data-pp="marco" value="${esc(p.marco)}"></label><label class="f"><span>Prazo de entrega</span><input class="inp" data-pp="prazo" value="${esc(p.prazo)}"></label></div>`)}
+        ${card('Textos do serviço', 'Comece a linha com "-" para fazer um item e com "#" para um subtítulo.', `<div id="pr-blocos">${htmlBlocos(p)}</div>`)}
+        ${card('Páginas e fotos', '', `<div id="pr-paginas">${htmlPaginas(p)}</div>`)}
+      </div><div class="pr-ver"><div class="pr-folhas" id="pr-folhas"><div class="pp-doc"></div></div></div></div>`;
+    ligar(el);
+    contas();
+    previa();
+  }
+  /** Textos que dependem dos valores, sem redesenhar os campos. */
+  function contas() {
+    if (!raiz || !P.orc() || !pr()) return;
+    const o = P.orc(), p = pr(), tot = $('#pr-tot', raiz); if (!tot) return;
+    const m = mensal(p), op = soma(p, 'opcional');
+    tot.innerHTML = `<span>Valor da proposta</span><b class="n">${brl(total(p))}${m ? ` + ${brl(m)} por mês` : ''}</b>${op ? `<small class="muted">${brl(op)} em opcionais, fora do valor</small>` : ''}`;
+    p.pagamentos.forEach((g) => { const x = $(`[data-pgt="${g.id}"]`, raiz); if (x) x.textContent = textoPag(g, p); });
+    const calc = P.calculado(), us = $('#pr-usar', raiz);
+    us.hidden = !(calc > 0) || p.itens.filter((i) => i.forma === 'unico').length !== 1 || Math.abs(total(p) - calc) < 0.005;
+    us.textContent = `Usar o preço dos custos (${brl(calc)})`;
+    const f = faltas(o), av = $('#pr-falta', raiz);
+    av.hidden = !f.length; av.innerHTML = f.length ? `<b>Antes de enviar, falta:</b> ${esc(f.join('; '))}.` : '';
+  }
+  const fontes = () => Promise.all(['400', '600', '700'].map((w) => document.fonts.load(`${w} 20px Barlow`).catch(() => {})));
+  let _qr = null;
+  const qrLib = () => (window.qrcode ? Promise.resolve() : _qr || (_qr = new Promise((ok) => { const s = document.createElement('script'); s.src = 'js/lib/qrcode-1.4.4.js'; s.onload = ok; s.onerror = () => { _qr = null; ok(); }; document.head.appendChild(s); })));
+  const preparar = (p) => Promise.all([fontes(), p.certidoes && config().certidoes ? qrLib() : null]);
+  async function previa() {
+    clearTimeout(tempo);
+    const cx = raiz && $('#pr-folhas', raiz); if (!cx || !cx.clientWidth) return;
+    await preparar(pr());
+    if (!cx.isConnected || !P.orc() || !pr()) return;
+    const doc = cx.firstElementChild, y = cx.scrollTop;
+    doc.style.zoom = ''; montar(doc, P.orc(), P.empresa());
+    doc.style.zoom = String(Math.min(1, cx.clientWidth / 794)); cx.scrollTop = y;
+  }
+  const depois = () => { P.salvar(); contas(); clearTimeout(tempo); tempo = setTimeout(previa, 500); };
+  window.addEventListener('resize', () => { if (raiz && raiz.isConnected && P && P.orc() && pr()) { clearTimeout(tempo); tempo = setTimeout(previa, 250); } });
+  const LISTAS = { blocos: ['#pr-blocos', htmlBlocos], itens: ['#pr-itens', htmlItens], pagamentos: ['#pr-pags', htmlPags] };
+  const repintar = (l) => { $(LISTAS[l][0], raiz).innerHTML = LISTAS[l][1](pr()); };
+  const paginas = () => { $('#pr-paginas', raiz).innerHTML = htmlPaginas(pr()); };
+  const NUM = new Set(['valor', 'de', 'pct', 'n']);
+
+  function ligar(el) {
+    if (el.dataset.pr) return; el.dataset.pr = '1'; // os ouvintes ficam no elemento, que é refeito a cada abertura
+    el.addEventListener('input', (ev) => {
+      const t = ev.target, d = t.dataset; if (!P.orc() || !pr() || t.tagName === 'SELECT') return;
+      if (d.pp) pr()[d.pp] = t.value;
+      else if (d.pl) {
+        const x = pr()[d.pl].find((i) => i.id === d.id); if (!x) return;
+        if (NUM.has(d.pk)) { const r = P.lerNumero(t.value), ruim = !r || (r.v !== null && (r.v < 0 || (d.pk === 'pct' && r.v > 100) || (d.pk === 'n' && (r.v < 1 || r.v > 60)))); t.classList.toggle('erro', ruim); if (ruim) return; x[d.pk] = r.v; } else x[d.pk] = t.value;
+      } else if ('pv' in d) { const v = t.value.trim(), n = v === '' ? null : Number(v), ruim = n !== null && !(Number.isInteger(n) && n >= 0); t.classList.toggle('erro', ruim); if (ruim) return; P.orc().validade = n; } else return;
+      depois();
+    });
+    el.addEventListener('change', async (ev) => {
+      const t = ev.target, d = t.dataset; if (!P.orc() || !pr()) return;
+      if (d.a2 === 'tipo') return trocarTipo(t);
+      if (d.pf) return porFotos(t);
+      if (d.pc) {
+        const p = pr();
+        if (d.pc === 'certidoes') p.certidoes = t.checked;
+        else { const ordem = (d.pc === 'refs' ? GRUPOS.map((g) => g[0]) : config().profissionais.map((x) => x.id)); const s = new Set(p[d.pc]); if (t.checked) s.add(t.value); else s.delete(t.value); p[d.pc] = d.pc === 'refs' ? [...s] : ordem.filter((k) => s.has(k)); }
+        depois();
+      } else if (d.pl && t.tagName === 'SELECT') { const x = pr()[d.pl].find((i) => i.id === d.id); if (!x) return; x[d.pk] = t.value; if (d.pl === 'pagamentos') repintar('pagamentos'); depois(); }
+      else if (d.sf || 'pv' in d) depois();
+    });
+  }
+  async function trocarTipo(sel) {
+    const p = pr(), k = sel.value;
+    if (!(await ui.confirmar({ titulo: `Trocar para "${TIPOS[k].nome}"?`, msg: 'Os textos, o nome do serviço e o prazo passam a ser os do novo tipo. Os valores e as fotos continuam.', ok: 'Trocar' }))) { sel.value = p.tipo; return; }
+    const n = nova(k), temValor = p.itens.some((i) => nn(i.valor));
+    Object.assign(p, { tipo: n.tipo, servico: n.servico, prazo: n.prazo, marco: n.marco, blocos: n.blocos, refs: n.refs }, temValor ? {} : { itens: n.itens });
+    P.salvar(); editor(raiz, P); P.cliente();
+  }
+  /** Reduz a foto antes de guardar: 1200 px bastam para a folha A4. */
+  function reduzir(f) {
+    return new Promise((ok, erro) => {
+      const u = URL.createObjectURL(f), i = new Image();
+      i.onload = () => { const k = Math.min(1, 1200 / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = Math.round(i.width * k); c.height = Math.round(i.height * k); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); ok(c.toDataURL('image/jpeg', 0.72)); };
+      i.onerror = () => { URL.revokeObjectURL(u); erro(new Error('Não consegui abrir esta foto. Use JPG ou PNG.')); };
+      i.src = u;
+    });
+  }
+  async function guardarFoto(f) { const img = await reduzir(f), id = Sis.util.uid(); store.salvar(T, id, 'proposta-foto', { img, criadoEm: new Date().toISOString() }); return id; }
+  async function porFotos(t) {
+    const oid = P.orc().id, fs = [...t.files], capa1 = t.dataset.pf === 'capa'; t.value = '';
+    try {
+      for (const f of fs.slice(0, capa1 ? 1 : 4 - pr().fotos.length)) {
+        const id = await guardarFoto(f);
+        if (!P.orc() || P.orc().id !== oid) return;
+        if (capa1) pr().capaFoto = id; else pr().fotos.push(id);
+      }
+    } catch (e) { ui.toast(e.message, 'erro'); }
+    if (raiz.isConnected) { paginas(); depois(); }
+  }
+
+  A['pr-criar'] = () => { P.orc().proposta = nova($('#pr-tipo0', raiz).value); P.salvar(); Sis.desenhar(true); };
+  A['pr-ver'] = (b) => { verCel = !!b.dataset.v; $('.pr-grade', raiz).classList.toggle('ver', verCel); $$('.pr-seg button', raiz).forEach((x) => x.classList.toggle('on', x === b)); previa(); };
+  A['pr-mais'] = (b) => { const l = b.dataset.l; pr()[l].push(l === 'blocos' ? { id: rid(), titulo: '', texto: '' } : l === 'itens' ? { id: rid(), desc: '', forma: 'unico', valor: null, de: null } : { id: rid(), forma: 'parcelado', pct: 50, n: 4, valor: null, texto: '' }); repintar(l); depois(); };
+  A['pr-tira'] = (b) => {
+    const l = b.dataset.l, ls = pr()[l], i = ls.findIndex((x) => x.id === b.dataset.id); if (i < 0) return;
+    const [x] = ls.splice(i, 1), oid = P.orc().id; repintar(l); depois();
+    if (x.texto || x.desc || x.valor) ui.toast('Tirado da proposta.', '', { rot: 'Desfazer', fn: () => { if (!P.orc() || P.orc().id !== oid) return; pr()[l].splice(i, 0, x); if (raiz.isConnected) repintar(l); depois(); } });
+  };
+  const mover = (d) => (b) => { const ls = pr().blocos, i = ls.findIndex((x) => x.id === b.dataset.id), j = i + d; if (i < 0 || j < 0 || j >= ls.length) return; [ls[i], ls[j]] = [ls[j], ls[i]]; repintar('blocos'); depois(); };
+  A['pr-sobe'] = mover(-1); A['pr-desce'] = mover(1);
+  A['pr-usar'] = () => { const x = pr().itens.find((i) => i.forma === 'unico'); if (!x) return; x.valor = r2(P.calculado()); repintar('itens'); depois(); };
+  A['pr-foto-x'] = (b) => { const p = pr(); if (b.dataset.l === 'capa') p.capaFoto = ''; else p.fotos = p.fotos.filter((f) => f !== b.dataset.id); paginas(); depois(); };
+  A['pr-padrao'] = async () => {
+    const p = pr(), k = p.tipo, c = config();
+    const r = await ui.confirmar({ titulo: `Salvar como padrão de "${TIPOS[k].nome}"?`, msg: 'As próximas propostas deste tipo já vêm com estes textos, este nome de serviço e este prazo. As propostas já feitas não mudam.', ok: 'Salvar padrão' });
+    if (!r) return;
+    c.tipos[k] = { servico: p.servico, prazo: p.prazo, marco: p.marco, blocos: p.blocos.map((b) => [b.titulo, b.texto]) };
+    salvarConfig(c); ui.toast('Padrão salvo.');
+  };
+  /** Apresentação, certidões e referências: valem para todas as propostas. */
+  A['pr-config'] = () => {
+    const c = config(); while (c.profissionais.length < 2) c.profissionais.push({ id: rid(), nome: '', texto: '' });
+    let capaFoto = c.capaFoto;
+    const mudados = Object.keys(c.tipos).filter((k) => TIPOS[k]);
+    ui.abrirModal({
+      titulo: 'Apresentação e referências', sub: 'Valem para todas as propostas, inclusive as já feitas.', largo: true,
+      corpo: `${c.profissionais.map((x, i) => `<div class="pr-cf"><span class="secao-form">Profissional ${i + 1}</span><label class="f"><span>Nome</span><input class="inp" data-cp="${i}" data-k="nome" value="${esc(x.nome)}"></label><label class="f"><span>Apresentação</span><textarea class="inp" rows="5" data-cp="${i}" data-k="texto">${esc(x.texto)}</textarea></label></div>`).join('')}
+        <div class="pr-cf"><span class="secao-form">Referências, uma por linha</span>${GRUPOS.map(([k, n]) => `<label class="f"><span>${n}</span><textarea class="inp" rows="4" data-cr="${k}">${esc(c.referencias[k] || '')}</textarea></label>`).join('')}<p class="small muted">Comece a linha com "#" para separar por bairro.</p></div>
+        <div class="pr-cf"><span class="secao-form">Página final e capa</span><div class="grid2"><label class="f"><span>Link das certidões (vira QR code)</span><input class="inp" type="url" data-cc="certidoes" value="${esc(c.certidoes)}" placeholder="https://"></label><label class="f"><span>Instagram</span><input class="inp" data-cc="instagram" value="${esc(c.instagram)}" placeholder="@"></label></div>
+        <label class="f"><span>Mensagem final</span><textarea class="inp" rows="3" data-cc="fecho">${esc(c.fecho)}</textarea></label>
+        <div class="actions"><label class="btn sm">Foto padrão da capa<input type="file" accept="image/*" data-q="capa" hidden></label><span class="small muted" data-q="capa-st">${foto(capaFoto) ? 'Há uma foto padrão.' : 'Usa o desenho de fachada.'}</span><button type="button" class="btn sm ghost" data-q="capa-x">Usar o desenho</button></div></div>
+        ${mudados.length ? `<div class="pr-cf"><span class="secao-form">Textos padrão que você alterou</span>${mudados.map((k) => `<label class="chk"><input type="checkbox" data-ct="${k}" checked> <span>${esc(TIPOS[k].nome)}</span></label>`).join('')}<p class="small muted">Desmarque para voltar ao texto original.</p></div>` : ''}`,
+      aoAbrir: (m) => {
+        const st = $('[data-q=capa-st]', m);
+        $('[data-q=capa]', m).addEventListener('change', async (ev) => { const f = ev.target.files[0]; if (!f) return; try { capaFoto = await guardarFoto(f); st.textContent = 'Foto nova escolhida.'; } catch (e) { ui.toast(e.message, 'erro'); } });
+        $('[data-q=capa-x]', m).addEventListener('click', () => { capaFoto = ''; st.textContent = 'Usa o desenho de fachada.'; });
+      },
+      botoes: [{ rot: 'Cancelar' }, { rot: 'Salvar', classe: 'primary', acao: (m) => {
+        const url = $('[data-cc=certidoes]', m.el);
+        if (url.value.trim() && !/^https:\/\/\S+$/.test(url.value.trim())) { url.classList.add('erro'); url.focus(); ui.toast('O link das certidões precisa começar com https://'); return; }
+        const n = config();
+        $$('[data-cp]', m.el).forEach((x) => { c.profissionais[+x.dataset.cp][x.dataset.k] = x.value.trim(); });
+        n.profissionais = c.profissionais.filter((x) => x.nome);
+        $$('[data-cr]', m.el).forEach((x) => { n.referencias[x.dataset.cr] = x.value.trim(); });
+        $$('[data-cc]', m.el).forEach((x) => { n[x.dataset.cc] = x.value.trim(); });
+        $$('[data-ct]', m.el).forEach((x) => { if (!x.checked) delete n.tipos[x.dataset.ct]; });
+        n.capaFoto = capaFoto; salvarConfig(n); m.fechar(); ui.toast('Apresentação e referências salvas.');
+        if (raiz && raiz.isConnected && P && P.orc() && pr()) { paginas(); previa(); }
+      } }],
+    });
+  };
+
+  /** PDF pela janela de impressão, como nos outros documentos do sistema. */
+  async function imprimir() {
+    const o = P && P.orc(); if (!o || !o.proposta) { ui.toast('Monte a proposta antes.'); return; }
+    const f = faltas(o);
+    if (f.length && !(await ui.confirmar({ titulo: 'A proposta está incompleta', msg: `Falta ${f.join('; ')}.`, ok: 'Gerar mesmo assim' }))) return;
+    await preparar(o.proposta);
+    const d = document.createElement('div'); d.className = 'pp-doc'; d.style.cssText = 'position:absolute;left:-9999px;top:0;width:794px';
+    document.body.appendChild(d); montar(d, o, P.empresa()); d.remove(); d.removeAttribute('style');
+    const pr0 = $('#print-root'); pr0.innerHTML = ''; pr0.appendChild(d);
+    let st = $('#estilo-pagina'); if (!st) { st = document.createElement('style'); st.id = 'estilo-pagina'; document.head.appendChild(st); }
+    st.textContent = '@page{size:A4 portrait;margin:0}';
+    const ant = document.title; document.title = P.arquivo();
+    document.body.classList.add('imprimindo');
+    const fimImp = () => {
+      window.removeEventListener('afterprint', fimImp);
+      document.body.classList.remove('imprimindo'); document.title = ant; pr0.innerHTML = '';
+      if (P.orc() && P.orc().id === o.id && P.orc().status === 'elaboracao') ui.toast('Já enviou a proposta ao cliente?', '', { rot: 'Marcar como enviada', fn: () => { if (P.orc() && P.orc().id === o.id) P.status('enviado'); } });
+    };
+    window.addEventListener('afterprint', fimImp);
+    await Promise.all($$('img', pr0).map((i) => (i.decode ? i.decode().catch(() => {}) : null)));
+    setTimeout(() => window.print(), 60);
+  }
+
+  Sis.propostas = { TIPOS, GRUPOS, tipo, nova, normalizar, total, mensal, pagamentos, textoPag, faltas, montar, config, salvarConfig, foto, rid, tipoDe, editor, imprimir, contas, previa };
+})();
