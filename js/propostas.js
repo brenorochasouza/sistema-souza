@@ -384,7 +384,7 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
   const total = (p) => soma(p, 'unico');
   const mensal = (p) => soma(p, 'mensal');
   /** Texto de uma forma de pagamento. A conta fecha no centavo: a última parcela leva a diferença. */
-  const valorPag = (g, p) => (g.forma === 'avista' ? (nn(g.desc) > 0 ? r2(total(p) * (1 - nn(g.desc) / 100)) : 0) : nn(g.valor));
+  const valorPag = (g, p) => (g.forma === 'avista' ? (nn(g.desc) > 0 ? Sis.util.parteDe(total(p), 100 - nn(g.desc)) : 0) : nn(g.valor));
   function textoPag(g, p) {
     const v = valorPag(g, p) || total(p);
     if (g.forma === 'avista') return `À vista${nn(g.desc) > 0 ? ` com ${String(nn(g.desc)).replace('.', ',')}% de desconto` : ''}${v ? `: ${brl(v)}` : ''}`;
@@ -392,13 +392,13 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
     if (g.forma === 'parcelado') {
       const n = Math.max(1, Math.round(nn(g.n)) || 1);
       if (!v) return `${n}x sem juros`;
-      const base = Math.floor(Math.round(v * 100) / n) / 100, ult = r2(v - base * (n - 1));
+      const ps = Sis.util.emParcelas(v, n), base = ps[0], ult = ps[n - 1];
       if (n === 1) return `Pagamento único de ${brl(v)}`;
       return Math.abs(ult - base) < 0.005 ? `${n}x de ${brl(base)} sem juros` : `${n - 1}x de ${brl(base)} e a última de ${brl(ult)}, sem juros`;
     }
     const pct = Math.min(100, Math.max(0, nn(g.pct)));
     const pc = String(pct).replace('.', ','), rs = String(r2(100 - pct)).replace('.', ',');
-    const e = r2(v * pct / 100), marco = p.marco || 'na entrega';
+    const e = Sis.util.parteDe(v, pct), marco = p.marco || 'na entrega';
     if (pct >= 100) return `Pagamento integral no aceite${v ? `: ${brl(v)}` : ''}`;
     if (!pct) return `Pagamento integral ${marco}${v ? `: ${brl(v)}` : ''}`;
     return v ? `Entrada de ${pc}% (${brl(e)}) e ${rs}% ${marco} (${brl(r2(v - e))})` : `Entrada de ${pc}% e ${rs}% ${marco}`;

@@ -264,6 +264,7 @@ textarea.inp{resize:vertical;min-height:72px}
 .lg-faixa{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:7px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:13px;color:var(--ink-2)}
 .lg-faixa>span{margin-right:auto}.lg-faixa b{font-weight:500;color:var(--ink)}.lg-faixa .ic{color:var(--muted)}
 .lg-faixa.solto{border-style:dashed}
+.o-trava{background:var(--ok-bg);border-color:transparent}.o-trava .ic{color:var(--ok)}.o-travado .o-arr{visibility:hidden}.o-travado :is(.o-dica,.o-add,.o-add-et,.o-ce-add,[data-a=orc-add-etapa],[data-a=pr-mais],[data-a=pr-tira],[data-a=sv-add],[data-a=sv-x]){display:none}.o-travado .inp:disabled{background:var(--surface-2);color:var(--ink-2)}
 .lg-lista{list-style:none;margin:0;padding:0}
 .lg-lista>li{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line-3)}
 .lg-lista>li:first-child{border-top:0;padding-top:0}

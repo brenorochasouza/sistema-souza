@@ -4,7 +4,7 @@
    e recebimentos) e o cadastro único de clientes.
    ========================================================= */
 (function () {
-  const { $, $$, esc, norm, r2, brl, hojeISO, deISO, isoData, MESES_LONGOS, dataCurta, dataBR, diasDesde, idCurto, kvLocal, casa } = Sis.util;
+  const { $, $$, esc, norm, r2, emParcelas, parteDe, brl, hojeISO, deISO, isoData, MESES_LONGOS, dataCurta, dataBR, diasDesde, idCurto, kvLocal, casa } = Sis.util;
   const { store, ui, icone, clientes } = Sis;
   const T = 'comercial';
   const A = Sis.acoes;
@@ -190,29 +190,26 @@
     if (f.forma === 'parcelado') {
       const n = Math.min(60, Math.max(1, parseInt(f.n, 10) || 0));
       if (!f.primeira) return { erro: 'Informe a data do primeiro pagamento.' };
-      const base = Math.floor((total * 100) / n) / 100;
-      const ps = [];
-      for (let i = 0; i < n; i++) ps.push({ desc: `Parcela ${i + 1} de ${n}`, valor: i === n - 1 ? r2(total - base * (n - 1)) : base, venc: maisMeses(f.primeira, i), pago: false, dataPago: '' });
-      return { parcelas: ps };
+      return { parcelas: emParcelas(total, n).map((valor, i) => ({ desc: `Parcela ${i + 1} de ${n}`, valor, venc: maisMeses(f.primeira, i), pago: false, dataPago: '' })) };
     }
     if (f.forma === 'entrada') {
       // entrada (em R$ ou %) e o saldo dividido em n parcelas mensais
       const t = String(f.entrada || '').trim();
-      const ent = /%$/.test(t) ? Math.round(total * pctDe(t.replace('%', ''))) / 100 : valorDe(t);
+      const ent = /%$/.test(t) ? parteDe(total, pctDe(t.replace('%', ''))) : valorDe(t);
       if (!(ent > 0)) return { erro: 'Informe o valor da entrada (em R$ ou em %).' };
       if (ent >= total) return { erro: 'A entrada precisa ser menor que o valor do contrato.' };
       const n = Math.min(60, Math.max(1, parseInt(f.n, 10) || 0));
       if (!f.primeira) return { erro: 'Informe a data da primeira parcela do saldo.' };
-      const saldo = r2(total - ent), base = Math.floor((saldo * 100) / n) / 100;
+      const saldo = r2(total - ent);
       const ps = [{ desc: 'Entrada', valor: r2(ent), venc: f.entradaData || '', pago: false, dataPago: '' }];
-      for (let i = 0; i < n; i++) ps.push({ desc: `Parcela ${i + 1} de ${n}`, valor: i === n - 1 ? r2(saldo - base * (n - 1)) : base, venc: maisMeses(f.primeira, i), pago: false, dataPago: '' });
+      emParcelas(saldo, n).forEach((valor, i) => ps.push({ desc: `Parcela ${i + 1} de ${n}`, valor, venc: maisMeses(f.primeira, i), pago: false, dataPago: '' }));
       return { parcelas: ps };
     }
     if (f.forma === 'medicao') return { parcelas: [] };
     if (f.forma === 'entrega') {
       const ms = f.marcos.filter((m) => m.desc.trim() || pctDe(m.pct));
       if (!ms.length) return { erro: 'Descreva ao menos um marco de entrega.' };
-      const ps = ms.map((m, i) => { const pct = pctDe(m.pct); return { desc: (m.desc.trim() || `Marco ${i + 1}`) + ` (${String(pct).replace('.', ',')}%)`, valor: Math.round(total * pct) / 100, venc: '', pago: false, dataPago: '' }; });
+      const ps = ms.map((m, i) => { const pct = pctDe(m.pct); return { desc: (m.desc.trim() || `Marco ${i + 1}`) + ` (${String(pct).replace('.', ',')}%)`, valor: parteDe(total, pct), venc: '', pago: false, dataPago: '' }; });
       const falta = r2(100 - ms.reduce((a, m) => a + pctDe(m.pct), 0));
       if (Math.abs(falta) > FOLGA_PCT) return { parcelas: ps, falta };
       // o arredondamento fica no último marco: a soma é sempre o valor do contrato

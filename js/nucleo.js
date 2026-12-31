@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.71';
+  const VERSAO = '1.4.72';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -18,6 +18,10 @@ window.Sis = (function () {
   let _casaT = '', _casaP = [];
   const casa = (texto, t) => { if (t !== _casaT) { _casaT = t; _casaP = t.split(' ').filter(Boolean); } const n = norm(texto); return _casaP.every((p) => n.includes(p)); };
   const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  /** Divide um valor em n parcelas iguais, em centavos inteiros; a última leva a diferença. Usada em Clientes e nas propostas, para as duas darem o mesmo. */
+  const emParcelas = (total, n) => { const c = Math.round((Number(total) || 0) * 100), b = Math.floor(c / n); return Array.from({ length: n }, (_, i) => (i === n - 1 ? c - b * (n - 1) : b) / 100); };
+  /** Porcentagem de um valor, arredondada no centavo (meio centavo sobe). */
+  const parteDe = (v, pct) => Math.round(Number((Math.round((Number(v) || 0) * 100) * (Number(pct) || 0) / 100).toFixed(6))) / 100;
   const _brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const brl = (n) => _brl.format(r2(n)).replace(/ /g, ' ');
   const brl0 = (n) => 'R$ ' + Math.round(Number(n) || 0).toLocaleString('pt-BR');
@@ -183,6 +187,7 @@ window.Sis = (function () {
     ia: '<path d="M16 18a2 2 0 0 1 2 2 2 2 0 0 1 2-2 2 2 0 0 1-2-2 2 2 0 0 1-2 2zm0-12a2 2 0 0 1 2 2 2 2 0 0 1 2-2 2 2 0 0 1-2-2 2 2 0 0 1-2 2zM9 18a6 6 0 0 1 6-6 6 6 0 0 1-6-6 6 6 0 0 1-6 6 6 6 0 0 1 6 6z"/>',
     mais: '<path d="M12 5v14M5 12h14"/>',
     fechar: '<path d="M18 6 6 18M6 6l12 12"/>',
+    cadeado: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
     esq: '<path d="m15 6-6 6 6 6"/>',
     dir: '<path d="m9 6 6 6-6 6"/>',
@@ -1531,7 +1536,7 @@ window.Sis = (function () {
 
   return {
     VERSAO, TABELAS, mudar,
-    util: { depoisDaLinha, MOTIVO_PULADO, compararBackup, $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome, casa, igual, mesclar, depoisDe, jsonSeguro, emLotes, enviarLote, enviarConferindo },
+    util: { depoisDaLinha, MOTIVO_PULADO, compararBackup, $, $$, esc, norm, r2, emParcelas, parteDe, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome, casa, igual, mesclar, depoisDe, jsonSeguro, emLotes, enviarLote, enviarConferindo },
     icone, ICONES, kv, store, sync, ui, acoes, clientes, empresa, usosCli, seletorCliente, editarCliente, funcao, cadastro,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },
