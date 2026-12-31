@@ -166,32 +166,26 @@ function autorizar() { MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 
     const a = C.aberto(); if (!a) return;
     const k = a.ct.contratante || {}, n = C.nTest(a.ct), m0 = eu();
     const f = (nome, rot, v = '', ex = '') => `<label class="f"><span>${rot}</span><input class="inp" name="${nome}" value="${esc(v)}" autocomplete="off" ${ex}></label>`;
-    const mail = 'type="email" inputmode="email" autocapitalize="off" spellcheck="false"', tel = 'type="tel" inputmode="tel" placeholder="(71) 90000-0000"';
-    const pes = (pre, tit, num, ex = {}) => `<div class="ca-p" data-p="${pre}"><h4><span class="ca-n">${num}</span>${tit}</h4><div class="grid2">${f(pre + '.nome', 'Nome (opcional)', ex.nome)}${f(pre + '.email', 'E-mail, para o código', ex.email, mail)}${f(pre + '.fone', 'WhatsApp, para o link (opcional)', ex.fone, tel)}</div></div>`;
+    const tel = 'type="tel" inputmode="tel" placeholder="(71) 90000-0000"';
+    const pes = (pre, tit, num, ex = {}) => `<div class="ca-p" data-p="${pre}"><h4><span class="ca-n">${num}</span>${tit}</h4><div class="grid2">${f(pre + '.nome', 'Nome (opcional)', ex.nome)}${f(pre + '.fone', 'WhatsApp, para o link (opcional)', ex.fone, tel)}</div></div>`;
     const lacuna = /_{8,}/.test(a.html);
     ui.abrirModal({
       titulo: 'Quem assina', sub: esc(`${a.ct.codigo || 'Contrato'} · cada um só recebe a vez depois do anterior`), largo: true,
       corpo: `${lacuna ? `<div class="lg-faixa solto">${icone('info')}<span>O contrato tem um espaço em branco (documento ou endereço). Confira antes de assinar.</span></div>` : ''}
         <div class="ca-p"><h4><span class="ca-n vez">1</span>Você, pela contratada</h4><p class="small muted" style="margin:0 0 8px">${esc([m0.nome, m0.cargo].filter(Boolean).join(', '))}. Você assina no próximo passo, depois de pôr cada assinatura no lugar.</p>
           <div class="grid2">${f('cpf', 'Seu CPF', kvLocal.get('assin.cpf', ''), 'inputmode="numeric" placeholder="000.000.000-00"')}</div></div>
-        ${pes('k', 'Contratante', 2, { nome: (k.rep || {}).nome || '', email: k.email || '', fone: k.fone || '' })}
+        ${pes('k', 'Contratante', 2, { nome: (k.rep || {}).nome || '', fone: k.fone || '' })}
         ${Array.from({ length: n }, (_, i) => pes('t' + i, n > 1 ? `${i + 1}ª testemunha` : 'Testemunha', 3 + i)).join('')}
-        <p class="small muted">Nome completo, CPF, nascimento e cargo cada um preenche na hora de assinar. ${n ? '' : 'Este contrato não tem testemunhas; para incluir, use o campo Quantas testemunhas.'}</p>
+        <p class="small muted">Nome completo, CPF, nascimento, cargo e e-mail cada um preenche na hora de assinar. ${n ? '' : 'Este contrato não tem testemunhas; para incluir, use o campo Quantas testemunhas.'}</p>
         <label class="chk" style="align-items:flex-start;margin-top:12px"><input type="checkbox" name="teste"><span><b>É um teste</b><br><small class="muted">O PDF sai com a marca "sem valor", o contrato não é travado nem marcado como assinado, e depois você apaga tudo.</small></span></label>`,
       botoes: [{ rot: 'Cancelar' }, { rot: 'Continuar', classe: 'primary', acao: ocupado('Montando o PDF…', async (m) => {
         const v = (x) => $(`[name="${x}"]`, m.el).value.trim(), teste = $('[name=teste]', m.el).checked, cpf = v('cpf').replace(/\D/g, '');
         $$('.inp.erro', m.el).forEach((x) => x.classList.remove('erro'));
         const mal = (x, msg) => { const i = $(`[name="${x}"]`, m.el); i.classList.add('erro'); i.focus(); throw new Error(msg); };
         if (cpf.length !== 11 || !Sis.cadastro.docValido(cpf)) mal('cpf', 'Confira o seu CPF.');
-        const outros = ['k', ...Array.from({ length: n }, (_, i) => 't' + i)], vistos = new Set();
-        outros.forEach((p) => {
-          const e = v(p + '.email').toLowerCase();
-          if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(e)) mal(p + '.email', 'Falta um e-mail válido: é por ele que a pessoa recebe o código.');
-          if (vistos.has(e)) mal(p + '.email', 'Cada pessoa precisa de um e-mail próprio: o código é o que prova quem assinou.');
-          vistos.add(e);
-        });
+        const outros = ['k', ...Array.from({ length: n }, (_, i) => 't' + i)];
         const r = await gerarPdf(a, teste, n);
-        const pessoas = [Object.assign({ papel: 'contratada' }, m0), ...outros.map((p, i) => ({ papel: i ? 'testemunha' : 'contratante', nome: v(p + '.nome'), email: v(p + '.email'), fone: v(p + '.fone') }))];
+        const pessoas = [Object.assign({ papel: 'contratada' }, m0), ...outros.map((p, i) => ({ papel: i ? 'testemunha' : 'contratante', nome: v(p + '.nome'), fone: v(p + '.fone') }))];
         const titulo = [a.ct.codigo, 'Contrato', String(k.nome || '').trim()].filter(Boolean).join(' - ');
         kvLocal.set('assin.cpf', v('cpf'));
         const urls = { assinatura: B.config().assinatura || '', rubrica: B.config().rubrica || '' };
@@ -215,7 +209,7 @@ function autorizar() { MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 
   A['ca-copiar'] = (b) => { const p = pessoa(b); if (p) copiar(p.link, 'Link copiado. Ele é só desta pessoa.'); };
   A['ca-zap'] = (b) => {
     const e = envio(b), p = pessoa(b); if (!p) return;
-    window.open(zap(p.fone, `Olá${p.nome ? ', ' + p.nome.split(' ')[0] : ''}! Segue o link para ler e assinar o contrato "${e.titulo}"${p.papel === 'testemunha' ? ' como testemunha' : ''}. O link é pessoal, e o código de confirmação chega no seu e-mail: ${p.link}`), '_blank', 'noopener');
+    window.open(zap(p.fone, `Olá${p.nome ? ', ' + p.nome.split(' ')[0] : ''}! Segue o link para ler e assinar o contrato "${e.titulo}"${p.papel === 'testemunha' ? ' como testemunha' : ''}. O link é pessoal, e na hora de assinar você informa um e-mail para receber o código de confirmação: ${p.link}`), '_blank', 'noopener');
   };
   A['ca-pdf'] = async (b) => {
     const w = window.open('', '_blank');

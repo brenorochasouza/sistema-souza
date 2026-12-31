@@ -149,6 +149,22 @@ begin
   return 'ok';
 end $$;
 
+-- quem assina informa o próprio e-mail ao pedir o código: não repete no mesmo contrato e só vale se o código puder sair
+alter table public.assin_eventos add column if not exists detalhe text;
+create or replace function public.assin_codigo_email(p_pessoa uuid, p_email text, p_hash text, p_ip text, p_ap text) returns text language plpgsql security definer set search_path = '' as $$
+declare v uuid; r text; v_email text := lower(trim(coalesce(p_email, '')));
+begin
+  select envio into v from public.assin_pessoas where id = p_pessoa;
+  perform 1 from public.assin_envios where id = v for update; -- duas pessoas com o mesmo e-mail ao mesmo tempo
+  if v_email = '' then return 'email'; end if;
+  if exists (select 1 from public.assin_pessoas a where a.envio = v and a.id <> p_pessoa and a.email = v_email) then return 'email_repetido'; end if;
+  r := public.assin_codigo(p_pessoa, p_hash, p_ip, p_ap);
+  if r <> 'ok' then return r; end if;
+  update public.assin_pessoas set email = v_email where id = p_pessoa;
+  insert into public.assin_eventos (envio, pessoa, tipo, ip, aparelho, detalhe) values (v, p_pessoa, 'email_informado', p_ip, left(p_ap, 300), v_email);
+  return 'ok';
+end $$;
+
 -- p_hash nulo só para o master, que já entrou com o login dele
 create or replace function public.assin_assinar(p_pessoa uuid, p_hash text, p_meio text, p_nome text, p_cargo text, p_cpf text, p_nasc date, p_ip text, p_ap text) returns text language plpgsql security definer set search_path = '' as $$
 declare x public.assin_pessoas; v uuid;
@@ -214,7 +230,7 @@ $$;
 
 do $$ declare f record; begin
   for f in select p.oid::regprocedure s from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'public' and p.proname in ('assin_cpf_ok','assin_ajustes','assin_criar','assin_envio','assin_da_pessoa','assin_lista','assin_evento','assin_vez','assin_codigo','assin_assinar','assin_concluir','assin_cancelar','assin_apagar') loop
+            where n.nspname = 'public' and p.proname in ('assin_cpf_ok','assin_ajustes','assin_criar','assin_envio','assin_da_pessoa','assin_lista','assin_evento','assin_vez','assin_codigo','assin_codigo_email','assin_assinar','assin_concluir','assin_cancelar','assin_apagar') loop
     execute format('revoke all on function %s from public, anon, authenticated', f.s);
     execute format('grant execute on function %s to service_role', f.s);
   end loop;
