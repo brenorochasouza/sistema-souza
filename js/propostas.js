@@ -91,7 +91,7 @@
   const GRUPOS = [['pericias', 'Inspeções e perícias'], ['fachadas', 'Inspeção de fachadas'], ['incendio', 'Projetos de combate a incêndio'], ['projetos', 'Projetos de engenharia'], ['fiscalizacao', 'Fiscalização e gestão']];
 
   /* ---------------- configuração ---------------- */
-  const CFG = { profissionais: [], certidoes: '', instagram: '', fecho: 'A Souza Engenharia se coloca à disposição para participar da assembleia que tratar do assunto e esclarecer dúvidas, sem custo e sem compromisso de contratação, desde que avisada com pelo menos 5 dias úteis de antecedência.', referencias: {}, capaFoto: '', tipos: {} };
+  const CFG = { profissionais: [], certidoes: '', instagram: '', logos: [], fecho: 'A Souza Engenharia se coloca à disposição para participar da assembleia que tratar do assunto e esclarecer dúvidas, sem custo e sem compromisso de contratação, desde que avisada com pelo menos 5 dias úteis de antecedência.', referencias: {}, capaFoto: '', tipos: {} };
   function config() {
     const r = store.get(T, ID_CFG);
     return Object.assign(copia(CFG), (r && copia(r.dados)) || {});
@@ -100,13 +100,14 @@
   /** O tipo com os textos que o Breno salvou como padrão. */
   function tipo(k) { const t = TIPOS[k] || TIPOS.livre, m = config().tipos[k]; return Object.assign({}, t, m || {}); }
 
+  const ESCOPO = /^escopo/i; // o escopo começa sempre em página nova
   function nova(k) {
     const t = tipo(k), c = config();
     return {
       tipo: TIPOS[k] ? k : 'livre', servico: t.servico, prazo: t.prazo, marco: t.marco,
-      blocos: t.blocos.map(([titulo, texto]) => ({ id: rid(), titulo, texto })),
+      blocos: t.blocos.map(([titulo, texto, quebra], i) => ({ id: rid(), titulo, texto, quebra: quebra ?? (i > 0 && ESCOPO.test(titulo)) })),
       itens: (t.itens || [['', 'unico']]).map(([desc, forma]) => ({ id: rid(), desc, forma, valor: null, de: null })),
-      pagamentos: [{ id: rid(), forma: 'entrada', pct: 50, n: 4, valor: null, texto: '' }],
+      pagamentos: [{ id: rid(), forma: 'entrada', pct: 50, n: 4, desc: null, valor: null, texto: '' }], logos: true,
       refs: t.refs.filter((g) => (c.referencias[g] || '').trim()), profissionais: c.profissionais.slice(0, 1).map((p) => p.id),
       certidoes: !!c.certidoes, capaFoto: '', fotos: [],
     };
@@ -114,6 +115,8 @@
   function normalizar(p) {
     if (!p) return null;
     ['blocos', 'itens', 'pagamentos', 'refs', 'profissionais', 'fotos'].forEach((k) => { p[k] = Array.isArray(p[k]) ? p[k] : []; });
+    p.blocos.forEach((b, i) => { if (b.quebra === undefined) b.quebra = i > 0 && ESCOPO.test(b.titulo || ''); });
+    if (p.logos === undefined) p.logos = true;
     return p;
   }
 
@@ -122,8 +125,10 @@
   const total = (p) => soma(p, 'unico');
   const mensal = (p) => soma(p, 'mensal');
   /** Texto de uma forma de pagamento. A conta fecha no centavo: a última parcela leva a diferença. */
+  const valorPag = (g, p) => (g.forma === 'avista' ? (nn(g.desc) > 0 ? r2(total(p) * (1 - nn(g.desc) / 100)) : 0) : nn(g.valor));
   function textoPag(g, p) {
-    const v = nn(g.valor) || total(p);
+    const v = valorPag(g, p) || total(p);
+    if (g.forma === 'avista') return `À vista${nn(g.desc) > 0 ? ` com ${String(nn(g.desc)).replace('.', ',')}% de desconto` : ''}${v ? `: ${brl(v)}` : ''}`;
     if (g.forma === 'livre') return (g.texto || '').trim();
     if (g.forma === 'parcelado') {
       const n = Math.max(1, Math.round(nn(g.n)) || 1);
@@ -140,7 +145,7 @@
     return v ? `Entrada de ${pc}% (${brl(e)}) e ${rs}% ${marco} (${brl(r2(v - e))})` : `Entrada de ${pc}% e ${rs}% ${marco}`;
   }
   /** Lista que Clientes e Contratos leem como sugestão. */
-  const pagamentos = (p) => p.pagamentos.map((g, i) => ({ id: g.id, titulo: p.pagamentos.length > 1 ? `Opção ${String(i + 1).padStart(2, '0')}` : '', texto: textoPag(g, p), valor: nn(g.valor) || null, forma: g.forma, pct: g.forma === 'entrada' ? nn(g.pct) : null, n: g.forma === 'parcelado' ? Math.max(1, Math.round(nn(g.n)) || 1) : null }));
+  const pagamentos = (p) => p.pagamentos.map((g, i) => ({ id: g.id, titulo: p.pagamentos.length > 1 ? `Opção ${String(i + 1).padStart(2, '0')}` : '', texto: textoPag(g, p), valor: valorPag(g, p) || null, forma: g.forma, pct: g.forma === 'entrada' ? nn(g.pct) : null, n: g.forma === 'parcelado' ? Math.max(1, Math.round(nn(g.n)) || 1) : null }));
 
   /** O que ainda impede a proposta de sair. */
   function faltas(o) {
@@ -154,26 +159,39 @@
   }
 
   /* ---------------- documento A4 ---------------- */
-  const PREDIO = (() => { // fachada desenhada, para a capa sem foto e o fundo das páginas
+  /** Torre vista de baixo, desenhada: é a capa sem foto e o fundo claro das páginas. */
+  const TORRE = (() => {
+    const V = [610, -560], E = [452, 1240], FACES = [[[-620, 1560], 9, 0], [[1180, 1420], 7, 1]];
+    const pt = (F, u, k) => [0, 1].map((i) => (V[i] + ((1 - u) * E[i] + u * F[i] - V[i]) * k).toFixed(1)).join(' ');
     let s = '';
-    for (let x = 0; x < 13; x++) for (let y = 0; y < 26; y++) { const c = [62, 74, 88, 104, 126][(x * 7 + y * 5 + x * y) % 5]; s += `<rect x="${x * 66}" y="${y * 50}" width="58" height="40" fill="rgb(${c},${c},${c + 3})"/>`; }
+    FACES.forEach(([F, n, lado]) => {
+      let k = 1.12;
+      for (let y = 0; y < 34; y++) {
+        const k2 = k * 0.955;
+        for (let x = 0; x < n; x++) {
+          const m = (x * 31 + y * 17 + x * y * 7 + lado * 5) % 23, luz = lado ? 26 + (m % 9) * 3 : 52 + (m % 11) * 5;
+          const c = m === 4 ? 'rgb(196,150,118)' : `rgb(${luz},${luz + 1},${luz + 6})`;
+          s += `<path d="M${pt(F, (x + 0.06) / n, k * 0.996)}L${pt(F, (x + 0.94) / n, k * 0.996)}L${pt(F, (x + 0.94) / n, k2 * 1.012)}L${pt(F, (x + 0.06) / n, k2 * 1.012)}Z" fill="${c}"/>`;
+        }
+        k = k2;
+      }
+    });
     return s;
   })();
-  const fachada = (cls) => `<svg class="${cls}" viewBox="0 0 794 1123" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="794" height="1123" fill="#2f2f32"/><g transform="skewY(-24) translate(-20 60)">${PREDIO}</g></svg>`;
+  const fachada = (cls) => `<svg class="${cls}" viewBox="0 0 794 1123" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="794" height="1123" fill="#1a1a1e"/>${/claro/.test(cls) ? TORRE.replace(/rgb\(196,150,118\)/g, '#55565c') : TORRE}</svg>`;
   const foto = (id) => { const r = id && store.get(T, id); return r && r.tipo === 'proposta-foto' && !r.excluido ? r.dados.img : ''; };
   const logo = () => `<img src="img/logo.png?v=${Sis.VERSAO}" alt="Souza Engenharia">`;
 
   function capa(o, cli) {
-    const p = o.proposta, f = foto(p.capaFoto) || foto(config().capaFoto);
-    return `<section class="pp-pag pp-capa">${f ? `<img class="pp-fundo" src="${esc(f)}" alt="">` : fachada('pp-fundo')}
-      <svg class="pp-formas" viewBox="0 0 794 1123" preserveAspectRatio="none" aria-hidden="true">
-        <path d="M794 80V1123H760L275 600Z" fill="#C43E50" opacity=".8"/><path d="M0 330V460L275 600Z" fill="#fff" opacity=".55"/><path d="M0 400V1123H640Z" fill="#dcdce0" opacity=".72"/>
-        <path d="M0 520V920L300 780Z" fill="#26262a" opacity=".85"/><path d="M0 400V500L620 1123H720Z" fill="#C43E50"/><path d="M740 690V970L592 830Z" fill="#26262a" opacity=".8"/><path d="M328 500V594L378 547Z" fill="#fff" opacity=".6"/></svg>
-      <div class="pp-cab"><b><span>${esc(cli || 'Cliente')}</span></b><p><span>${esc(p.servico || 'Serviço')}</span></p></div>
-      <div class="pp-tit">Proposta<b>Comercial</b><small>${o.codigo ? `Nº ${esc(o.codigo)} · ` : ''}${esc(Sis.util.dataBR(o.data))}</small></div>
+    const p = o.proposta, c = config(), f = foto(p.capaFoto) || foto(c.capaFoto);
+    const dado = (k, v) => (v ? `<div><small>${k}</small><span>${esc(v)}</span></div>` : '');
+    return `<section class="pp-pag pp-capa">${f ? `<img class="pp-fundo" src="${esc(f)}" alt="">` : fachada('pp-fundo')}<div class="pp-veu"></div>
       <div class="pp-logo">${logo()}</div>
-</section>`;
+      <div class="pp-tit"><small>Proposta comercial</small><h1>${esc(p.servico || 'Serviço')}</h1><p>${esc(cli || 'Cliente')}</p></div>
+      <div class="pp-dados">${dado('Proposta', o.codigo)}${dado('Data', Sis.util.dataBR(o.data))}${dado('Validade', nn(o.validade) ? `${o.validade} dias` : '')}${dado('Responsável', P0(o))}</div></section>`;
   }
+  /** Primeiro profissional da proposta, para a capa. */
+  function P0(o) { const c = config(), x = c.profissionais.find((y) => y.id === o.proposta.profissionais[0]); return x ? x.nome.replace(/^Engenheir[oa]\s+/i, 'Eng. ') : ''; }
   /** Texto do bloco em pedaços que podem mudar de página. */
   const linhas = (t) => String(t || '').split('\n').map((l) => l.trim()).filter(Boolean)
     .map((l) => (/^[-•]\s*/.test(l) ? `<div class="pp-li">${esc(l.replace(/^[-•]\s*/, ''))}</div>` : /^#\s*/.test(l) ? `<h4 class="pp-h4">${esc(l.replace(/^#\s*/, ''))}</h4>` : `<p class="pp-p">${esc(l)}</p>`));
@@ -192,20 +210,28 @@
   }
   function partes(o) {
     const p = o.proposta, c = config(), out = []; // cada parte começa em página nova; dentro dela, os pedaços correm
-    const apres = []; // profissional e referências correm juntos
-    p.profissionais.map((id) => c.profissionais.find((x) => x.id === id)).filter(Boolean)
-      .forEach((x, i) => apres.push(...(i ? [] : [tit('Sobre o profissional')]), `<h3 class="pp-nome">${esc(x.nome)}</h3>`, ...linhas(x.texto)));
+    p.profissionais.map((id) => c.profissionais.find((x) => x.id === id)).filter(Boolean).forEach((x) => {
+      const f = foto(x.foto), ls = (x.logos || []).map(foto).filter(Boolean);
+      out.push({ pagina: `<div class="pp-pro"><h2 class="pp-h"><span>Sobre o</span>Profissional</h2><div class="pp-faixa">${esc(x.nome)}</div>
+        <div class="pp-bio ${f ? 'com' : ''}"><div data-ajusta>${linhas(x.texto).join('')}</div>${f ? `<img src="${esc(f)}" alt="">` : ''}</div>
+        ${ls.length ? `<div class="pp-ent">${ls.map((l) => `<img src="${esc(l)}" alt="">`).join('')}</div>` : ''}</div>` });
+    });
+    const lg = p.logos ? c.logos.map((l) => [foto(l.foto), l.nome]).filter((l) => l[0]) : [];
+    for (let i = 0; i < lg.length; i += 15) out.push({ pagina: `${tit('Referências')}<div class="pp-logos">${lg.slice(i, i + 15).map(([f, n]) => `<div><img src="${esc(f)}" alt="${esc(n || '')}"></div>`).join('')}</div>` });
+    const apres = [];
     const refs = p.refs.filter((g) => (c.referencias[g] || '').trim());
-    if (refs.length) apres.push(tit('Referências'), ...refs.flatMap((g) => [`<h4 class="pp-h4">${esc((GRUPOS.find((x) => x[0] === g) || [])[1] || g)}</h4>`, ...String(c.referencias[g]).split('\n').map((l) => l.trim().replace(/^[-•]\s*/, '')).filter(Boolean).map((l) => (/^#/.test(l) ? `<h5 class="pp-h5">${esc(l.replace(/^#\s*/, ''))}</h5>` : `<div class="pp-li pp-ref">${esc(l)}</div>`))]));
+    if (refs.length) apres.push(tit(lg.length ? 'Serviços já executados' : 'Referências'), ...refs.flatMap((g) => [`<h4 class="pp-h4">${esc((GRUPOS.find((x) => x[0] === g) || [])[1] || g)}</h4>`, ...String(c.referencias[g]).split('\n').map((l) => l.trim().replace(/^[-•]\s*/, '')).filter(Boolean).map((l) => (/^#/.test(l) ? `<h5 class="pp-h5">${esc(l.replace(/^#\s*/, ''))}</h5>` : `<div class="pp-li pp-ref">${esc(l)}</div>`))]));
     out.push(apres);
-    out.push(p.blocos.filter((b) => (b.texto || '').trim()).flatMap((b) => [tit(b.titulo || 'Escopo'), ...linhas(b.texto)]));
+    let bl = [];
+    p.blocos.filter((b) => (b.texto || '').trim()).forEach((b) => { if (b.quebra && bl.length) { out.push(bl); bl = []; } bl.push(tit(b.titulo || 'Escopo'), ...linhas(b.texto)); });
+    out.push(bl);
     const pg = pagamentos(p).filter((g) => g.texto), fs = p.fotos.map(foto).filter(Boolean);
     out.push([tit('Investimento'), ...investimento(o),
-      ...(pg.length ? [tit('Forma de pagamento'), ...pg.map((g) => `<p class="pp-p">${g.titulo ? `<b>${g.titulo}:</b> ` : ''}${esc(g.texto)}${g.valor ? `. <b>Total de ${brl(g.valor)}.</b>` : ''}</p>`)] : []),
+      ...(pg.length ? [tit('Forma de pagamento'), ...pg.map((g) => `<p class="pp-p">${g.titulo ? `<b>${g.titulo}:</b> ` : ''}${esc(g.texto)}${g.valor && g.forma !== 'avista' ? `. <b>Total de ${brl(g.valor)}.</b>` : ''}</p>`)] : []),
       ...((p.prazo || '').trim() ? [tit('Prazo de entrega'), ...linhas(p.prazo)] : []),
       ...(nn(o.validade) ? [tit('Validade da proposta'), `<p class="pp-p">${o.validade} dias a partir de ${esc(Sis.util.dataBR(o.data))}.</p>`] : []),
       ...(fs.length ? [`<div class="pp-fotos n${Math.min(fs.length, 4)}">${fs.slice(0, 4).map((f) => `<img src="${esc(f)}" alt="">`).join('')}</div>`] : [])]);
-    return out.filter((x) => x.length);
+    return out.filter((x) => x.pagina || x.length);
   }
   function fim(o, e) {
     const c = config(), qr = o.proposta.certidoes && c.certidoes ? `<div class="pp-qr"><div data-qr="${esc(c.certidoes)}"></div><p><b>Certidões da empresa</b>Aponte a câmera para abrir as certidões da Souza Engenharia.</p></div>` : '';
@@ -221,15 +247,30 @@
     const cheio = (c) => c.scrollHeight > c.clientHeight + 1;
     partes(o).forEach((ps) => {
       let c = abrir();
-      ps.forEach((h) => {
-        c.insertAdjacentHTML('beforeend', h);
-        if (!cheio(c) || c.children.length === 1) return;
-        // o pedaço vai para a página seguinte e leva o título que ficaria sozinho no fim desta
-        const leva = [c.lastElementChild];
-        while (leva[0].previousElementSibling && /^H[2-5]$/.test(leva[0].previousElementSibling.tagName)) leva.unshift(leva[0].previousElementSibling);
-        if (leva[0] === c.firstElementChild) return;
-        const n = abrir(); leva.forEach((x) => n.appendChild(x)); c = n;
-      });
+      if (ps.pagina) { // página de desenho fixo: a letra diminui se o texto for longo
+        c.innerHTML = ps.pagina;
+        const t = $('[data-ajusta]', c); for (let z = 15; t && z > 10 && (t.scrollHeight > t.parentElement.clientHeight + 1); z -= 0.5) t.style.fontSize = `${z}px`;
+        return;
+      }
+      const correr = (apertado) => {
+        const feitas = [c]; if (apertado) c.classList.add('pp-ap');
+        ps.forEach((h) => {
+          c.insertAdjacentHTML('beforeend', h);
+          if (!cheio(c) || c.children.length === 1) return;
+          // o pedaço vai para a página seguinte e leva o título que ficaria sozinho no fim desta
+          const leva = [c.lastElementChild];
+          while (leva[0].previousElementSibling && /^H[2-5]$/.test(leva[0].previousElementSibling.tagName)) leva.unshift(leva[0].previousElementSibling);
+          if (leva[0] === c.firstElementChild) return;
+          const n = abrir(); if (apertado) n.classList.add('pp-ap');
+          leva.forEach((x) => n.appendChild(x)); c = n; feitas.push(n);
+        });
+        return feitas;
+      };
+      const f = correr(false);
+      if (f.length > 1 && f[f.length - 1].children.length <= 5) { // sobrou pouco para uma página: aperta o espaçamento e tenta de novo
+        f.slice(1).forEach((x) => x.closest('.pp-pag').remove());
+        c = f[0]; c.innerHTML = ''; correr(true);
+      }
     });
     raiz.insertAdjacentHTML('beforeend', fim(o, empresa));
     const pags = $$('.pp-pag', raiz);
@@ -261,6 +302,7 @@
   const din = (lista, x, k, ph, rot) => `<input class="inp money n" data-pl="${lista}" data-id="${esc(x.id)}" data-pk="${k}" inputmode="decimal" value="${esc(P.cru(x[k]))}" placeholder="${ph}" aria-label="${rot}">`;
 
   const htmlBlocos = (p) => p.blocos.map((b, i) => `<div class="pr-bl"><div class="pr-bl-t"><input class="inp" data-pl="blocos" data-id="${esc(b.id)}" data-pk="titulo" value="${esc(b.titulo)}" placeholder="Título" aria-label="Título do trecho">
+      <label class="chk pr-q" title="Começa em página nova"><input type="checkbox" data-pq="${esc(b.id)}" ${b.quebra ? 'checked' : ''} ${i ? '' : 'disabled'}> <span>Página nova</span></label>
       ${bt('pr-sobe', b.id, 'cima', 'Subir', i ? '' : 'disabled')}${bt('pr-desce', b.id, 'baixo', 'Descer', i < p.blocos.length - 1 ? '' : 'disabled')}${bt('pr-tira', b.id, 'fechar', 'Tirar o trecho', 'data-l="blocos"')}</div>
       <textarea class="inp" data-pl="blocos" data-id="${esc(b.id)}" data-pk="texto" rows="${Math.min(16, Math.max(4, String(b.texto).split('\n').length + 2))}" aria-label="Texto">${esc(b.texto)}</textarea></div>`).join('')
     + `<div class="actions"><button type="button" class="btn sm" data-a="pr-mais" data-l="blocos">${icone('mais')}Trecho</button><button type="button" class="btn sm ghost" data-a="pr-padrao">Salvar como padrão de ${esc(TIPOS[p.tipo].nome)}</button></div>`;
@@ -268,16 +310,16 @@
       ${din('itens', x, 'valor', 'Valor', 'Valor')}${din('itens', x, 'de', 'De (riscado)', 'Preço anterior, riscado')}
       <select class="inp" data-pl="itens" data-id="${esc(x.id)}" data-pk="forma" aria-label="Como cobra">${opc([['unico', 'Valor fechado'], ['mensal', 'Por mês'], ['opcional', 'Opcional']], x.forma)}</select>${bt('pr-tira', x.id, 'fechar', 'Tirar o item', `data-l="itens" ${p.itens.length > 1 ? '' : 'disabled'}`)}</div>`).join('')
     + `<div class="pr-tot" id="pr-tot"></div><div class="actions"><button type="button" class="btn sm" data-a="pr-mais" data-l="itens">${icone('mais')}Item</button><button type="button" class="btn sm ghost" data-a="pr-usar" id="pr-usar" hidden></button></div>`;
-  const htmlPags = (p) => p.pagamentos.map((g, i) => `<div class="pr-pg"><div class="pr-pg-l"><select class="inp" data-pl="pagamentos" data-id="${esc(g.id)}" data-pk="forma" aria-label="Forma">${opc([['entrada', 'Entrada e saldo'], ['parcelado', 'Parcelado'], ['livre', 'Texto livre']], g.forma)}</select>
-      ${g.forma === 'entrada' ? `<label class="pr-un">${din('pagamentos', g, 'pct', '50', 'Entrada em %')}<span>% de entrada</span></label>` : g.forma === 'parcelado' ? `<label class="pr-un">${din('pagamentos', g, 'n', '4', 'Número de parcelas')}<span>parcelas</span></label>` : ''}
-      <label class="pr-un">${din('pagamentos', g, 'valor', 'Mesmo total', 'Total desta opção, se for diferente')}<span>total</span></label>${bt('pr-tira', g.id, 'fechar', 'Tirar a opção', `data-l="pagamentos" ${p.pagamentos.length > 1 ? '' : 'disabled'}`)}</div>
+  const htmlPags = (p) => p.pagamentos.map((g, i) => `<div class="pr-pg"><div class="pr-pg-l"><select class="inp" data-pl="pagamentos" data-id="${esc(g.id)}" data-pk="forma" aria-label="Forma">${opc([['entrada', 'Entrada e saldo'], ['parcelado', 'Parcelado'], ['avista', 'À vista'], ['livre', 'Texto livre']], g.forma)}</select>
+      ${g.forma === 'entrada' ? `<label class="pr-un">${din('pagamentos', g, 'pct', '50', 'Entrada em %')}<span>% de entrada</span></label>` : g.forma === 'parcelado' ? `<label class="pr-un">${din('pagamentos', g, 'n', '4', 'Número de parcelas')}<span>parcelas</span></label>` : g.forma === 'avista' ? `<label class="pr-un">${din('pagamentos', g, 'desc', '0', 'Desconto em %')}<span>% de desconto</span></label>` : ''}
+      ${g.forma === 'avista' ? '' : `<label class="pr-un">${din('pagamentos', g, 'valor', 'Mesmo total', 'Total desta opção, se for diferente')}<span>total</span></label>`}${bt('pr-tira', g.id, 'fechar', 'Tirar a opção', `data-l="pagamentos" ${p.pagamentos.length > 1 ? '' : 'disabled'}`)}</div>
       ${g.forma === 'livre' ? `<input class="inp" data-pl="pagamentos" data-id="${esc(g.id)}" data-pk="texto" value="${esc(g.texto)}" placeholder="Ex.: mensalidade com vencimento no dia 10" aria-label="Texto da forma de pagamento">` : `<p class="small muted" data-pgt="${esc(g.id)}"></p>`}</div>`).join('')
-    + `<div class="actions"><button type="button" class="btn sm" data-a="pr-mais" data-l="pagamentos">${icone('mais')}Opção de pagamento</button></div>`;
+    + `<div class="actions"><button type="button" class="btn sm" data-a="pr-mais" data-l="pagamentos">${icone('mais')}Outra opção de pagamento</button></div>`;
   function htmlPaginas(p) {
     const c = config(), chk = (l, id, n, on, dis) => `<label class="chk"><input type="checkbox" data-pc="${l}" value="${esc(id)}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}> <span>${esc(n)}${dis ? ' <small class="muted">(vazio)</small>' : ''}</span></label>`;
     const mini = (id, l) => { const f = foto(id); return f ? `<span class="pr-foto"><img src="${esc(f)}" alt="">${bt('pr-foto-x', id, 'fechar', 'Tirar a foto', `data-l="${l}"`)}</span>` : ''; };
     return `<div class="pr-chks"><div><b>Profissionais</b>${c.profissionais.length ? c.profissionais.map((x) => chk('profissionais', x.id, x.nome, p.profissionais.includes(x.id))).join('') : '<p class="small muted">Nenhum cadastrado ainda.</p>'}</div>
-        <div><b>Referências</b>${GRUPOS.map(([k, n]) => chk('refs', k, n, p.refs.includes(k), !(c.referencias[k] || '').trim())).join('')}</div>
+        <div><b>Referências</b>${GRUPOS.map(([k, n]) => chk('refs', k, n, p.refs.includes(k), !(c.referencias[k] || '').trim())).join('')}${chk('logos', '1', 'Página de logos', p.logos, !c.logos.length)}</div>
         <div><b>Certidões</b>${chk('certidoes', '1', 'QR code das certidões', p.certidoes, !c.certidoes)}</div></div>
       <div class="actions"><button type="button" class="btn sm" data-a="pr-config">Editar apresentação e referências</button></div>
       <div class="pr-fotos"><div><b>Foto da capa</b><p class="small muted">Sem foto, a capa usa ${foto(c.capaFoto) ? 'a foto padrão' : 'o desenho de fachada'}.</p>${mini(p.capaFoto, 'capa')}<label class="btn sm">${icone('mais')}Escolher<input type="file" accept="image/*" data-pf="capa" hidden></label></div>
@@ -304,7 +346,7 @@
           <label class="f"><span>Data</span><input class="inp" type="date" data-sf="data" value="${esc(o.data || '')}"></label>
           <label class="f"><span>Validade (dias)</span><input class="inp n" data-pv inputmode="numeric" value="${esc(o.validade ?? '')}" placeholder="Sem validade"></label></div>`)}
         ${card('Investimento', 'O valor fechado vai para Clientes. Mensalidade e opcional aparecem à parte.', `<div id="pr-itens">${htmlItens(p)}</div>`)}
-        ${card('Pagamento e prazo', 'As parcelas são calculadas pelo valor.', `<div id="pr-pags">${htmlPags(p)}</div><div class="grid2 pr-prazo">
+        ${card('Pagamento e prazo', 'Coloque quantas opções quiser. As parcelas e o desconto à vista são calculados pelo valor.', `<div id="pr-pags">${htmlPags(p)}</div><div class="grid2 pr-prazo">
           <label class="f"><span>O saldo é pago</span><input class="inp" data-pp="marco" value="${esc(p.marco)}"></label><label class="f"><span>Prazo de entrega</span><input class="inp" data-pp="prazo" value="${esc(p.prazo)}"></label></div>`)}
         ${card('Textos do serviço', 'Comece a linha com "-" para fazer um item e com "#" para um subtítulo.', `<div id="pr-blocos">${htmlBlocos(p)}</div>`)}
         ${card('Páginas e fotos', '', `<div id="pr-paginas">${htmlPaginas(p)}</div>`)}
@@ -344,7 +386,7 @@
   const LISTAS = { blocos: ['#pr-blocos', htmlBlocos], itens: ['#pr-itens', htmlItens], pagamentos: ['#pr-pags', htmlPags] };
   const repintar = (l) => { $(LISTAS[l][0], raiz).innerHTML = LISTAS[l][1](pr()); };
   const paginas = () => { $('#pr-paginas', raiz).innerHTML = htmlPaginas(pr()); };
-  const NUM = new Set(['valor', 'de', 'pct', 'n']);
+  const NUM = new Set(['valor', 'de', 'pct', 'n', 'desc']);
 
   function ligar(el) {
     if (el.dataset.pr) return; el.dataset.pr = '1'; // os ouvintes ficam no elemento, que é refeito a cada abertura
@@ -353,7 +395,7 @@
       if (d.pp) pr()[d.pp] = t.value;
       else if (d.pl) {
         const x = pr()[d.pl].find((i) => i.id === d.id); if (!x) return;
-        if (NUM.has(d.pk)) { const r = P.lerNumero(t.value), ruim = !r || (r.v !== null && (r.v < 0 || (d.pk === 'pct' && r.v > 100) || (d.pk === 'n' && (r.v < 1 || r.v > 60)))); t.classList.toggle('erro', ruim); if (ruim) return; x[d.pk] = r.v; } else x[d.pk] = t.value;
+        if (NUM.has(d.pk)) { const r = P.lerNumero(t.value), ruim = !r || (r.v !== null && (r.v < 0 || (d.pk === 'pct' && r.v > 100) || (d.pk === 'desc' && r.v >= 100) || (d.pk === 'n' && (r.v < 1 || r.v > 60)))); t.classList.toggle('erro', ruim); if (ruim) return; x[d.pk] = r.v; } else x[d.pk] = t.value;
       } else if ('pv' in d) { const v = t.value.trim(), n = v === '' ? null : Number(v), ruim = n !== null && !(Number.isInteger(n) && n >= 0); t.classList.toggle('erro', ruim); if (ruim) return; P.orc().validade = n; } else return;
       depois();
     });
@@ -361,9 +403,10 @@
       const t = ev.target, d = t.dataset; if (!P.orc() || !pr()) return;
       if (d.a2 === 'tipo') return trocarTipo(t);
       if (d.pf) return porFotos(t);
+      if (d.pq) { const b = pr().blocos.find((x) => x.id === d.pq); if (b) { b.quebra = t.checked; depois(); } return; }
       if (d.pc) {
         const p = pr();
-        if (d.pc === 'certidoes') p.certidoes = t.checked;
+        if (d.pc === 'certidoes' || d.pc === 'logos') p[d.pc] = t.checked;
         else { const ordem = (d.pc === 'refs' ? GRUPOS.map((g) => g[0]) : config().profissionais.map((x) => x.id)); const s = new Set(p[d.pc]); if (t.checked) s.add(t.value); else s.delete(t.value); p[d.pc] = d.pc === 'refs' ? [...s] : ordem.filter((k) => s.has(k)); }
         depois();
       } else if (d.pl && t.tagName === 'SELECT') { const x = pr()[d.pl].find((i) => i.id === d.id); if (!x) return; x[d.pk] = t.value; if (d.pl === 'pagamentos') repintar('pagamentos'); depois(); }
@@ -378,15 +421,15 @@
     P.salvar(); editor(raiz, P); P.cliente();
   }
   /** Reduz a foto antes de guardar: 1200 px bastam para a folha A4. */
-  function reduzir(f) {
+  function reduzir(f, max = 1200, transparente = false) {
     return new Promise((ok, erro) => {
       const u = URL.createObjectURL(f), i = new Image();
-      i.onload = () => { const k = Math.min(1, 1200 / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = Math.round(i.width * k); c.height = Math.round(i.height * k); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); ok(c.toDataURL('image/jpeg', 0.72)); };
+      i.onload = () => { const k = Math.min(1, max / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = Math.round(i.width * k); c.height = Math.round(i.height * k); const g = c.getContext('2d'); if (!transparente) { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); } g.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); ok(transparente ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.8)); };
       i.onerror = () => { URL.revokeObjectURL(u); erro(new Error('Não consegui abrir esta foto. Use JPG ou PNG.')); };
       i.src = u;
     });
   }
-  async function guardarFoto(f) { const img = await reduzir(f), id = Sis.util.uid(); store.salvar(T, id, 'proposta-foto', { img, criadoEm: new Date().toISOString() }); return id; }
+  async function guardarFoto(f, max, transparente) { const img = await reduzir(f, max, transparente), id = Sis.util.uid(); store.salvar(T, id, 'proposta-foto', { img, criadoEm: new Date().toISOString() }); return id; }
   async function porFotos(t) {
     const oid = P.orc().id, fs = [...t.files], capa1 = t.dataset.pf === 'capa'; t.value = '';
     try {
@@ -401,7 +444,7 @@
 
   A['pr-criar'] = () => { P.orc().proposta = nova($('#pr-tipo0', raiz).value); P.salvar(); Sis.desenhar(true); };
   A['pr-ver'] = (b) => { verCel = !!b.dataset.v; $('.pr-grade', raiz).classList.toggle('ver', verCel); $$('.pr-seg button', raiz).forEach((x) => x.classList.toggle('on', x === b)); previa(); };
-  A['pr-mais'] = (b) => { const l = b.dataset.l; pr()[l].push(l === 'blocos' ? { id: rid(), titulo: '', texto: '' } : l === 'itens' ? { id: rid(), desc: '', forma: 'unico', valor: null, de: null } : { id: rid(), forma: 'parcelado', pct: 50, n: 4, valor: null, texto: '' }); repintar(l); depois(); };
+  A['pr-mais'] = (b) => { const l = b.dataset.l; pr()[l].push(l === 'blocos' ? { id: rid(), titulo: '', texto: '' } : l === 'itens' ? { id: rid(), desc: '', forma: 'unico', valor: null, de: null } : { id: rid(), forma: pr().pagamentos.some((g) => g.forma === 'avista') ? 'parcelado' : 'avista', pct: 50, n: 4, desc: null, valor: null, texto: '' }); repintar(l); depois(); };
   A['pr-tira'] = (b) => {
     const l = b.dataset.l, ls = pr()[l], i = ls.findIndex((x) => x.id === b.dataset.id); if (i < 0) return;
     const [x] = ls.splice(i, 1), oid = P.orc().id; repintar(l); depois();
@@ -415,24 +458,52 @@
     const p = pr(), k = p.tipo, c = config();
     const r = await ui.confirmar({ titulo: `Salvar como padrão de "${TIPOS[k].nome}"?`, msg: 'As próximas propostas deste tipo já vêm com estes textos, este nome de serviço e este prazo. As propostas já feitas não mudam.', ok: 'Salvar padrão' });
     if (!r) return;
-    c.tipos[k] = { servico: p.servico, prazo: p.prazo, marco: p.marco, blocos: p.blocos.map((b) => [b.titulo, b.texto]) };
+    c.tipos[k] = { servico: p.servico, prazo: p.prazo, marco: p.marco, blocos: p.blocos.map((b) => [b.titulo, b.texto, !!b.quebra]) };
     salvarConfig(c); ui.toast('Padrão salvo.');
   };
   /** Apresentação, certidões e referências: valem para todas as propostas. */
   A['pr-config'] = () => {
     const c = config(); while (c.profissionais.length < 2) c.profissionais.push({ id: rid(), nome: '', texto: '' });
     let capaFoto = c.capaFoto;
+    c.profissionais.forEach((x) => { x.logos = x.logos || []; });
+    const sel = (q, rot, multi) => `<label class="btn sm">${icone('mais')}${rot}<input type="file" accept="image/*" ${multi ? 'multiple' : ''} data-up="${q}" hidden></label>`;
+    const mini = (id, a, i) => `<span class="pr-foto"><img src="${esc(foto(id))}" alt=""><button type="button" class="btn icon sm" data-tira="${a}" data-i="${i}" aria-label="Tirar">${icone('fechar')}</button></span>`;
+    const imgsPro = (i) => { const x = c.profissionais[i]; return `<div class="pr-fotos"><div><b>Foto</b><div>${foto(x.foto) ? mini(x.foto, `foto${i}`, 0) : ''}</div>${sel(`foto${i}`, foto(x.foto) ? 'Trocar foto' : 'Escolher foto')}</div><div><b>Logos das entidades</b><div>${x.logos.map((l, j) => (foto(l) ? mini(l, `ent${i}`, j) : '')).join('')}</div>${sel(`ent${i}`, 'Adicionar', true)}</div></div>`; };
+    const htmlLogos = () => `${c.logos.map((l, i) => `<div class="pr-lg"><img src="${esc(foto(l.foto))}" alt=""><input class="inp" data-lg="${i}" value="${esc(l.nome || '')}" placeholder="Nome do cliente" aria-label="Nome do cliente">
+        <button type="button" class="btn icon sm" data-mv="-1" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Subir">${icone('cima')}</button><button type="button" class="btn icon sm" data-mv="1" data-i="${i}" ${i < c.logos.length - 1 ? '' : 'disabled'} aria-label="Descer">${icone('baixo')}</button><button type="button" class="btn icon sm" data-tira="logos" data-i="${i}" aria-label="Tirar o logo">${icone('fechar')}</button></div>`).join('') || '<p class="small muted">Nenhum logo ainda.</p>'}${sel('logos', 'Adicionar logos', true)}`;
     const mudados = Object.keys(c.tipos).filter((k) => TIPOS[k]);
     ui.abrirModal({
       titulo: 'Apresentação e referências', sub: 'Valem para todas as propostas, inclusive as já feitas.', largo: true,
-      corpo: `${c.profissionais.map((x, i) => `<div class="pr-cf"><span class="secao-form">Profissional ${i + 1}</span><label class="f"><span>Nome</span><input class="inp" data-cp="${i}" data-k="nome" value="${esc(x.nome)}"></label><label class="f"><span>Apresentação</span><textarea class="inp" rows="5" data-cp="${i}" data-k="texto">${esc(x.texto)}</textarea></label></div>`).join('')}
-        <div class="pr-cf"><span class="secao-form">Referências, uma por linha</span>${GRUPOS.map(([k, n]) => `<label class="f"><span>${n}</span><textarea class="inp" rows="4" data-cr="${k}">${esc(c.referencias[k] || '')}</textarea></label>`).join('')}<p class="small muted">Comece a linha com "#" para separar por bairro.</p></div>
+      corpo: `${c.profissionais.map((x, i) => `<div class="pr-cf"><span class="secao-form">Profissional ${i + 1}</span><label class="f"><span>Nome</span><input class="inp" data-cp="${i}" data-k="nome" value="${esc(x.nome)}"></label><label class="f"><span>Apresentação</span><textarea class="inp" rows="5" data-cp="${i}" data-k="texto">${esc(x.texto)}</textarea></label><div data-ip="${i}">${imgsPro(i)}</div></div>`).join('')}
+        <div class="pr-cf"><span class="secao-form">Logos dos principais clientes</span><p class="small muted">Saem numa página própria, 15 por página, nesta ordem.</p><div data-q="logos">${htmlLogos()}</div></div>
+        <div class="pr-cf"><span class="secao-form">Serviços já executados, um por linha</span>${GRUPOS.map(([k, n]) => `<label class="f"><span>${n}</span><textarea class="inp" rows="4" data-cr="${k}">${esc(c.referencias[k] || '')}</textarea></label>`).join('')}<p class="small muted">Comece a linha com "#" para separar por bairro.</p></div>
         <div class="pr-cf"><span class="secao-form">Página final e capa</span><div class="grid2"><label class="f"><span>Link das certidões (vira QR code)</span><input class="inp" type="url" data-cc="certidoes" value="${esc(c.certidoes)}" placeholder="https://"></label><label class="f"><span>Instagram</span><input class="inp" data-cc="instagram" value="${esc(c.instagram)}" placeholder="@"></label></div>
         <label class="f"><span>Mensagem final</span><textarea class="inp" rows="3" data-cc="fecho">${esc(c.fecho)}</textarea></label>
         <div class="actions"><label class="btn sm">Foto padrão da capa<input type="file" accept="image/*" data-q="capa" hidden></label><span class="small muted" data-q="capa-st">${foto(capaFoto) ? 'Há uma foto padrão.' : 'Usa o desenho de fachada.'}</span><button type="button" class="btn sm ghost" data-q="capa-x">Usar o desenho</button></div></div>
         ${mudados.length ? `<div class="pr-cf"><span class="secao-form">Textos padrão que você alterou</span>${mudados.map((k) => `<label class="chk"><input type="checkbox" data-ct="${k}" checked> <span>${esc(TIPOS[k].nome)}</span></label>`).join('')}<p class="small muted">Desmarque para voltar ao texto original.</p></div>` : ''}`,
       aoAbrir: (m) => {
         const st = $('[data-q=capa-st]', m);
+        const pinta = (a) => { if (a === 'logos') $('[data-q=logos]', m).innerHTML = htmlLogos(); else { const i = +a.slice(-1); $(`[data-ip="${i}"]`, m).innerHTML = imgsPro(i); } };
+        m.addEventListener('input', (ev) => { const i = ev.target.dataset.lg; if (i !== undefined) c.logos[+i].nome = ev.target.value; });
+        m.addEventListener('change', async (ev) => {
+          const a = ev.target.dataset.up; if (!a) return;
+          const fs = [...ev.target.files], i = +a.slice(-1);
+          try {
+            for (const f of fs) {
+              const id = await guardarFoto(f, a.startsWith('foto') ? 1000 : 480, !a.startsWith('foto'));
+              if (a === 'logos') c.logos.push({ id: rid(), foto: id, nome: f.name.replace(/\.[^.]+$/, '') }); else if (a.startsWith('foto')) c.profissionais[i].foto = id; else c.profissionais[i].logos.push(id);
+            }
+          } catch (e) { ui.toast(e.message, 'erro'); }
+          pinta(a);
+        });
+        m.addEventListener('click', (ev) => {
+          const b = ev.target.closest('[data-tira],[data-mv]'); if (!b) return;
+          const i = +b.dataset.i;
+          if (b.dataset.mv) { const j = i + +b.dataset.mv; [c.logos[i], c.logos[j]] = [c.logos[j], c.logos[i]]; pinta('logos'); return; }
+          const a = b.dataset.tira, k = +a.slice(-1);
+          if (a === 'logos') c.logos.splice(i, 1); else if (a.startsWith('foto')) c.profissionais[k].foto = ''; else c.profissionais[k].logos.splice(i, 1);
+          pinta(a);
+        });
         $('[data-q=capa]', m).addEventListener('change', async (ev) => { const f = ev.target.files[0]; if (!f) return; try { capaFoto = await guardarFoto(f); st.textContent = 'Foto nova escolhida.'; } catch (e) { ui.toast(e.message, 'erro'); } });
         $('[data-q=capa-x]', m).addEventListener('click', () => { capaFoto = ''; st.textContent = 'Usa o desenho de fachada.'; });
       },
@@ -441,7 +512,7 @@
         if (url.value.trim() && !/^https:\/\/\S+$/.test(url.value.trim())) { url.classList.add('erro'); url.focus(); ui.toast('O link das certidões precisa começar com https://'); return; }
         const n = config();
         $$('[data-cp]', m.el).forEach((x) => { c.profissionais[+x.dataset.cp][x.dataset.k] = x.value.trim(); });
-        n.profissionais = c.profissionais.filter((x) => x.nome);
+        n.profissionais = c.profissionais.filter((x) => x.nome); n.logos = c.logos;
         $$('[data-cr]', m.el).forEach((x) => { n.referencias[x.dataset.cr] = x.value.trim(); });
         $$('[data-cc]', m.el).forEach((x) => { n[x.dataset.cc] = x.value.trim(); });
         $$('[data-ct]', m.el).forEach((x) => { if (!x.checked) delete n.tipos[x.dataset.ct]; });
