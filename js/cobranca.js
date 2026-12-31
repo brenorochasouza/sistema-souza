@@ -44,6 +44,12 @@
     store.salvar(T, CFG, 'config-cobranca', Object.assign(c, muda));
   }
   const dig = (s) => String(s == null ? '' : s).replace(/\D/g, '');
+  /** Valor digitado, com a mesma regra de Clientes: 1.500,50, 1500.50 e 1500,5 valem o que parecem; 15.000 é quinze mil. */
+  function reais(v) {
+    const t = String(v == null ? '' : v).replace(/R\$|\s/g, '');
+    const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t);
+    return Number.isFinite(n) ? n : 0;
+  }
   const pct = (v) => Number(String(v == null ? '' : v).replace('%', '').replace(',', '.').trim()) || 0;
   const pctBR = (v) => pct(v).toFixed(2).replace('.', ',') + '%';
   /** Regras da Receita para ME e EPP: a alíquota do Simples é obrigatória; a do ISS só com retenção, de 1,80% a 5,00%. */
@@ -171,6 +177,7 @@
       </div><label class="chk"><input type="checkbox" name="guardar" checked><span>Guardar no cadastro do cliente (vale para a nota, o boleto e o contrato)</span></label></fieldset>`;
   }
   function ligarCep(el) {
+    const avisar = () => { const p = $('[data-q=pes]', el); if (p) p.dispatchEvent(new Event('cb-endereco')); };
     const d = $('[name=doc]', el);
     if (d) d.addEventListener('change', async () => {
       if (dig(d.value).length !== 14 || !docValido(d.value)) return;
@@ -180,12 +187,15 @@
       por('pnome', r.nome); por('email', r.email); por('fone', r.fone);
       const vazio = !dig(($('[name=cep]', el) || {}).value || '');
       if (vazio) { for (const k of ['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf']) por(k, r.end[k]); const m = $('[name=cMun]', el); if (m) m.value = r.end.cMun; }
+      avisar();
       ui.toast('Dados do CNPJ preenchidos. Confira o endereço.');
     });
     const i = $('[name=cep]', el); if (!i) return;
     i.addEventListener('change', async () => {
+      const mun = $('[name=cMun]', el); if (mun) mun.value = ''; // o do CEP antigo não vale mais
       const r = await buscarCep(i.value); if (!r) return;
       for (const k of ['logradouro', 'bairro', 'cidade', 'uf', 'cMun']) { const x = $(`[name=${k}]`, el); if (x && (k === 'cMun' || !x.value.trim() || k === 'cidade' || k === 'uf')) x.value = r[k]; }
+      avisar();
       const n = $('[name=numero]', el); if (n && !n.value) n.focus();
     });
   }
@@ -290,7 +300,7 @@
         const el = mm.el;
         $$('.erro', el).forEach((x) => x.classList.remove('erro'));
         const v = (n) => $(`[name=${n}]`, el).value.trim();
-        const val = Number(v('valor').replace(/\./g, '').replace(',', '.'));
+        const val = reais(v('valor'));
         const p = lerPessoa(el);
         let erro = checarPessoa(el, p);
         if (!cli && !ref) erro = 'Escolha o cliente.';
@@ -511,13 +521,15 @@
           <label class="f req" data-q="piss"><span>Alíquota do ISS (%)</span><input class="inp" name="piss" inputmode="decimal" value="${c.emissor.pIssSN ? esc(pct(c.emissor.pIssSN).toFixed(2).replace('.', ',')) : ''}" placeholder="Ex.: 3,23"></label>
           <label class="chk span2"><input type="checkbox" name="retido" ${retemDe(cli) ? 'checked' : ''}><span>O cliente retém o ISS</span></label>
           <p class="small muted span2" data-q="liq"></p></div>
-        <fieldset class="cb-pes" data-q="obra" ${sv.obra ? '' : 'hidden'}><legend>Endereço da obra</legend><div class="grid2">
-          <label class="f"><span>CEP</span><input class="inp" name="ocep" inputmode="numeric"></label>
-          <label class="f"><span>Logradouro</span><input class="inp" name="olgr"></label>
+        <div data-q="pes">${htmlPessoa(f, 'Tomador')}</div>
+        <fieldset class="cb-pes" data-q="obra" ${sv.obra ? '' : 'hidden'}><legend>Endereço da obra</legend>
+          <label class="chk"><input type="checkbox" name="omesmo" checked><span>Mesmo endereço do cliente</span></label>
+          <div class="grid2" data-q="oend" hidden>
+          <label class="f req"><span>CEP</span><input class="inp" name="ocep" inputmode="numeric" placeholder="Preenche o endereço"></label>
+          <label class="f req"><span>Logradouro</span><input class="inp" name="olgr"></label>
           <label class="f"><span>Número</span><input class="inp" name="onro"></label>
-          <label class="f"><span>Bairro</span><input class="inp" name="obai"></label></div>
-          <p class="small muted">Para obra, o ISS é do município onde ela fica. Deixe em branco se a obra é no endereço do tomador.</p></fieldset>
-        <div data-q="pes">${htmlPessoa(f, 'Tomador')}</div>`,
+          <label class="f req"><span>Bairro</span><input class="inp" name="obai"></label></div>
+          <p class="small muted" data-q="olocal" aria-live="polite"></p></fieldset>`,
       aoAbrir: (el) => {
         ligarCep(el);
         const selS = $('[name=serv]', el);
@@ -527,7 +539,7 @@
           const d = $('[name=desc]', el), antes = (c.servicos.find((x) => d.value.startsWith(x.descricao || '\u0000')) || {}).descricao || '';
           d.value = (s.descricao || '') + d.value.slice(antes.length);
         });
-        const valorTela = () => Number($('[name=valor]', el).value.trim().replace(/\./g, '').replace(',', '.')) || 0;
+        const valorTela = () => reais($('[name=valor]', el).value);
         const contas = () => {
           const ret = $('[name=retido]', el).checked, iss = r2(valorTela() * pct($('[name=piss]', el).value) / 100);
           $('[data-q=piss]', el).hidden = !ret;
@@ -535,17 +547,35 @@
         };
         ['valor', 'piss', 'retido'].forEach((n) => { const x = $(`[name=${n}]`, el); x.addEventListener('input', contas); x.addEventListener('change', contas); });
         contas();
-        const oc = $('[name=ocep]', el);
-        oc.addEventListener('change', async () => { const r = await buscarCep(oc.value); if (r) { $('[name=olgr]', el).value = r.logradouro; $('[name=obai]', el).value = r.bairro; } });
-        if (!ref) Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Tomador'); ligarCep(el); $('[name=retido]', el).checked = retemDe(id); contas(); } });
+        // a obra: quase sempre no endereço do cliente, que já vem do cadastro. Mostra sempre onde a nota vai dizer que ela fica
+        const oc = $('[name=ocep]', el), om = $('[name=omesmo]', el);
+        let obraCid = '';
+        const mostrarObra = () => {
+          const o = $('[data-q=olocal]', el), e = lerPessoa(el).end;
+          $('[data-q=oend]', el).hidden = om.checked;
+          const falta = [[dig(e.cep).length === 8, 'CEP'], [e.logradouro, 'logradouro'], [e.numero, 'número'], [e.bairro, 'bairro'], [e.cidade && e.uf, 'cidade']].filter((x) => !x[0]).map((x) => x[1]);
+          const ruim = om.checked && falta.length > 0;
+          o.className = `small ${ruim ? 'cb-obra-falta' : 'muted'}`;
+          o.textContent = ruim ? `O endereço do cliente está incompleto: falta ${falta.join(', ')}. Complete em Tomador, aqui em cima.`
+            : om.checked ? `A nota sai com a obra em: ${e.logradouro}, ${e.numero}, ${e.bairro}, ${e.cidade}/${e.uf}, CEP ${e.cep}. O ISS é desse município.`
+              : obraCid ? `Município da obra: ${obraCid}. O ISS é dele.` : 'O ISS é do município da obra, que vem pelo CEP.';
+        };
+        om.addEventListener('change', () => { mostrarObra(); if (!om.checked) oc.focus(); });
+        oc.addEventListener('change', async () => { obraCid = ''; const r = await buscarCep(oc.value); if (r) { $('[name=olgr]', el).value = r.logradouro; $('[name=obai]', el).value = r.bairro; obraCid = `${r.cidade}/${r.uf}`; } mostrarObra(); });
+        $('[data-q=pes]', el).addEventListener('input', mostrarObra);
+        $('[data-q=pes]', el).addEventListener('cb-endereco', mostrarObra);
+        mostrarObra();
+        if (!ref) Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Tomador'); ligarCep(el); $('[name=retido]', el).checked = retemDe(id); contas(); mostrarObra(); } });
       },
       botoes: [{ rot: 'Cancelar' }, { rot: producao(c) ? 'Emitir nota' : 'Emitir nota de teste', classe: 'primary', acao: async (mm) => {
         const el = mm.el;
         $$('.erro', el).forEach((x) => x.classList.remove('erro'));
         const v = (n) => $(`[name=${n}]`, el).value.trim();
-        const val = Number(v('valor').replace(/\./g, '').replace(',', '.'));
+        const val = reais(v('valor'));
         const s = c.servicos.find((x) => x.id === v('serv'));
         const p = lerPessoa(el);
+        // cadastro sem o código do município, ou CEP que não tinha respondido: busca agora
+        if (dig(p.end.cep).length === 8 && !/^\d{7}$/.test(p.end.cMun)) { const m = await buscarCep(p.end.cep); if (m && m.cMun) { p.end.cMun = m.cMun; $('[name=cMun]', el).value = m.cMun; } }
         let erro = checarPessoa(el, p, { ibge: true });
         if (!cli && !ref) erro = 'Escolha o cliente.';
         if (!(val > 0)) { $('[name=valor]', el).classList.add('erro'); erro = erro || 'Informe o valor.'; }
@@ -554,8 +584,8 @@
         const retido = $('[name=retido]', el).checked, eAl = erroAliq(v('psn'), retido ? v('piss') : '', retido);
         if (eAl) { $(/ISS/.test(eAl) ? '[name=piss]' : '[name=psn]', el).classList.add('erro'); erro = erro || eAl; }
         const ocep = s && s.obra ? dig(v('ocep')) : '';
-        const obraEscrita = !!(s && s.obra) && ['ocep', 'olgr', 'onro', 'obai'].some((n) => v(n));
-        if (obraEscrita && (ocep.length !== 8 || !v('olgr') || !v('obai'))) { ['ocep', 'olgr', 'obai'].forEach((n) => { if (!v(n) || (n === 'ocep' && ocep.length !== 8)) $(`[name=${n}]`, el).classList.add('erro'); }); erro = erro || 'Complete o endereço da obra, ou deixe todo em branco se for o do tomador.'; }
+        const obraEscrita = !!(s && s.obra) && !$('[name=omesmo]', el).checked;
+        if (obraEscrita && (ocep.length !== 8 || !v('olgr') || !v('obai'))) { ['ocep', 'olgr', 'obai'].forEach((n) => { if (!v(n) || (n === 'ocep' && ocep.length !== 8)) $(`[name=${n}]`, el).classList.add('erro'); }); erro = erro || 'Complete o endereço da obra, ou marque que é o mesmo do cliente.'; }
         if (erro) { ui.toast(erro); return; }
         // o ISS da obra é do município dela: o código IBGE vem pelo CEP
         let obraMun = p.end.cMun;
@@ -569,7 +599,7 @@
           msg: `${brl(val)} para ${p.nome} (${docFmt(p.doc)}).\n${s.nome}.\nSimples: ${pctBR(v('psn'))}. ${retido ? `ISS retido pelo cliente: ${pctBR(v('piss'))}, ${brl(iss)}.` : 'ISS não retido.'}${producao(c) ? '\nA nota vale na hora. Para desfazer, só cancelando.' : ''}`, ok: 'Emitir' });
         if (!ok) return;
         const bt = $('.mf .primary', el); bt.disabled = true; bt.textContent = 'Emitindo…';
-        // obra em branco: é no endereço do tomador (o Emissor Nacional pede o local da obra nos serviços de construção)
+        // mesmo endereço do cliente: é o do tomador (o Emissor Nacional pede o local da obra nos serviços de construção)
         const obra = !s.obra ? null : obraEscrita ? { end: { cep: ocep, logradouro: v('olgr'), numero: v('onro') || 'S/N', bairro: v('obai') } }
           : { end: { cep: p.end.cep, logradouro: p.end.logradouro, numero: p.end.numero || 'S/N', complemento: p.end.complemento, bairro: p.end.bairro } };
         const cid = cli || (ref && Sis.comercial.servico(ref.sid).clienteId) || '';
