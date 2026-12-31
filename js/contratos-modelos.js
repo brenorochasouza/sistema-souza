@@ -188,11 +188,5 @@ Cláusula: A **CONTRATADA** também será responsável ainda por:
     },
   ];
 
-  const EMPRESA = {
-    nome: 'SOUZA ENGENHARIA', razao: 'BRENO ROCHA SOUZA ENGENHARIA CIVIL', cnpj: '49.885.935/0001-91',
-    endereco: 'Avenida Tancredo Neves, 1189, Edf. Guimarães Trade, Sala 1603, Caminho das Árvores, CEP 41.820-020, Salvador/BA',
-    pix: '49.885.935/0001-91', banco: 'Inter Empresas', cidade: 'Salvador',
-  };
-
-  window.CONTRATOS_MODELOS = { VARIAVEIS, MODELOS, EMPRESA, RESP_BRENO, RESP_MORONI };
+  window.CONTRATOS_MODELOS = { VARIAVEIS, MODELOS, RESP_BRENO, RESP_MORONI };
 })();

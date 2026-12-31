@@ -551,6 +551,16 @@ mark{background:none;color:var(--brand-700);font-weight:600}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:7px 18px;font-size:13.5px;margin:0}
 .kv dt{color:var(--muted)} .kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .passos{margin:0;padding-left:18px;font-size:13.5px;color:var(--ink-2);display:flex;flex-direction:column;gap:6px}
+.cfg-uma{max-width:760px}
+.cfg-mods .sv-mods{margin-top:0;padding-top:14px;border-top:0}
+.cfg-irs{display:flex;flex-direction:column;margin:-4px 0}
+.cfg-ir{display:flex;align-items:center;gap:12px;padding:11px 0;color:inherit;text-decoration:none;border-top:1px solid var(--line)}
+.cfg-ir:first-child{border-top:0}
+.cfg-ir>span{flex:1;min-width:0}
+.cfg-ir b{display:block;font-weight:500;font-size:14px}
+.cfg-ir small{color:var(--muted);font-size:12.5px}
+.cfg-ir .ic{width:18px;height:18px;color:var(--muted);flex:none}
+.cfg-ir:hover b{color:var(--brand-700)}
 @media (max-width:1000px){.cfg{grid-template-columns:minmax(0,1fr)}}
 
 /* ---------- agenda ---------- */
