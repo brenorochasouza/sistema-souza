@@ -247,12 +247,37 @@
   }
   const refTexto = (ref) => { const x = ref && parcelaDe(ref.sid, ref.pid); return x ? `${x.p.desc}${x.s.tipo ? ` · ${x.s.tipo}` : ''}` : ''; };
 
+  /** A parcela é guardada pelo identificador, e não pela posição: a lista pode mudar com a janela aberta. */
+  function fixarRef(ref) {
+    const s = ref && Sis.comercial && Sis.comercial.servico(ref.sid), p = s && s.contrato && (s.contrato.parcelas || [])[ref.i];
+    return p ? { sid: ref.sid, pid: p.id || ligarParcela(ref.sid, ref.i, {}) } : null;
+  }
+  /** Liga à parcela de `ref` ({ sid, pid }). Devolve a referência, ou null se a parcela não existe mais. */
+  function ligarPorId(ref, campos) {
+    const x = ref && parcelaDe(ref.sid, ref.pid);
+    if (!x) return null;
+    ligarParcela(ref.sid, x.i, campos);
+    return { sid: ref.sid, pid: ref.pid };
+  }
+  /** Boleto valendo (em aberto ou pago) desta parcela. */
+  const boletoDe = (sid, p) => boletos().find((b) => !FIM.includes(b.situacao) && (b.id === p.boletoId || (p.id && b.ref && b.ref.pid === p.id && b.ref.sid === sid))) || null;
+  const boletoDaParcela = (ref) => { const x = ref && parcelaDe(ref.sid, ref.pid); return x ? boletoDe(ref.sid, x.p) : null; };
+  /** Nota de verdade, não cancelada, que já cobre esta parcela ou este boleto. */
+  function notaDaCobranca(ref, boletoId) {
+    const x = ref && parcelaDe(ref.sid, ref.pid), b = boletoId && boleto(boletoId);
+    return notas().find((n) => n.situacao !== 'cancelada' && n.ambiente === 'producao'
+      && ((x && (n.id === x.p.nfseId || (n.ref && n.ref.pid === ref.pid && n.ref.sid === ref.sid))) || (b && (n.id === b.nfseId || n.boletoId === boletoId)))) || null;
+  }
+  const avisoJaTemNota = (n) => ui.alerta({ titulo: 'Esta cobrança já tem nota', msg: `A nota nº ${n.numero}, de ${brl(n.valor)}, já foi emitida em ${dataBR(String(n.emitidaEm).slice(0, 10))}. Nada novo foi emitido. Se ela saiu errada, cancele em Notas fiscais e emita outra.` });
+  /** Um clique por vez: o segundo é ignorado enquanto o primeiro não termina. */
+  const umaVez = (fn) => async (mm) => { if (mm.ocupado) return; mm.ocupado = true; try { await fn(mm); } finally { mm.ocupado = false; } };
+
   /* ---------------- boleto ---------------- */
   const seuNumero = () => ('S' + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 36).toString(36).toUpperCase()).slice(0, 15);
   const vencPadrao = () => { const c = cfg(); return diasDeHoje(Number(c.boleto.prazo) || 7); };
 
   /** Parcelas em aberto do cliente que ainda não têm boleto valendo. */
-  const parcelasSemBoleto = (cid) => (cid ? parcelasTodas() : []).filter((x) => { const b = x.p.boletoId && boleto(x.p.boletoId); return x.s.clienteId === cid && !x.p.pago && !(b && !FIM.includes(b.situacao)); });
+  const parcelasSemBoleto = (cid) => (cid ? parcelasTodas() : []).filter((x) => x.s.clienteId === cid && !x.p.pago && !boletoDe(x.s.id, x.p));
   /** Quanto cobrar da parcela: com a nota já emitida e o ISS retido, vai sem o imposto. */
   function valorCobrar(p) {
     const nf = p.nfseId && nota(p.nfseId);
@@ -267,6 +292,9 @@
   function modalBoleto({ clienteId = '', valor = 0, vencimento = '', descricao = '', ref = null } = {}) {
     const c = cfg();
     let cli = clienteId;
+    ref = fixarRef(ref);
+    const jaTem = (alvo) => { const b = boletoDaParcela(alvo); if (b) ui.alerta({ titulo: 'Esta parcela já tem boleto', msg: `O boleto de ${brl(b.valor)}, com vencimento em ${dataBR(b.vencimento)}, ${pagoB(b) ? 'já foi pago' : 'continua valendo'}. ${pagoB(b) ? 'Nada novo foi emitido.' : 'Para emitir outro, cancele este antes.'}` }); return !!b; };
+    if (jaTem(ref)) return;
     const f = fiscalDe(cli);
     const num = seuNumero(); // o mesmo nas novas tentativas, para achar no banco se a rede cair no meio
     let escolha = false; // sem `ref`: { sid, i } da parcela escolhida, false = avulso, null = falta escolher
@@ -292,7 +320,7 @@
           o.innerHTML = l.length ? `<label class="f req"><span>De qual parcela?</span><select class="inp" name="parc"><option value="">Escolha</option>${l.map((x, k) => `<option value="${k}">${esc([x.p.desc, x.s.tipo].filter(Boolean).join(' · '))}: ${brl(x.p.valor)}${x.p.venc ? `, vence ${dataBR(x.p.venc)}` : ''}</option>`).join('')}<option value="avulso">Nenhuma: boleto avulso, sem baixa em contrato</option></select></label>` : '';
           if (l.length) $('[name=parc]', o).addEventListener('change', (ev) => {
             const k = ev.target.value, x = l[+k];
-            escolha = k === '' ? null : k === 'avulso' ? false : { sid: x.s.id, i: x.i };
+            escolha = k === '' ? null : k === 'avulso' ? false : fixarRef({ sid: x.s.id, i: x.i });
             if (!escolha) return;
             const val = valorCobrar(x.p);
             if (val > 0) $('[name=valor]', el).value = r2(val).toFixed(2).replace('.', ',');
@@ -303,7 +331,7 @@
         Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Pagador'); ligarCep(el); perguntarParcela(); } });
         perguntarParcela();
       },
-      botoes: [{ rot: 'Cancelar' }, { rot: 'Emitir boleto', classe: 'primary', acao: async (mm) => {
+      botoes: [{ rot: 'Cancelar' }, { rot: 'Emitir boleto', classe: 'primary', acao: umaVez(async (mm) => {
         const el = mm.el;
         $$('.erro', el).forEach((x) => x.classList.remove('erro'));
         const v = (n) => $(`[name=${n}]`, el).value.trim();
@@ -315,6 +343,7 @@
         if (!(val >= 2.5)) { $('[name=valor]', el).classList.add('erro'); erro = erro || 'O Banco Inter só emite boleto a partir de R$ 2,50.'; }
         if (!v('venc') || v('venc') < hojeISO()) { $('[name=venc]', el).classList.add('erro'); erro = erro || 'O vencimento não pode ser no passado.'; }
         if (erro) { ui.toast(erro); return; }
+        if (jaTem(ref || escolha)) return; // pode ter saído em outra janela
         if (incerto && !(await ui.confirmar({ titulo: 'Já conferiu no app do Inter?', msg: `O envio anterior ficou sem resposta. Se a cobrança ${num} já aparece no Inter, não emita de novo: seriam dois boletos para o mesmo cliente.`, ok: 'Não está lá, emitir' }))) return;
         const bt = $('.mf .primary', el); bt.disabled = true; bt.textContent = 'Emitindo…';
         const corpo = { seuNumero: num, valor: r2(val), vencimento: v('venc'), diasAgenda: Number(c.boleto.diasAgenda) || 30,
@@ -333,16 +362,14 @@
         const cid = cli || (ref && Sis.comercial.servico(ref.sid).clienteId) || '';
         if ($('[name=guardar]', el).checked) guardarFiscal(cid, p);
         const id = 'bol' + uid().slice(0, 10);
-        let refOk = null;
-        const alvo = ref || escolha;
-        if (alvo) { const pid = ligarParcela(alvo.sid, alvo.i, { boletoId: id }); if (pid) refOk = { sid: alvo.sid, pid }; }
+        const refOk = ligarPorId(ref || escolha, { boletoId: id });
         salvarBoleto({ id, codigo: r.codigo, seuNumero: corpo.seuNumero, valor: corpo.valor, vencimento: corpo.vencimento, descricao: v('desc'), clienteId: cid,
           pagador: { nome: p.nome, doc: p.doc }, situacao: r.situacao || 'EM_PROCESSAMENTO', dataSituacao: r.dataSituacao || '', nossoNumero: r.nossoNumero || '', ambiente: r.ambiente || 'producao',
           linha: r.linha || '', pix: r.pix || '', emitidoEm: new Date().toISOString(), ref: refOk, multa: corpo.multa, juros: corpo.juros });
         mm.fechar();
         Sis.desenhar(true);
         modalBoletoPronto(id, true);
-      } }],
+      }) }],
     });
     return m;
   }
@@ -560,6 +587,9 @@
   function modalNota({ clienteId = '', valor = 0, descricao = '', ref = null, boletoId = '', depois = null } = {}) {
     const c = cfg();
     if (!emissorPronto(c)) { ui.alerta({ titulo: 'Falta configurar o emissor', msg: 'Preencha o CNPJ e o município em Notas e boletos > Configurar.' }); location.hash = '#/cobranca?aba=config'; return; }
+    ref = fixarRef(ref);
+    const jaNota = producao(c) && notaDaCobranca(ref, boletoId);
+    if (jaNota) { avisoJaTemNota(jaNota); return; }
     let cli = clienteId;
     const f = fiscalDe(cli);
     const sv = c.servicos[0] || { cTribNac: '', descricao: '' };
@@ -647,7 +677,7 @@
         mostrarObra();
         if (!ref) Sis.seletorCliente($('[data-q=cli]', el), { clienteId: cli, rotulo: 'Cliente', obrigatorio: true, aoMudar: (id) => { cli = id; $('[data-q=pes]', el).innerHTML = htmlPessoa(fiscalDe(id), 'Tomador'); ligarCep(el); $('[name=retido]', el).checked = retemDe(id); cpf = null; verDoc(); mostrarObra(); } });
       },
-      botoes: [{ rot: 'Cancelar' }, { rot: producao(c) ? 'Emitir nota' : 'Emitir nota de teste', classe: 'primary', acao: async (mm) => {
+      botoes: [{ rot: 'Cancelar' }, { rot: producao(c) ? 'Emitir nota' : 'Emitir nota de teste', classe: 'primary', acao: umaVez(async (mm) => {
         const el = mm.el;
         $$('.erro', el).forEach((x) => x.classList.remove('erro'));
         const v = (n) => $(`[name=${n}]`, el).value.trim();
@@ -678,6 +708,8 @@
           obraMun = o.cMun;
         }
         const iss = retido ? r2(val * pct(v('piss')) / 100) : 0;
+        const nd = producao(c) && notaDaCobranca(ref, boletoId); // pode ter saído em outra janela
+        if (nd) { avisoJaTemNota(nd); return; }
         const ok = await ui.confirmar({ titulo: producao(c) ? 'Emitir a nota fiscal?' : 'Emitir a nota de teste?',
           msg: `${brl(val)} para ${p.nome} (${docFmt(p.doc)}).\n${s.nome}.\nSimples: ${pctBR(v('psn'))}. ${retido ? `ISS retido pelo cliente: ${pctBR(v('piss'))}, ${brl(iss)}.` : 'ISS não retido.'}${producao(c) ? '\nA nota vale na hora. Para desfazer, só cancelando.' : ''}`, ok: 'Emitir' });
         if (!ok) return;
@@ -691,12 +723,12 @@
         // (e ficam guardadas como as do mês; nota de mês antigo não mexe nas atuais)
         const eAt = cfg().emissor, tab = aliqMeses(eAt), issMes = retido ? v('piss') : (tab[mes] || {}).i || v('piss'), atual = !Object.keys(tab).some((m) => m > mes);
         salvarCfg({ emissor: Object.assign({}, eAt, { aliqMes: comAliq(eAt, mes, v('psn'), issMes) }, atual ? { pTotTribSN: String(pct(v('psn'))) } : {}, dig(p.doc).length === 14 ? { retem: retido } : {}, retido && atual ? { pIssSN: String(pct(v('piss'))) } : {}) });
-        const r = await emitirNota({ tomador: p, servico: s, descricao: v('desc'), valor: r2(val), competencia: v('compet'), issRetido: retido, pIss: retido ? pct(v('piss')) : 0, obra, local: s.obra ? obraMun : '' });
+        const r = await emitirNota({ tomador: p, servico: s, descricao: v('desc'), valor: r2(val), competencia: v('compet'), issRetido: retido, pIss: retido ? pct(v('piss')) : 0, pSimples: pct(v('psn')), obra, local: s.obra ? obraMun : '' });
         if (!r.ok) { bt.disabled = false; bt.textContent = producao(c) ? 'Emitir nota' : 'Emitir nota de teste'; ui.alerta({ titulo: 'A Receita não aceitou a nota', msg: r.erros.join('\n') }); return; }
         const id = 'nf' + uid().slice(0, 10);
         let refOk = null;
         const vale = c.emissor.ambiente === 'producao'; // a de teste não vale: não ocupa a parcela nem o boleto
-        if (ref && vale) { const pid = ligarParcela(ref.sid, ref.i, { nfseId: id }); if (pid) refOk = { sid: ref.sid, pid }; }
+        if (ref && vale) refOk = ligarPorId(ref, { nfseId: id });
         salvarNota({ id, chave: r.chave, numero: r.numero, idDps: r.idDps, serie: r.serie, nDps: r.nDps, emitidaEm: r.dhProc || new Date().toISOString(), competencia: v('compet'),
           valor: r2(val), issRetido: retido, iss, pIss: retido ? pct(v('piss')) : 0, pSimples: pct(v('psn')), descricao: v('desc'), servico: s.nome, cTribNac: s.cTribNac, tomador: { nome: p.nome, doc: p.doc }, clienteId: cid, ref: refOk, boletoId: vale ? boletoId : '',
           ambiente: c.emissor.ambiente, situacao: 'emitida', xmlGz: r.xmlGz || '' });
@@ -704,18 +736,19 @@
         mm.fechar();
         Sis.desenhar(true);
         if (depois) { if (r.alertas && r.alertas.length) ui.toast(r.alertas[0]); depois(id); } else modalNotaPronta(id, r.alertas);
-      } }],
+      }) }],
     });
     return m;
   }
 
   /** Monta a DPS, envia e trata a DPS já enviada (rede caiu depois de a Receita aceitar). */
-  async function emitirNota({ tomador, servico, descricao, valor, competencia, issRetido, pIss, obra, local = '' }) {
+  async function emitirNota({ tomador, servico, descricao, valor, competencia, issRetido, pIss, pSimples = 0, obra, local = '' }) {
     const c = cfg(), e = c.emissor;
-    const numero = Number(e.proxDps) || 1;
+    // nunca abaixo do maior já usado: a configuração pode ter voltado atrás (backup, outro aparelho)
+    const numero = notas().filter((n) => n.ambiente === e.ambiente && Number(n.serie) === Number(e.serie || 70)).reduce((m, n) => Math.max(m, (Number(n.nDps) || 0) + 1), Number(e.proxDps) || 1);
     const dps = {
       ambiente: e.ambiente, serie: String(e.serie || '70'), numero, competencia,
-      prestador: { cnpj: e.cnpj, fone: e.fone, email: e.email, cMun: e.cMun, regApTribSN: e.regApTribSN, pTotTribSN: Number(String(e.pTotTribSN).replace(',', '.')) || 0 },
+      prestador: { cnpj: e.cnpj, fone: e.fone, email: e.email, cMun: e.cMun, regApTribSN: e.regApTribSN, pTotTribSN: pSimples || Number(String(e.pTotTribSN).replace(',', '.')) || 0 }, // a do mês da competência, que está na tela
       tomador: { doc: tomador.doc, nome: tomador.nome, email: tomador.email, fone: tomador.fone, end: tomador.end },
       servico: { cTribNac: dig(servico.cTribNac), cTribMun: dig(servico.cTribMun), cNBS: dig(servico.cNBS), descricao, obra, cLocPrestacao: dig(local) },
       valor, issRetido, pAliqIss: issRetido ? pIss : 0,
@@ -726,19 +759,20 @@
     catch (err) { return { ok: false, erros: [err.message].concat(semCerteza(err) ? ['Se a Receita chegou a receber, a nota não se perde: emita de novo com os mesmos dados, que o sistema recupera a que já existe em vez de fazer outra.'] : []) }; }
     // o número foi usado (deu certo, ou a Receita já tinha essa DPS): o próximo é outro
     const usado = r.ok || (r.erros || []).some((x) => /E0014|já processada|duplic/i.test(x));
-    const avancar = () => salvarCfg({ emissor: Object.assign({}, cfg().emissor, { proxDps: numero + 1 }) });
+    const avancar = () => salvarCfg({ emissor: Object.assign({}, cfg().emissor, { proxDps: Math.max(numero + 1, Number(cfg().emissor.proxDps) || 1) }) });
     if (r.ok) avancar();
     if (!r.ok && usado && r.idDps) {
       // a Receita já tem essa DPS: se for esta mesma nota (a conexão caiu depois do envio), recupera; se for outra, só pula o número
       let x = null, igual = null;
-      try { x = await chamar('nfse.porDps', { ambiente: e.ambiente, idDps: r.idDps }); if (x && x.ok) igual = await mesmaNota(x.xmlGz, valor, tomador.doc); } catch { /* sem resposta: igual continua null */ }
+      try { x = await chamar('nfse.porDps', { ambiente: e.ambiente, idDps: r.idDps }); if (x && x.ok) igual = notas().some((n) => n.chave === x.chave) ? false : await mesmaNota(x.xmlGz, { valor, doc: tomador.doc, competencia, descricao }); } catch { /* sem resposta: igual continua null */ }
       // sem saber se é a mesma, o número não avança: avançar faria outra nota para o mesmo serviço
       if (igual === null) return { ok: false, erros: [`A Receita já tem a nota de número ${numero} da série ${dps.serie}, mas não deu para conferir se é esta. Nada novo foi emitido. Espere alguns minutos e emita de novo com os mesmos dados.`] };
       avancar();
+      if (!igual && !notas().some((n) => n.chave === x.chave)) await guardarAchada(x, r.idDps, e.ambiente, dps.serie, numero);
       if (igual) {
         return { ok: true, chave: x.chave, numero: x.numero, idDps: r.idDps, xmlGz: x.xmlGz, serie: dps.serie, nDps: numero, alertas: ['A conexão tinha caído depois do envio: a nota foi recuperada na Receita, sem emitir outra.'] };
       }
-      return { ok: false, erros: [`O número ${numero} da série ${dps.serie} já tinha sido usado em outra nota. O próximo número já está reservado: é só emitir de novo.`] };
+      return { ok: false, erros: [`O número ${numero} da série ${dps.serie} já tinha sido usado em outra nota, que está em Notas fiscais. O próximo número já está reservado: confira a lista e, se esta ainda não saiu, emita de novo.`] };
     }
     return r.ok ? Object.assign(r, { serie: dps.serie, nDps: numero }) : { ok: false, erros: r.erros || ['Erro desconhecido.'] };
   }
@@ -786,14 +820,30 @@
     return new TextDecoder().decode(await new Response(st).arrayBuffer());
   }
   const xmlDe = (n) => (n.xmlGz ? gunzip(n.xmlGz) : Promise.resolve(''));
-  /** A nota que a Receita devolveu é a que se tentou emitir (mesmo valor e mesmo tomador)? Devolve null se não deu para ler. */
-  async function mesmaNota(xmlGz, valor, doc) {
+  const soTexto = (t) => String(t || '').replace(/&(amp|lt|gt|quot|apos|#\d+);/g, ' ').replace(/[&<>"']/g, ' ').normalize('NFD').replace(/[^0-9a-z]/gi, '').toLowerCase().slice(0, 300);
+  /** Nota que está na Receita e não estava no sistema (a resposta se perdeu): entra na lista, sem ligar a nenhuma parcela. */
+  async function guardarAchada(x, idDps, ambiente, serie, nDps) {
+    let t = ''; try { t = await gunzip(x.xmlGz); } catch { return; }
+    const g = (re) => (t.match(re) || [])[1] || '', un = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+    const doc = g(/<toma>[\s\S]*?<(?:CNPJ|CPF)>(\d+)</), valor = Number(g(/<vServ>([\d.]+)</)) || 0, pIss = Number(g(/<pAliq>([\d.]+)</)) || 0, issRetido = g(/<tpRetISSQN>(\d)</) === '2';
+    const dono = notas().concat(boletos()).find((y) => y.clienteId && dig((y.tomador || y.pagador || {}).doc) === doc);
+    salvarNota({ id: 'nf' + uid().slice(0, 10), chave: x.chave, numero: x.numero, idDps, serie, nDps, emitidaEm: g(/<dhProc>([^<]+)</) || new Date().toISOString(), competencia: g(/<dCompet>([^<]+)</),
+      valor, issRetido, iss: issRetido ? r2(valor * pIss / 100) : 0, pIss, pSimples: Number(g(/<pTotTribSN>([\d.]+)</)) || 0, descricao: un(g(/<xDescServ>([^<]*)</)), servico: 'Recuperada da Receita', cTribNac: g(/<cTribNac>(\d+)</),
+      tomador: { nome: un(g(/<toma>[\s\S]*?<xNome>([^<]*)</)), doc }, clienteId: dono ? dono.clienteId : '', ref: null, boletoId: '', ambiente, situacao: 'emitida', xmlGz: x.xmlGz || '' });
+  }
+  /** A nota que a Receita devolveu é a que se tentou emitir? Mesmo valor e mesmo tomador podem ser duas parcelas iguais:
+      se a competência ou a descrição não batem, pergunta. Devolve null se não deu para ler ou se ficou sem resposta. */
+  async function mesmaNota(xmlGz, { valor, doc, competencia, descricao }) {
     if (!xmlGz) return null;
     try {
       const x = await gunzip(xmlGz);
       const v = Number((x.match(/<vServ>([\d.]+)<\/vServ>/) || [])[1]);
       const t = ((x.match(/<toma>[\s\S]*?<(?:CNPJ|CPF)>(\d+)</) || [])[1]) || '';
-      return Math.abs(v - valor) < 0.005 && t === dig(doc);
+      if (!(Math.abs(v - valor) < 0.005 && t === dig(doc))) return false;
+      const comp = (x.match(/<dCompet>([^<]+)</) || [])[1] || competencia, des = (x.match(/<xDescServ>([^<]*)</) || [])[1];
+      if (comp === competencia && (des === undefined || soTexto(des) === soTexto(descricao))) return true;
+      const q = await ui.escolher({ titulo: 'A Receita já tem uma nota parecida', msg: `Mesmo cliente e mesmo valor (${brl(valor)}), competência ${dataBR(comp)}:\n"${String(des || '').slice(0, 200)}"\n\nÉ a nota que você está emitindo agora?`, opcoes: [{ v: 'sim', rot: 'É esta', primario: true }, { v: 'nao', rot: 'É outra nota' }] });
+      return q === 'sim' ? true : q === 'nao' ? false : null;
     } catch { return null; }
   }
   const UFS = { 11: 'RO', 12: 'AC', 13: 'AM', 14: 'RR', 15: 'PA', 16: 'AP', 17: 'TO', 21: 'MA', 22: 'PI', 23: 'CE', 24: 'RN', 25: 'PB', 26: 'PE', 27: 'AL', 28: 'SE', 29: 'BA', 31: 'MG', 32: 'ES', 33: 'RJ', 35: 'SP', 41: 'PR', 42: 'SC', 43: 'RS', 50: 'MS', 51: 'MT', 52: 'GO', 53: 'DF' };
@@ -999,7 +1049,7 @@
 
   function linhaBoleto(b) {
     const s = sitBoleto(b), cli = clientes.nome(b.clienteId) || (b.pagador && b.pagador.nome) || '';
-    const nf = b.nfseId && nota(b.nfseId);
+    const nf = notaDaCobranca(b.ref, b.id);
     return `<li class="cb-li"><div class="cb-li-t"><b>${esc(cli)}</b><small>${esc(b.descricao || refTexto(b.ref) || 'Boleto avulso')} · ${esc(s.txt)}${nf ? ` · NF ${esc(nf.numero)}` : ''}</small></div>
       <span class="cb-v">${brl(b.valor)}</span>${chip(s)}
       <span class="cb-acs">${b.linha && abertoB(b) ? bti('cb-b-linha', 'copiar', 'Copiar linha digitável', `data-id="${b.id}"`) : ''}${b.codigo && !FIM.includes(b.situacao) ? bti('cb-b-pdf', 'imprimir', 'Boleto com a marca da Souza', `data-id="${b.id}"`) : ''}
@@ -1167,10 +1217,10 @@
   A['cb-b-ver'] = (b) => modalBoletoPronto(b.dataset.id);
   A['cb-b-cancelar'] = (b) => cancelarBoleto(b.dataset.id);
   A['cb-b-linha'] = async (b) => { const x = boleto(b.dataset.id); if (!x) return; try { await navigator.clipboard.writeText(dig(x.linha)); ui.toast('Linha digitável copiada.'); } catch { modalBoletoPronto(x.id); } };
-  A['cb-b-nota'] = (b) => {
+  A['cb-b-nota'] = (b) => { // o valor é o do serviço: juros, multa e ISS retido não mudam a nota
     const x = boleto(b.dataset.id); if (!x) return;
     const p = x.ref && parcelaDe(x.ref.sid, x.ref.pid);
-    modalNota({ clienteId: x.clienteId, valor: x.valorRecebido || x.valor, descricao: x.descricao || '', ref: p ? { sid: p.s.id, i: p.i } : null, boletoId: x.id });
+    modalNota({ clienteId: x.clienteId, valor: p ? p.p.valor : x.valor, descricao: x.descricao || '', ref: p ? { sid: p.s.id, i: p.i } : null, boletoId: x.id });
   };
   A['cb-n-danfse'] = (b) => imprimirDanfse(b.dataset.id);
   A['cb-n-xml'] = (b) => baixarXml(b.dataset.id);
