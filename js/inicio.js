@@ -304,12 +304,12 @@
       const sub = e.clienteId ? clientes.nome(e.clienteId) : e.local;
       const agoraSim = minutos(e.inicio) <= agora && fim >= agora;
       return `<div class="lin ini-ev ${fim < agora ? 'passou' : ''} ${agoraSim ? 'agora' : ''}" role="button" tabindex="0" data-a="ini-ev" data-id="${esc(e.id)}">
-        <div class="hora"><b>${e.inicio}</b><small>${duracaoTexto(e.duracao)}</small></div><span class="ini-cor" style="background:${c.cor}"></span>
+        <div class="hora"><b>${esc(e.inicio)}</b><small>${duracaoTexto(e.duracao)}</small></div><span class="ini-cor" style="background:${c.cor}"></span>
         <div class="ini-tx"><div class="tit">${esc(e.titulo)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}<span class="cat-et">${esc(c.nome)}${agoraSim ? '<span class="chip info">Agora</span>' : ''}</span></div>
         ${ondeDe(e)}</div>`;
     }).join('');
     const prox = Sis.agenda.proximo(hoje);
-    const txtProx = prox ? `Próximo: ${quando(prox.data)} às ${prox.inicio}, ${esc(prox.titulo)}` : '';
+    const txtProx = prox ? `Próximo: ${quando(prox.data)} às ${esc(prox.inicio)}, ${esc(prox.titulo)}` : '';
     return `<section class="card ini-hoje o-2"><div class="ini-h"><h2><span class="ini-hic neutro">${icone('agenda')}</span>Hoje</h2><a href="#/agenda">${lista.length ? pl(lista.length, 'compromisso', 'compromissos') : 'Agenda'}</a></div>
       <div class="bd">${linhas || `<div class="ini-vazio">Nenhum compromisso hoje. <button class="link" data-a="ini-novo">Marcar um compromisso</button></div>`}
       ${txtProx ? `<div class="ini-prox">${txtProx}</div>` : ''}</div></section>`;

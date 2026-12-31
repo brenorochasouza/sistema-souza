@@ -142,7 +142,7 @@
         const sub = [clientes.nome(e.clienteId), e.local].filter(Boolean)[0] || '';
         return `<button class="ag-ev ${e.duracao < 45 ? 'curto' : e.duracao < 60 ? 'medio' : ''}${e.visita ? 'visita' : ''}" data-a="ag-abrir" data-id="${esc(e.id)}"
           style="top:${(s - lim.ini) * PX + 1}px;height:${Math.max(e.duracao * PX - 3, 22)}px;left:calc(${e._c * larg}% + 3px);width:calc(${larg}% - 6px);--cf:${c.fraca};--cb:${c.borda}">
-          <div class="h">${e.inicio} às ${hhmm(s + e.duracao)}</div><div class="t">${esc(e.titulo)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</button>`;
+          <div class="h">${esc(e.inicio)} às ${hhmm(s + e.duracao)}</div><div class="t">${esc(e.titulo)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</button>`;
       }).join('');
       cols += `<section class="ag-dia ${i === est.dia ? '' : 'oculto'} ${ehHoje ? 'hoje' : ''}"><div class="ag-dtopo"><small>${DIAS[d.getDay()]}</small><b>${d.getDate()}</b></div>
         <div class="ag-pista" data-dia="${iso}">${faixas}${agora}${blocos}</div></section>`;
