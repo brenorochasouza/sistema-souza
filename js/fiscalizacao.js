@@ -59,9 +59,11 @@
   }
   /** Fotos da construtora e do condomínio: chegam pelo Storage; o seu sistema leva para o Drive e apaga de lá. */
   let movendo = false;
+  /** Só a pasta de fotos externas desta obra: outro endereço no registro nunca é lido nem apagado. */
+  const pathExterno = (p, obraId) => { const m = /^fiscal\/([\w-]+)\/[\w-]+\/[\w-]+\.jpg$/.exec(p || ''); return !!m && m[1] === obraId; };
   async function moverFotos() {
     if (movendo || !B.conectado() || B.perfil() !== 'master' || !temPonte() || !navigator.onLine) return;
-    const fila = B.store.lista(T, 'mov').filter((r) => (r.dados.fotos || []).some((f) => f.path && !f.drive));
+    const fila = B.store.lista(T, 'mov').filter((r) => (r.dados.fotos || []).some((f) => !f.drive && pathExterno(f.path, r.grupo)));
     if (!fila.length) return;
     movendo = true;
     try {
@@ -70,7 +72,7 @@
         if (!o || !c) continue;
         const fotos = [], apagar = [];
         for (const f of r.dados.fotos || []) {
-          if (!f.path || f.drive) { fotos.push(f); continue; }
+          if (f.drive || !pathExterno(f.path, r.grupo)) { fotos.push(f); continue; }
           try {
             const resp = await fetch(B.urlPublica(f.path));
             if (!resp.ok) { fotos.push(f); continue; }
