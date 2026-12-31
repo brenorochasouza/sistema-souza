@@ -751,7 +751,9 @@ body.ag-est,body.ag-est *{cursor:ns-resize!important}
 .cl-sug{font-size:13px;background:var(--surface-2);border-radius:8px;padding:8px 10px}.cl-sug span{color:var(--muted)}.cl-sug p{margin:4px 0 0}.cl-sug b{font-weight:500}
 .cl-usarorc{width:100%;justify-content:space-between;text-align:left;white-space:normal}
 .lg-p button{all:unset;cursor:pointer;flex:1;font-size:13.5px;padding:3px 0}.lg-p button:hover{color:var(--brand-700)}.lg-p small{display:block}.lg-p.pago button{color:var(--muted)}
-.lg-nat{margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line-3);font-size:12.5px;color:var(--muted)}
+.cl-nat{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted)}.cl-nat .seg button{padding:4px 12px;font-size:13px}.cl-nat small{font-size:12.5px}
+.modal .cl-nat{margin-top:12px;padding-top:12px;border-top:1px solid var(--line-3)}
+.cr-ob{font-style:normal;font-size:11px;font-weight:500;color:var(--ink-2);background:var(--line-3);border-radius:5px;padding:1px 6px;margin-right:6px}
 .ct-pagtab{width:100%;border-collapse:collapse;font-size:13.5px;margin:0 0 12px}.ct-pagtab td{padding:7px 0;border-bottom:1px solid var(--line-3)}.ct-pagtab td:first-child{color:var(--muted);width:38%}.ct-pagtab tfoot td{font-weight:600;color:var(--ink);border-bottom:0}
 @media (max-width:1100px){.cl-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}.cl-kpi>div:nth-child(odd){border-left:0}.cl-kpi>div:nth-child(n+3){border-top:1px solid var(--line-3)}.cr-l{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 116px 220px;gap:10px}}
 @media (max-width:899px){

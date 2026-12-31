@@ -145,12 +145,12 @@
       corpo: `<ul class="lg-lista">${ls.map((x) => `<li class="${x.feitos.length ? '' : 'falta'}"><span class="lg-ic">${icone(x.ic)}</span><div class="lg-t"><b>${esc(x.nome)}</b>
           ${x.feitos.map((f) => (f.parc != null ? `<div class="lg-f lg-p ${f.pago ? 'pago' : ''}"><button type="button" data-lgp="${f.parc}">${esc(f.rot)}<small>${esc(f.sub)}</small></button></div>` : `<div class="lg-f"><a href="${esc(f.rota)}" data-lgf ${f.boleto ? `data-lgb="${esc(f.boleto)}"` : ''} ${f.nota ? `data-lgn="${esc(f.nota)}"` : ''}>${esc(f.rot)}${f.sub ? `<small>${esc(f.sub)}</small>` : ''}</a>${f.tirar ? `<button class="btn icon sm" data-lgx="${esc(f.tirar.join('|'))}" title="Desligar deste serviço" aria-label="Desligar">${icone('fechar')}</button>` : ''}</div>`)).join('') || `<small>${esc(x.dica || 'Ainda não existe.')}</small>`}</div>
           ${x.acoes.length ? `<div class="lg-ac">${x.acoes.map(([r, a]) => `<button class="btn sm" data-lga="${a}">${esc(r)}</button>`).join('')}</div>` : ''}</li>`).join('')}</ul>
-        ${doServico(sid).obras.length || doServico(sid).diarios.length ? '' : `<p class="lg-nat">${Sis.comercial.ehObra(s) ? 'Este serviço não é uma obra?' : 'Este serviço é uma obra?'} <button type="button" class="btn sm ghost" data-lgnat>${Sis.comercial.ehObra(s) ? 'Esconder custos e diário' : 'Mostrar custos e diário'}</button></p>`}`,
+        ${doServico(sid).obras.length || doServico(sid).diarios.length ? '' : Sis.comercial.naturezaHtml(s)}`,
       aoAbrir: (el, m) => el.addEventListener('click', async (e) => {
         const lb = e.target.closest('[data-lgb]'), ln = e.target.closest('[data-lgn]'), lp = e.target.closest('[data-lgp]');
         if (lb || ln) { e.preventDefault(); m.fechar(); A[lb ? 'cb-p-verb' : 'cb-p-vern']({ dataset: { id: lb ? lb.dataset.lgb : ln.dataset.lgn } }); return; }
         if (lp) { m.fechar(); Sis.comercial.abrirParcela(sid, +lp.dataset.lgp); return; }
-        if (e.target.closest('[data-lgnat]')) { m.fechar(); Sis.comercial.alterar(sid, { natureza: Sis.comercial.ehObra(s) ? 'servico' : 'obra' }); modalServico(sid); return; }
+        const nat = e.target.closest('[data-a="cl-natureza"]'); if (nat) { e.preventDefault(); e.stopPropagation(); m.fechar(); Sis.comercial.alterar(sid, { natureza: nat.dataset.n }); modalServico(sid); return; }
         if (e.target.closest('[data-lgf]')) { m.fechar(); return; }
         const x = e.target.closest('[data-lgx]'), a = e.target.closest('[data-lga]');
         if (x) { const [tipo, id] = x.dataset.lgx.split('|'); desligar(tipo, id); m.fechar(); modalServico(sid); return; }

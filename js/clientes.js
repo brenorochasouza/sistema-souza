@@ -9,6 +9,7 @@
   const T = 'comercial';
   const A = Sis.acoes;
   const TIPOS = ['Inspeção Predial', 'Inspeção de Fachada', 'AVCB', 'Impermeabilização'];
+  const OBRAS_PADRAO = new Set(['Impermeabilização']); // dos serviços de um toque, os que já entram como obra
 
   const est = { sub: 'carteira', aba: null, filtro: null, rascunho: null, aExcluir: null, contrato: null, obs: {}, ultimoC: null, busca: '', abertos: new Set(), fechadosFiltro: new Set() };
 
@@ -53,7 +54,7 @@
   }
   const NAO_OBRA = /inspe|laudo|spda|avcb|projeto|consultoria|per[ií]cia|vistoria|parecer|assessoria|fiscaliza|\batc\b|treinamento/;
   const OBRA = /obra|reforma|revitaliza|impermeabiliza|recupera|constru|pintura|retrofit|instala|execu|demoli|amplia|restaura|manuten/;
-  /** O serviço é uma obra (tem custos, receitas e diário)? Vale o que foi marcado; senão, a medição, o nome do serviço e o tipo do orçamento. */
+  /** É obra (tem custos, receitas e diário)? Vale o que foi escolhido. Só quem foi cadastrado antes dessa escolha existir cai no nome do serviço. */
   function ehObra(s) {
     if (s.natureza) return s.natureza === 'obra';
     if (s.contrato && s.contrato.forma === 'medicao') return true;
@@ -61,6 +62,8 @@
     if (NAO_OBRA.test(t)) return false;
     return OBRA.test(t) || (Sis.orcamentos ? Sis.orcamentos.doServico(s.id) : []).some((o) => !o.tecnico);
   }
+  /** Escolha entre serviço e obra, à vista na linha aberta e em Tudo deste serviço. */
+  const naturezaHtml = (s) => `<div class="cl-nat"><span>Tipo</span><div class="seg" role="group" aria-label="Serviço ou obra">${[['servico', 'Serviço'], ['obra', 'Obra']].map(([k, n]) => `<button type="button" data-a="cl-natureza" data-id="${s.id}" data-n="${k}" class="${(k === 'obra') === ehObra(s) ? 'on' : ''}" aria-pressed="${(k === 'obra') === ehObra(s)}">${n}</button>`).join('')}</div><small>${ehObra(s) ? 'Com custos, receitas e diário de obra.' : 'Sem custos nem diário de obra.'}</small></div>`;
   function mudarEtapa(id, etapa) {
     const s = servico(id); if (!s) return;
     const antes = s.etapa;
@@ -161,7 +164,7 @@
   }
 
   Sis.comercial = { servicos, servico, visitasAgendadas, mudarEtapa, remarcar, parcelasVencidas, parcelasAVencer, marcarParcela, receberParcela: (sid, i) => modalParcela(sid, i, { receber: true }), abrirParcela: (sid, i) => modalParcela(sid, i), resumo, linkCobrar, visitasPassadas, visitaFeita: (sid) => etapaComDesfazer(sid, 'enviar'),
-    criar: (clienteId, tipo, extra) => criarServico(clienteId, tipo, extra), alterar: (id, campos, etapa) => { const s = servico(id); if (s) salvarServico(Object.assign(s, campos), !!etapa); }, doOrcamento, registrarContrato, recebidoDe, valorContrato, quitado, novo: novoServico, proposta, ehObra };
+    criar: (clienteId, tipo, extra) => criarServico(clienteId, tipo, extra), alterar: (id, campos, etapa) => { const s = servico(id); if (s) salvarServico(Object.assign(s, campos), !!etapa); }, doOrcamento, registrarContrato, recebidoDe, valorContrato, quitado, novo: novoServico, proposta, ehObra, naturezaHtml };
 
   /* ---------- utilidades de contrato ---------- */
   function valorDe(txt) {
@@ -339,10 +342,10 @@
   function linhaHtml(s, c, { info = '', valor = '', acoes = '', dentro = '', cls = '' } = {}) {
     const on = est.abertos.has(s.id) || est.obs[s.id];
     return `<article class="cr ${cls} ${on ? 'on' : ''}" data-sv="${esc(s.id)}"><div class="cr-l">
-        <button type="button" class="cr-t" data-a="cl-abrir" data-id="${s.id}" aria-expanded="${!!on}">${icone('dir', 'seta')}<span><b>${esc(c.nome)}</b><small>${esc(s.tipo)}</small></span></button>
+        <button type="button" class="cr-t" data-a="cl-abrir" data-id="${s.id}" aria-expanded="${!!on}">${icone('dir', 'seta')}<span><b>${esc(c.nome)}</b><small>${ehObra(s) ? '<i class="cr-ob">Obra</i>' : ''}${esc(s.tipo)}</small></span></button>
         <div class="cr-i">${info}</div><div class="cr-v">${valor}</div>
         <div class="cr-a">${acoes}<button class="btn icon" data-a="cl-mais" data-id="${s.id}" title="Mudar de etapa ou excluir" aria-label="Mais opções">${icone('pontos')}</button></div></div>
-      ${on ? `<div class="cr-d">${dentro}${obsHtml(s)}
+      ${on ? `<div class="cr-d">${naturezaHtml(s)}${dentro}${obsHtml(s)}
         <div class="cr-pe">${s.clienteId ? `<a class="btn sm" href="#/clientes/ficha/${esc(s.clienteId)}">${icone('clientes')}Ficha do cliente</a>` : ''}${Sis.ligacoes ? `<button class="btn sm" data-a="lg-servico" data-id="${s.id}">${icone('vinculo')}Tudo deste serviço</button>` : ''}${est.obs[s.id] ? '' : `<button class="btn sm ghost" data-a="cl-obs" data-id="${s.id}">${icone('editar')}${s.obs ? 'Editar observação' : 'Observação'}</button>`}${c.endereco ? `<button class="btn sm ghost" data-a="cl-mapa" data-id="${s.id}">${icone('mapa')}Mapa</button>` : ''}</div></div>` : ''}</article>`;
   }
   const enderecoHtml = (c) => (c.endereco ? `<p class="cr-end">${esc(c.endereco)}</p>` : '');
@@ -624,6 +627,7 @@
         : `<div><b>${esc(clientes.nome(r.clienteId))}</b><div class="small muted">${esc(clientes.endereco(r.clienteId) || 'Sem endereço no cadastro')}</div></div>`}
       <div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">Serviço</span><div class="tipos">${TIPOS.map((t) => `<button type="button" class="tipo ${r.tipo === t ? 'on' : ''}" data-a="cl-tipo" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
         <input class="inp" id="nv-tipo" value="${esc(r.tipo)}" placeholder="Ou escreva outro serviço"></div>
+      <div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">É serviço ou obra?</span><div class="tipos">${[['servico', 'Serviço'], ['obra', 'Obra']].map(([k, n]) => `<button type="button" class="tipo ${r.natureza === k ? 'on' : ''}" data-a="cl-nv-nat" data-n="${k}">${n}</button>`).join('')}</div><small class="muted">Obra tem custos, receitas e diário.</small></div>
       <div class="f"><span class="small" style="font-weight:500;color:var(--ink-2)">Começa em</span><div class="tipos">${[['agendar', 'Visita a marcar'], ['agendada', 'Visita já marcada'], ['enviar', 'Orçamento a enviar'], ['aprovado', 'Já aprovado']].map(([k, n]) => `<button type="button" class="tipo ${(r.etapa || 'agendar') === k ? 'on' : ''}" data-a="cl-nv-etapa" data-e="${k}">${n}</button>`).join('')}</div>
         <div class="nv-quando" ${r.etapa === 'agendada' ? '' : 'hidden'}><input class="inp" type="date" id="nv-data" value="${esc(r.data || hojeISO())}" aria-label="Dia da visita"><input class="inp" type="time" id="nv-hora" value="${esc(r.hora || '09:00')}" aria-label="Hora da visita"></div></div>
       <div class="actions"><button class="btn primary" data-a="cl-novo-salvar">Adicionar à carteira</button><button class="btn" data-a="cl-novo-cancelar">Cancelar</button></div></div>`;
@@ -728,12 +732,16 @@
     Sis.desenhar(true);
     setTimeout(() => { const e = $('#nv-tipo'); if (e) e.focus(); }, 30);
   };
-  A['cl-tipo'] = (b) => { est.rascunho.tipo = b.dataset.t; $('#nv-tipo').value = b.dataset.t; $$('.tipo[data-t]').forEach((x) => x.classList.toggle('on', x === b)); };
+  const marcarNat = (n) => { est.rascunho.natureza = n; $$('[data-a="cl-nv-nat"]').forEach((x) => x.classList.toggle('on', x.dataset.n === n)); };
+  A['cl-nv-nat'] = (b) => marcarNat(b.dataset.n);
+  A['cl-natureza'] = (b) => { const s = servico(b.dataset.id); if (!s) return; s.natureza = b.dataset.n; salvarServico(s); Sis.desenhar(true); };
+  A['cl-tipo'] = (b) => { marcarNat(OBRAS_PADRAO.has(b.dataset.t) ? 'obra' : 'servico'); est.rascunho.tipo = b.dataset.t; $('#nv-tipo').value = b.dataset.t; $$('.tipo[data-t]').forEach((x) => x.classList.toggle('on', x === b)); };
   A['cl-novo-cancelar'] = () => { est.rascunho = null; Sis.desenhar(true); };
   A['cl-novo-salvar'] = () => {
     const r = est.rascunho;
     const tipo = $('#nv-tipo').value.trim();
     if (!tipo) { $('#nv-tipo').focus(); ui.toast('Informe o serviço.'); return; }
+    if (!r.natureza) { ui.toast('Escolha se é serviço ou obra.'); $('[data-a="cl-nv-nat"]').focus(); return; }
     let cid = r.clienteId;
     if (!cid) {
       const nome = $('#nv-nome').value.trim();
@@ -743,7 +751,7 @@
     }
     const e = r.etapa || 'agendar';
     if (e !== 'aprovado') kvLocal.set('nv-etapa', e === 'agendada' ? 'agendar' : e); // da próxima vez, começa igual
-    const id = criarServico(cid, tipo, e === 'agendada' ? { etapa: 'agendada', dataVisita: $('#nv-data').value || hojeISO(), horaVisita: $('#nv-hora').value || '09:00' } : e === 'agendar' ? {} : { etapa: e === 'aprovado' ? 'aberto' : e });
+    const id = criarServico(cid, tipo, Object.assign({ natureza: r.natureza }, e === 'agendada' ? { etapa: 'agendada', dataVisita: $('#nv-data').value || hojeISO(), horaVisita: $('#nv-hora').value || '09:00' } : e === 'agendar' ? {} : { etapa: e === 'aprovado' ? 'aberto' : e }));
     est.rascunho = null; est.aba = { agendar: 'v', agendada: 'v', enviar: 'e', aprovado: 'a' }[e];
     if (e === 'aprovado') { registrarContrato(id); return; }
     ui.toast(e === 'agendada' ? 'Serviço adicionado, com a visita na agenda.' : 'Serviço adicionado à carteira.');
@@ -941,7 +949,7 @@
   }
   A['cl-renovar'] = (b) => {
     const s = servico(b.dataset.id);
-    criarServico(s.clienteId, s.tipo, { obs: `Renovação ${new Date().getFullYear() + 1} do serviço anterior`, renovaServico: s.id });
+    criarServico(s.clienteId, s.tipo, { obs: `Renovação ${new Date().getFullYear() + 1} do serviço anterior`, renovaServico: s.id, natureza: ehObra(s) ? 'obra' : 'servico' });
     est.aba = 'v'; ui.toast('Renovação criada na fila de visitas.'); Sis.desenhar(true);
   };
   A['cl-obs'] = (b) => { est.obs[b.dataset.id] = !est.obs[b.dataset.id]; Sis.desenhar(true); };
