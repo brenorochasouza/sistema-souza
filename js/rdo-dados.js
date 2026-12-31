@@ -425,6 +425,8 @@ window.RDOB = (function () {
         // primeiro recebe (e junta o que mudou nos dois lados), depois envia. Um problema num lado não impede o outro
         const mudouEu = await atualizarEu();
         if (!perfil()) { S.erro = null; S.online = true; return; }
+        // cliente, construtora e condomínio leem só pelas funções do banco: nada das tabelas internas para baixar ou enviar
+        if (perfil() !== 'master' && perfil() !== 'engenharia') { S.erro = null; S.online = true; S.ultima = new Date(); if (mudouEu) avisar('remoto'); return; }
         let recusa = null, mudou = mudouEu;
         try { mudou = (await baixar()) || mudouEu; } catch (e) { if (semConexao(e) || S.expirada || e.status === 404 || !pend.size) throw e; recusa = e.message || String(e); }
         try { const l = await enviar(); if (l.length) recusa = `O banco recusou ${l.length === 1 ? 'um registro' : l.length + ' registros'}. O resto sincronizou. Motivo: ${String(l[0].motivo || '').split('\n')[0]}`; }
@@ -661,6 +663,18 @@ window.RDOB = (function () {
     if (!j.ok) throw new Error(j.erro || 'A ponte do Drive recusou o envio.');
     return j;
   }
+  /** Equipe: a original vai pela função ponte-drive, que confere o login e guarda a senha da ponte.
+      Vale quando o banco responde url 'funcao' (acesso_externo_rdo_senha.sql); até lá, o envio é o de sempre. */
+  const pelaFuncao = (cfg) => cfg.ponte.url === 'funcao';
+  async function ponteEquipe(dados, corpo) {
+    await renovar(false);
+    let res;
+    try { res = await fetch(url('/functions/v1/ponte-drive'), { method: 'POST', headers: { apikey: S.sb.chave, Authorization: 'Bearer ' + S.sessao.access_token, 'Content-Type': 'text/plain', 'x-dados': encodeURIComponent(JSON.stringify(dados)) }, body: corpo || '' }); }
+    catch (e) { throw new Error('Não foi possível falar com a ponte do Drive. Confira a internet.'); }
+    const j = await res.json().catch(() => null);
+    if (!j || !j.ok) throw new Error((j && j.erro) || 'A ponte do Drive não respondeu como esperado.');
+    return j;
+  }
   const blobBase64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
 
   /* ---------------- fila de fotos ---------------- */
@@ -780,7 +794,7 @@ window.RDOB = (function () {
     if (rec.apagar) {
       if (fase !== 'print') return;
       try { if (rec.path) await apagarArquivos([rec.path]); } catch (e) { if (e.status !== 404 && e.status !== 400) throw e; }
-      if (rec.driveId && cfg.ponte.url) { try { await ponte({ acao: 'apagar', ids: [rec.driveId] }, cfg); } catch { /* fica no Drive */ } }
+      if (rec.driveId && cfg.ponte.url) { try { await (pelaFuncao(cfg) ? ponteEquipe({ acao: 'apagar', id: rec.driveId }) : ponte({ acao: 'apagar', ids: [rec.driveId] }, cfg)); } catch { /* fica no Drive */ } }
       await op('fotos', 'readwrite', (s) => { s.delete(rec.id); });
       F.recs.delete(rec.id);
       return;
@@ -800,13 +814,15 @@ window.RDOB = (function () {
       const sv = lista.find((x) => x.id === f.servicoId);
       const seq = (d.fotos || []).indexOf(f) + 1;
       const ext = /png/i.test(rec.tipo) ? 'png' : /heic|heif/i.test(rec.tipo) ? 'heic' : 'jpg';
-      const resp = await ponte({
+      const nome = pasta(`RDO ${p3(d.numero)} - ${sv ? `${sv.num ? sv.num + ' ' : ''}${sv.desc}` : String(f.legenda || '').trim().slice(0, 60) || 'Geral da obra'} - ${String(seq).padStart(2, '0')} (${rec.id.slice(0, 6)})`) + '.' + ext;
+      const base64 = await blobBase64(rec.original);
+      const resp = pelaFuncao(cfg) ? await ponteEquipe({ acao: 'foto', diario: rec.diarioId, foto: rec.id, nome, tipo: rec.tipo }, base64) : await ponte({
         acao: 'foto',
         obra: pasta(`${obra.contrato ? obra.contrato + ' - ' : ''}${obra.nome || 'Obra'}`),
         dia: pasta(`${d.data} - RDO nº ${p3(d.numero)}`),
-        nome: pasta(`RDO ${p3(d.numero)} - ${sv ? `${sv.num ? sv.num + ' ' : ''}${sv.desc}` : String(f.legenda || '').trim().slice(0, 60) || 'Geral da obra'} - ${String(seq).padStart(2, '0')} (${rec.id.slice(0, 6)})`) + '.' + ext,
+        nome,
         tipo: rec.tipo,
-        base64: await blobBase64(rec.original),
+        base64,
       }, cfg);
       marcarDrive(rec.diarioId, rec.obraId, rec.id, resp);
       rec.driveOk = true;
