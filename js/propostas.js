@@ -31,7 +31,7 @@
       blocos: [
         ['Sobre o serviço', `Inspeção predial total e emissão de laudo técnico, baseado na NBR 16747/2020 e Lei de inspeção predial 5.907, com mapeamento das manifestações patológicas, utilizando câmera profissional, apresentando relatório fotográfico, diagnóstico, e orientações técnicas acerca dos serviços de manutenção.
 Registrar, documentar e avaliar as condições aparentes de conservação das áreas comuns, seus sistemas construtivos e as suas instalações funcionais, permitindo a implantação adequada dos planos de manutenção predial, bem como o fornecimento das orientações técnicas para as anomalias detectadas.
-Acesso à Lei de Inspeção Predial: https://leis.org/municipais/ba/salvador/lei/decreto/2001/13251/decreto-n-13251-2001-dispoe-sobre-a-regulamentacao-da-lei-n%C2%BA-5907-de-23-de-janeiro-de-2001-e-da-outras-providencias`],
+Decreto 13.251/2001, que regulamenta a Lei 5.907/2001: https://leis.org/municipais/ba/salvador/lei/decreto/2001/13251/decreto-n-13251-2001-dispoe-sobre-a-regulamentacao-da-lei-n%C2%BA-5907-de-23-de-janeiro-de-2001-e-da-outras-providencias`],
         ['O que tem em nosso laudo?', `- Descrição da Edificação
 - Check List das documentações
 - Itemização das Manifestações Patológicas
