@@ -27,46 +27,6 @@ create table if not exists public.agenda (
   constraint agenda_pkey PRIMARY KEY (id)
 );
 
-create table if not exists public.carteira (
-  user_id uuid not null,
-  dados jsonb default '{}'::jsonb not null,
-  atualizado_em timestamp with time zone default now() not null,
-  criado_em timestamp with time zone default now() not null,
-  constraint carteira_pkey PRIMARY KEY (user_id)
-);
-
-create table if not exists public.cli_clientes (
-  dono uuid not null,
-  id text not null,
-  dados jsonb not null,
-  excluido boolean default false not null,
-  atualizado_em timestamp with time zone default now() not null,
-  criado_por uuid,
-  alterado_por uuid,
-  constraint cli_clientes_pkey PRIMARY KEY (dono, id)
-);
-
-create table if not exists public.cli_contratos (
-  dono uuid not null,
-  servico_id text not null,
-  dados jsonb not null,
-  excluido boolean default false not null,
-  atualizado_em timestamp with time zone default now() not null,
-  alterado_por uuid,
-  constraint cli_contratos_pkey PRIMARY KEY (dono, servico_id)
-);
-
-create table if not exists public.cli_servicos (
-  dono uuid not null,
-  id text not null,
-  dados jsonb not null,
-  excluido boolean default false not null,
-  atualizado_em timestamp with time zone default now() not null,
-  criado_por uuid,
-  alterado_por uuid,
-  constraint cli_servicos_pkey PRIMARY KEY (dono, id)
-);
-
 create table if not exists public.clientes (
   id text not null,
   user_id uuid default auth.uid() not null,
@@ -89,14 +49,6 @@ create table if not exists public.comercial (
   excluido boolean default false not null,
   servidor_em timestamp with time zone default now() not null,
   constraint comercial_pkey PRIMARY KEY (id)
-);
-
-create table if not exists public.equipe (
-  dono uuid not null,
-  membro uuid not null,
-  papel text default 'restrito'::text not null,
-  criado timestamp with time zone default now() not null,
-  constraint equipe_pkey PRIMARY KEY (dono, membro)
 );
 
 create table if not exists public.obras (
@@ -125,7 +77,6 @@ create table if not exists public.orcamentos (
 
 -- ---------- Ligações entre tabelas ----------
 alter table public.agenda add constraint agenda_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
-alter table public.carteira add constraint carteira_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 alter table public.clientes add constraint clientes_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 alter table public.comercial add constraint comercial_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 alter table public.obras add constraint obras_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
@@ -134,8 +85,6 @@ alter table public.orcamentos add constraint orcamentos_user_id_fkey FOREIGN KEY
 -- ---------- Índices ----------
 create index if not exists agenda_grupo_idx ON public.agenda USING btree (grupo);
 create index if not exists agenda_sync_idx ON public.agenda USING btree (user_id, servidor_em);
-create index if not exists cli_clientes_idx ON public.cli_clientes USING btree (dono, atualizado_em);
-create index if not exists cli_servicos_idx ON public.cli_servicos USING btree (dono, atualizado_em);
 create index if not exists clientes_grupo_idx ON public.clientes USING btree (grupo);
 create index if not exists clientes_sync_idx ON public.clientes USING btree (user_id, servidor_em);
 create index if not exists comercial_grupo_idx ON public.comercial USING btree (grupo);
@@ -146,38 +95,6 @@ create index if not exists orcamentos_grupo_idx ON public.orcamentos USING btree
 create index if not exists orcamentos_sync_idx ON public.orcamentos USING btree (user_id, servidor_em);
 
 -- ---------- Funções ----------
-CREATE OR REPLACE FUNCTION public.cli_dono()
- RETURNS uuid
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO 'public'
-AS $function$
-  select coalesce((select e.dono from public.equipe e where e.membro = auth.uid() limit 1), auth.uid());
-$function$;
-
-CREATE OR REPLACE FUNCTION public.cli_identidade()
- RETURNS jsonb
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO 'public'
-AS $function$
-  select jsonb_build_object(
-    'uid',   auth.uid(),
-    'email', (select u.email from auth.users u where u.id = auth.uid()),
-    'dono',  public.cli_dono(),
-    'papel', public.cli_papel()
-  );
-$function$;
-
-CREATE OR REPLACE FUNCTION public.cli_papel()
- RETURNS text
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO 'public'
-AS $function$
-  select coalesce((select e.papel from public.equipe e where e.membro = auth.uid() limit 1), 'dono');
-$function$;
-
 CREATE OR REPLACE FUNCTION public.marcar_servidor()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -255,12 +172,6 @@ end
 $function$;
 
 -- ---------- Quem pode chamar cada função ----------
-revoke all on function cli_dono() from public, anon, authenticated;
-grant execute on function cli_dono() to service_role;
-revoke all on function cli_identidade() from public, anon, authenticated;
-grant execute on function cli_identidade() to service_role;
-revoke all on function cli_papel() from public, anon, authenticated;
-grant execute on function cli_papel() to service_role;
 revoke all on function marcar_servidor() from public, anon, authenticated;
 grant execute on function marcar_servidor() to public, anon, authenticated, service_role;
 revoke all on function rls_auto_enable() from public, anon, authenticated;
@@ -277,13 +188,8 @@ create or replace trigger marcar_servidor BEFORE INSERT OR UPDATE ON public.orca
 
 -- ---------- Acesso por linha (RLS) ----------
 alter table public.agenda enable row level security;
-alter table public.carteira enable row level security;
-alter table public.cli_clientes enable row level security;
-alter table public.cli_contratos enable row level security;
-alter table public.cli_servicos enable row level security;
 alter table public.clientes enable row level security;
 alter table public.comercial enable row level security;
-alter table public.equipe enable row level security;
 alter table public.obras enable row level security;
 alter table public.orcamentos enable row level security;
 
@@ -297,53 +203,6 @@ create policy dono_insere on public.agenda as PERMISSIVE for INSERT to authentic
 
 create policy dono_le on public.agenda as PERMISSIVE for SELECT to authenticated
   using ((user_id = auth.uid()));
-
-create policy "dono apaga" on public.carteira as PERMISSIVE for DELETE to public
-  using ((auth.uid() = user_id));
-
-create policy "dono atualiza" on public.carteira as PERMISSIVE for UPDATE to public
-  using ((auth.uid() = user_id))
-  with check ((auth.uid() = user_id));
-
-create policy "dono insere" on public.carteira as PERMISSIVE for INSERT to public
-  with check ((auth.uid() = user_id));
-
-create policy "dono le" on public.carteira as PERMISSIVE for SELECT to public
-  using ((auth.uid() = user_id));
-
-create policy "cli altera" on public.cli_clientes as PERMISSIVE for UPDATE to public
-  using ((dono = ( SELECT cli_dono() AS cli_dono)))
-  with check ((dono = ( SELECT cli_dono() AS cli_dono)));
-
-create policy "cli apaga" on public.cli_clientes as PERMISSIVE for DELETE to public
-  using ((dono = ( SELECT cli_dono() AS cli_dono)));
-
-create policy "cli insere" on public.cli_clientes as PERMISSIVE for INSERT to public
-  with check ((dono = ( SELECT cli_dono() AS cli_dono)));
-
-create policy "cli le" on public.cli_clientes as PERMISSIVE for SELECT to public
-  using ((dono = ( SELECT cli_dono() AS cli_dono)));
-
-create policy "ctr dono" on public.cli_contratos as PERMISSIVE for ALL to public
-  using (((dono = auth.uid()) AND (( SELECT cli_papel() AS cli_papel) = 'dono'::text)))
-  with check (((dono = auth.uid()) AND (( SELECT cli_papel() AS cli_papel) = 'dono'::text)));
-
-create policy "srv altera" on public.cli_servicos as PERMISSIVE for UPDATE to public
-  using (((dono = ( SELECT cli_dono() AS cli_dono)) AND ((( SELECT cli_papel() AS cli_papel) = 'dono'::text) OR ((COALESCE((dados ->> 'etapa'::text), 'agendar'::text) <> ALL (ARRAY['aprovado'::text, 'recusado'::text])) AND (NOT (EXISTS ( SELECT 1
-   FROM cli_contratos c
-  WHERE ((c.dono = cli_servicos.dono) AND (c.servico_id = cli_servicos.id)))))))))
-  with check (((dono = ( SELECT cli_dono() AS cli_dono)) AND ((( SELECT cli_papel() AS cli_papel) = 'dono'::text) OR (COALESCE((dados ->> 'etapa'::text), 'agendar'::text) <> ALL (ARRAY['aprovado'::text, 'recusado'::text])))));
-
-create policy "srv apaga" on public.cli_servicos as PERMISSIVE for DELETE to public
-  using (((dono = ( SELECT cli_dono() AS cli_dono)) AND ((( SELECT cli_papel() AS cli_papel) = 'dono'::text) OR ((COALESCE((dados ->> 'etapa'::text), 'agendar'::text) <> ALL (ARRAY['aprovado'::text, 'recusado'::text])) AND (NOT (EXISTS ( SELECT 1
-   FROM cli_contratos c
-  WHERE ((c.dono = cli_servicos.dono) AND (c.servico_id = cli_servicos.id)))))))));
-
-create policy "srv insere" on public.cli_servicos as PERMISSIVE for INSERT to public
-  with check (((dono = ( SELECT cli_dono() AS cli_dono)) AND ((( SELECT cli_papel() AS cli_papel) = 'dono'::text) OR (COALESCE((dados ->> 'etapa'::text), 'agendar'::text) <> ALL (ARRAY['aprovado'::text, 'recusado'::text])))));
-
-create policy "srv le" on public.cli_servicos as PERMISSIVE for SELECT to public
-  using ((dono = ( SELECT cli_dono() AS cli_dono)));
 
 create policy dono_altera on public.clientes as PERMISSIVE for UPDATE to authenticated
   using ((user_id = auth.uid()))
@@ -364,13 +223,6 @@ create policy dono_insere on public.comercial as PERMISSIVE for INSERT to authen
 
 create policy dono_le on public.comercial as PERMISSIVE for SELECT to authenticated
   using ((user_id = auth.uid()));
-
-create policy "dono gerencia" on public.equipe as PERMISSIVE for ALL to public
-  using ((auth.uid() = dono))
-  with check ((auth.uid() = dono));
-
-create policy "membro consulta" on public.equipe as PERMISSIVE for SELECT to public
-  using ((auth.uid() = membro));
 
 create policy dono_altera on public.obras as PERMISSIVE for UPDATE to authenticated
   using ((user_id = auth.uid()))
@@ -395,15 +247,10 @@ create policy dono_le on public.orcamentos as PERMISSIVE for SELECT to authentic
 -- ---------- Permissões das tabelas ----------
 revoke all on table public.agenda from anon, authenticated;
 grant delete, insert, maintain, references, select, trigger, truncate, update on table public.agenda to authenticated;
-revoke all on table public.carteira from anon, authenticated;
-revoke all on table public.cli_clientes from anon, authenticated;
-revoke all on table public.cli_contratos from anon, authenticated;
-revoke all on table public.cli_servicos from anon, authenticated;
 revoke all on table public.clientes from anon, authenticated;
 grant delete, insert, maintain, references, select, trigger, truncate, update on table public.clientes to authenticated;
 revoke all on table public.comercial from anon, authenticated;
 grant delete, insert, maintain, references, select, trigger, truncate, update on table public.comercial to authenticated;
-revoke all on table public.equipe from anon, authenticated;
 revoke all on table public.obras from anon, authenticated;
 grant delete, insert, maintain, references, select, trigger, truncate, update on table public.obras to authenticated;
 revoke all on table public.orcamentos from anon, authenticated;
