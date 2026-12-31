@@ -111,6 +111,7 @@
     if (t.matches && t.matches('[data-assin-img]') && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; enviarImagem(t.dataset.assinImg, f); }
   });
   Sis.assinaturaConfig = { card: cardConfig };
+  Sis.pdfLibs = libs;
 
   /* ---------- PDF ---------- */
   const hex = (buf) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');

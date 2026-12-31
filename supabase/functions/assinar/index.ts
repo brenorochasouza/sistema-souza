@@ -95,6 +95,14 @@ async function correio(cfg: Obj, para: string, assunto: string, linhas: string[]
 const semFalhar = async (f: Promise<unknown>) => { try { await f; } catch (e) { console.error((e as Error).message); } };
 
 /* ---------- PDF final ---------- */
+/** Onde a pessoa rubrica: as páginas e a caixa das iniciais (nulo quando ela não rubrica). */
+function faixaRub(r: Obj | undefined) {
+  if (!r || !Array.isArray(r.pags)) return null;
+  const pags = [...new Set(r.pags.map(Number))].filter((n) => Number.isInteger(n) && n >= 0).slice(0, 300), [x, y, w, h] = [r.x, r.y, r.w, r.h].map(Number);
+  return pags.length && [x, y, w, h].every(Number.isFinite) && w > 5 && h > 5 ? { pags, x, y, w, h } : null;
+}
+/** Iniciais do nome, sem "de", "da", "dos"... Igual a js/contrato-posicionar.js. */
+const iniciais = (n: string) => n.trim().split(/\s+/).filter((p) => p && !/^(d[aeo]s?|e)$/i.test(p)).map((p) => p[0].toUpperCase()).slice(0, 5).join("");
 const ESPECIAIS = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
 const cabe = (c: string) => (c >= " " && c <= "~") || (c >= "\u00a0" && c <= "\u00ff") || ESPECIAIS.includes(c);
 const imp = (s: unknown) => Array.from(String(s ?? "").normalize("NFC")).map((c) => (cabe(c) ? c : Array.from(c.normalize("NFKD")).filter(cabe).join(""))).join("");
@@ -104,7 +112,7 @@ const PAPEL: Record<string, string> = { contratada: "Contratada", contratante: "
 
 async function montarFinal(original: Uint8Array, e: Obj): Promise<Uint8Array> {
   const doc = await PDFDocument.load(original, { updateMetadata: false });
-  const f = await doc.embedFont(StandardFonts.Helvetica), fb = await doc.embedFont(StandardFonts.HelveticaBold), fm = await doc.embedFont(StandardFonts.Courier);
+  const f = await doc.embedFont(StandardFonts.Helvetica), fb = await doc.embedFont(StandardFonts.HelveticaBold), fm = await doc.embedFont(StandardFonts.Courier), fr = await doc.embedFont(StandardFonts.TimesRomanBoldItalic);
   const tinta = rgb(0.16, 0.14, 0.09), cinza = rgb(0.42, 0.39, 0.35), marca = rgb(0.77, 0.24, 0.31), linha = rgb(0.86, 0.84, 0.8);
   const curto = (s: string, fonte: typeof f, tam: number, larg: number) => { let t = imp(s); if (fonte.widthOfTextAtSize(t, tam) <= larg) return t; while (t.length > 1 && fonte.widthOfTextAtSize(t + "…", tam) > larg) t = t.slice(0, -1); return t + "…"; };
   const quebrar = (s: string, fonte: typeof f, tam: number, larg: number) => {
@@ -118,8 +126,13 @@ async function montarFinal(original: Uint8Array, e: Obj): Promise<Uint8Array> {
     if (!pg) continue;
     const nome = !p.cargo ? p.nome : `${p.nome}, ${p.cargo}`;
     const linhas: [string, typeof f, number][] = [["Assinado eletronicamente por", f, 6.5], [nome, fb, 8.5], [`CPF ${cpfFmt(p.cpf)} · ${quando(p.assinado_em)}`, f, 7]];
-    let y = l.y + 25;
-    for (const [t, fonte, tam] of linhas) { pg.drawText(curto(t, fonte, tam, l.w), { x: l.x, y, size: tam, font: fonte, color: t === nome ? tinta : cinza }); y -= 10; }
+    const k = l.k || 1; let y = l.y + 25 * k;
+    for (const [t, fonte, tam] of linhas) { pg.drawText(curto(t, fonte, tam * k, l.w), { x: l.x, y, size: tam * k, font: fonte, color: t === nome ? tinta : cinza }); y -= 10 * k; }
+    const r = l.rub, ini = r ? imp(iniciais(p.nome)) : "";
+    if (ini) for (const n of r.pags) {
+      const tam = Math.min(r.h * 0.6, 16, (r.w * 0.92 * 10) / fr.widthOfTextAtSize(ini, 10)), lt = fr.widthOfTextAtSize(ini, tam);
+      doc.getPages()[n]?.drawText(ini, { x: r.x + (r.w - lt) / 2, y: r.y + (r.h - tam * 0.68) / 2, size: tam, font: fr, color: tinta });
+    }
   }
   // folha com o registro das assinaturas
   const L = 56, W = 595.28, H = 841.89, larg = W - 2 * L;
@@ -197,7 +210,7 @@ const pedeCargo = (p: Obj) => p.papel === "testemunha" || !!p.lugar?.pj;
 function paraPessoa(e: Obj, p: Obj) {
   const vez = e.situacao === "aberto" && !p.assinado_em && !e.pessoas.some((a: Obj) => a.ordem < p.ordem && !a.assinado_em && a.papel !== p.papel);
   return {
-    titulo: e.titulo, teste: e.teste, situacao: e.situacao, paginas: e.paginas, papel: p.papel, nome: p.nome, cargo: p.cargo, pedeCargo: pedeCargo(p), email: mascara(p.email), assinado_em: p.assinado_em, vez,
+    titulo: e.titulo, teste: e.teste, situacao: e.situacao, paginas: e.paginas, papel: p.papel, nome: p.nome, cargo: p.cargo, pedeCargo: pedeCargo(p), rubrica: !!p.lugar?.rub, email: mascara(p.email), assinado_em: p.assinado_em, vez,
     pessoas: e.pessoas.map((x: Obj) => ({ papel: x.papel, nome: x.nome, assinou: !!x.assinado_em })),
   };
 }
@@ -281,7 +294,7 @@ async function tratar(req: Request): Promise<Response> {
       if (!/^contratada,contratante(,testemunha){0,20}$/.test(papeis)) throw new Recado("Confira quem assina: você, o contratante e as testemunhas.");
       const emails = new Set<string>();
       const pessoas = ps.map((p, i) => {
-        const x = { papel: p.papel, nome: txt(p.nome, 120), cargo: txt(p.cargo, 80), email: txt(p.email, 160).toLowerCase(), fone: digitos(p.fone).slice(0, 15), lugar: { pag: Number(p.lugar?.pag), x: Number(p.lugar?.x), y: Number(p.lugar?.y), w: Number(p.lugar?.w), pj: !!p.lugar?.pj } };
+        const x = { papel: p.papel, nome: txt(p.nome, 120), cargo: txt(p.cargo, 80), email: txt(p.email, 160).toLowerCase(), fone: digitos(p.fone).slice(0, 15), lugar: { pag: Number(p.lugar?.pag), x: Number(p.lugar?.x), y: Number(p.lugar?.y), w: Number(p.lugar?.w), k: Math.min(2, Math.max(0.5, Number(p.lugar?.k) || 1)), pj: !!p.lugar?.pj, rub: i ? faixaRub(p.lugar?.rub) : null } };
         if (![x.lugar.pag, x.lugar.x, x.lugar.y, x.lugar.w].every(Number.isFinite)) throw new Recado("O contrato veio sem o lugar das assinaturas.");
         if (i) {
           if (!EMAIL.test(x.email)) throw new Recado(`Confira o e-mail de ${x.nome || `quem assina como ${PAPEL[x.papel].toLowerCase()}`}.`);
@@ -293,7 +306,7 @@ async function tratar(req: Request): Promise<Response> {
       const bin = atob(String(c.pdf ?? "")), b = Uint8Array.from(bin, (z) => z.charCodeAt(0));
       if (b.length < 100 || b.length > LIMITE || !bin.startsWith("%PDF-")) throw new Recado("O PDF do contrato chegou incompleto.");
       const paginas = (await PDFDocument.load(b, { updateMetadata: false })).getPageCount();
-      if (pessoas.some((p) => p.lugar.pag < 0 || p.lugar.pag >= paginas)) throw new Recado("O contrato veio sem o lugar das assinaturas.");
+      if (pessoas.some((p) => !Number.isInteger(p.lugar.pag) || p.lugar.pag < 0 || p.lugar.pag >= paginas || p.lugar.rub?.pags.some((n: number) => n >= paginas))) throw new Recado("O contrato veio sem o lugar das assinaturas.");
       const arquivo = crypto.randomUUID();
       await guardar(`${arquivo}/original.pdf`, b);
       let id = "";
