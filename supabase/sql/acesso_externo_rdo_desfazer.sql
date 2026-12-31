@@ -17,5 +17,6 @@ alter policy rdo_fotos_trocar on storage.objects using (bucket_id = 'rdo-fotos' 
 update storage.buckets set file_size_limit = null where id = 'rdo-fotos';
 drop function if exists public.fis_foto_minha(text, text);
 drop function if exists public.ponte_autoriza(text, text, text);
+drop function if exists public.ponte_registra(text, text, text, uuid, text);
 -- a tabela ponte_envios fica: guarda só quem enviou cada original
 commit;

@@ -74,4 +74,18 @@ end $$;
 revoke all on function public.ponte_autoriza(text, text, text) from public, anon;
 grant execute on function public.ponte_autoriza(text, text, text) to authenticated;
 
+/** Depois do envio: guarda quem mandou a original e, em obra nova, o endereço da pasta geral (só o master vê). */
+create or replace function public.ponte_registra(p_drive text, p_foto text, p_diario text, p_uid uuid, p_pasta text) returns void
+language plpgsql security definer set search_path = 'public' as $$
+begin
+  insert into ponte_envios (drive_id, foto, diario, uid) values (p_drive, p_foto, p_diario, p_uid) on conflict do nothing;
+  if p_pasta ~ '^https://drive\.google\.com/' then
+    update obras o set dados = o.dados || jsonb_build_object('drivePasta', p_pasta), atualizado_em = now()
+      from diarios d
+     where d.id = p_diario and o.id = d.grupo and o.tipo = 'obra' and not o.excluido and coalesce(o.dados ->> 'drivePasta', '') = '';
+  end if;
+end $$;
+revoke all on function public.ponte_registra(text, text, text, uuid, text) from public, anon, authenticated;
+grant execute on function public.ponte_registra(text, text, text, uuid, text) to service_role;
+
 commit;

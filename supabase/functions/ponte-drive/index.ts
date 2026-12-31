@@ -74,10 +74,9 @@ export async function tratar(req: Request): Promise<Response> {
     }
     // a foto já está no Drive: uma falha neste registro não pode fazer o aparelho enviar de novo
     try {
-      await rest("ponte_envios", {
+      await rest("rpc/ponte_registra", {
         method: "POST",
-        headers: { Prefer: "resolution=ignore-duplicates" },
-        body: JSON.stringify({ drive_id: j.id, foto: String(p.foto), diario: String(p.diario), uid: quem.uid }),
+        body: JSON.stringify({ p_drive: j.id, p_foto: String(p.foto), p_diario: String(p.diario), p_uid: quem.uid, p_pasta: String(j.pastaObra ?? "") }),
       });
     } catch (e) { console.error("registro do envio", (e as Error).message); }
     return resp({ ok: true, id: j.id, url: j.url, pasta: j.pasta }); // sem a pasta geral da obra
