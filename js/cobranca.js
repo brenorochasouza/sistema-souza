@@ -1096,7 +1096,7 @@
     if (Sis.rota().mod === 'cobranca') testar();
   });
   /* Os passos de configuração ficam aqui na tela: o sistema mostra só o próximo, com o botão que leva até lá. */
-  const FUNCAO = '1.3.0'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
+  const FUNCAO = '1.3.1'; // a mesma VERSAO de supabase/functions/cobranca/index.ts
   const CONFERINDO = '<p class="small muted">Conferindo a função, o certificado, o banco e a Sefin…</p>';
   const painelSb = (c) => { const r = /^https:\/\/([a-z0-9]+)\.supabase\./.exec((window.SOUZA_CONFIG || {}).supabaseUrl || ''); return r ? `https://supabase.com/dashboard/project/${r[1]}/${c}` : 'https://supabase.com/dashboard'; };
   let codigoFn = '';

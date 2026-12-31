@@ -26,7 +26,7 @@
 import forge from "npm:node-forge@1.4.5";
 import { SignedXml } from "npm:xml-crypto@6.1.2";
 
-const VERSAO = "1.3.0"; // o sistema compara com esta para avisar que há código novo
+const VERSAO = "1.3.1"; // o sistema compara com esta para avisar que há código novo
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
 
 /* ------------------------------------------------------------------ respostas */
@@ -266,6 +266,7 @@ function montarDps(d: Dps) {
       : `<end><CEP>${dig(s.obra.end!.cep)}</CEP>${tag("xLgr", texto(s.obra.end!.logradouro, 255))}${tag("nro", texto(s.obra.end!.numero || "S/N", 60))}${tag("xCpl", texto(s.obra.end!.complemento, 156))}${tag("xBairro", texto(s.obra.end!.bairro, 60))}</end>`}</obra>`
     : "";
   const v = leiaute(d.ambiente), v102 = v === "1.02";
+  const xDesc = `<xDescServ>${esc(desc)}</xDescServ>`;
   // 1.02: o indicador de destinatário sai do IBSCBS e vai para a raiz, depois do tomador (0 = o tomador é o destinatário)
   const ib = d.ibscbs && d.ibscbs.cst && d.ibscbs.cClassTrib
     ? `<IBSCBS>${tag("indFinal", d.ibscbs.indFinal || "0")}${tag("cIndOp", dig(d.ibscbs.cIndOp))}${v102 ? "" : "<indDest>0</indDest>"}<valores><trib><CST>${dig(d.ibscbs.cst)}</CST><cClassTrib>${dig(d.ibscbs.cClassTrib)}</cClassTrib></trib></valores></IBSCBS>`
@@ -280,7 +281,7 @@ function montarDps(d: Dps) {
     + xmlPessoa("toma", d.tomador)
     + (v102 ? "<indDest>0</indDest>" : "")
     + `<serv><locPrest><cLocPrestacao>${dig(s.cLocPrestacao || p.cMun)}</cLocPrestacao></locPrest>`
-    + `<cServ><cTribNac>${dig(s.cTribNac)}</cTribNac>${tag("cTribMun", dig(s.cTribMun))}<xDescServ>${esc(desc)}</xDescServ>${tag("cNBS", dig(s.cNBS))}</cServ>` // ordem do leiaute: cTribNac, cTribMun, xDescServ, cNBS
+    + `<cServ><cTribNac>${dig(s.cTribNac)}</cTribNac>${tag("cTribMun", dig(s.cTribMun))}${v102 ? tag("cNBS", dig(s.cNBS)) + xDesc : xDesc + tag("cNBS", dig(s.cNBS))}</cServ>` // a ordem mudou: no 1.02 a descrição vai no fim; no 1.01, antes da NBS
     + `${obra}${s.infCompl ? `<infoCompl>${tag("xInfComp", texto(s.infCompl, 2000, true))}</infoCompl>` : ""}</serv>`
     + `<valores><vServPrest><vServ>${dec2(d.valor)}</vServ></vServPrest>`
     + `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${d.issRetido ? 2 : 1}</tpRetISSQN>${d.issRetido && issNoSimples ? tag("pAliq", dec2(pIss)) : ""}</tribMun><totTrib>${totTrib}</totTrib></trib></valores>`
