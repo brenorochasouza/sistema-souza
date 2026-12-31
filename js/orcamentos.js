@@ -259,7 +259,10 @@
     const impostoValor = (t.tot + (tx.sobreBdi ? bdiValor : 0)) * tx.i;
     return { m, etapas, mat: t.mat, mdo: t.mdo, direto: t.tot, baseBdi: t.bb, isento: t.tot - t.bb, nIsentos, bdiValor, impostoValor, final: t.tot + bdiValor + impostoValor, nItens, nSub, nNeg };
   }
-  const totalFinal = (o) => (ehServ(o) ? calcServ(o).final : calcular(o).final);
+  /** Serviço: vale o preço fechado da proposta; sem preço nela, o calculado pelos custos. */
+  const totalServ = (o) => { const p = o.proposta, P = Sis.propostas; return p && (P.total(p) > 0 || P.mensal(p) > 0) ? P.total(p) : calcServ(o).final; };
+  const totalFinal = (o) => (ehServ(o) ? totalServ(o) : calcular(o).final);
+  const nomeServ = (o) => (o.proposta ? Sis.propostas.TIPOS[o.proposta.tipo].nome : o.servico.nomeModelo);
 
   /* ---------------- serviço técnico: modelos e cálculo ----------------
      Linha: total = quantidade x valor. Por m² usa a área, por dia os
@@ -286,7 +289,7 @@
     return r;
   }
   function novoServ(chave) {
-    const m = modelosServ()[chave] || MODELOS_SERV.fachada;
+    const m = modelosServ()[chave] || (chave ? MODELOS_SERV.fachada : { nome: 'Serviço', linhas: [] });
     return { modelo: chave, nomeModelo: m.nome, area: null, dias: null, imposto: vazio(m.imposto) ? 15 : Number(m.imposto),
       linhas: (m.linhas || []).map((l) => ({ id: rid(), desc: l.desc || '', forma: FORMA[l.forma] ? l.forma : 'fixo', valor: vazio(l.valor) ? null : Number(l.valor), qtd: null })) };
   }
@@ -294,6 +297,7 @@
     const s = o.servico = Object.assign({ modelo: '', nomeModelo: 'Serviço técnico', area: null, dias: null, imposto: 15, linhas: [] }, o.servico || {});
     s.linhas = Array.isArray(s.linhas) ? s.linhas : [];
     s.linhas.forEach((l) => { l.id = l.id || rid(); l.forma = FORMA[l.forma] ? l.forma : 'fixo'; });
+    if (o.proposta) { Sis.propostas.normalizar(o.proposta); if (!Sis.propostas.TIPOS[o.proposta.tipo]) o.proposta.tipo = 'livre'; }
   }
   /** Área e quantidades sem casas decimais sobrando: 2.500, 12,5. */
   const fa = (n) => (vazio(n) ? '' : Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 2 }));
@@ -524,13 +528,13 @@
     </a>`;
   }
   function cardServ(o) {
-    const c = calcServ(o), s = o.servico, st = ST[o.status];
+    const s = o.servico, st = ST[o.status], mes = o.proposta ? Sis.propostas.mensal(o.proposta) : 0;
     return `<a class="o-card" href="#/orcamentos/${esc(o.id)}">
       <div class="o-card-top"><span class="o-cod">Nº ${esc(o.codigo || 's/n')}</span><span class="chip ${st.c}">${st.n}</span></div>
       <b class="o-card-tit">${esc(o.titulo || 'Orçamento sem título')}</b>
       <span class="o-card-cli">${esc(clientes.nome(o.clienteId) || 'Sem cliente')}</span>
-      <div class="o-card-pe"><div><small>Preço final</small><b class="n">${brl(c.final)}</b></div>
-        <div class="dir"><small>${dataBR(o.data)}</small><small>${esc(s.nomeModelo)}${nn(s.area) ? ` · ${fa(s.area)} m²` : ''}</small></div></div>
+      <div class="o-card-pe"><div><small>${o.proposta ? 'Proposta' : 'Preço final'}</small><b class="n">${brl(totalServ(o))}</b></div>
+        <div class="dir"><small>${dataBR(o.data)}</small><small>${esc(nomeServ(o))}${mes ? ` · + ${brl(mes)} por mês` : nn(s.area) ? ` · ${fa(s.area)} m²` : ''}</small></div></div>
     </a>`;
   }
   function renderLista(el) {
@@ -545,8 +549,8 @@
     const vis = todos.filter((o) => (est.filtro === 'todos' || o.status === est.filtro)
       && (!t || norm([o.titulo, o.codigo, clientes.nome(o.clienteId)].join(' ')).includes(t)));
     const filtros = [['todos', 'Todos', todos.length]].concat(STATUS.map(([k, n]) => [k, n, contar(k).length]));
-    el.innerHTML = `<div class="pagehead"><div><h1>Orçamentos</h1><p>Obras por etapas, itens e subitens, e serviços técnicos</p></div>
-        <div class="actions"><button class="btn" data-a="orc-importar">${icone('enviar')}Importar planilha</button><button class="btn primary" data-a="orc-novo">${icone('mais')}Novo orçamento</button></div></div>
+    el.innerHTML = `<div class="pagehead"><div><h1>Orçamentos</h1><p>Planilha para obras e proposta pronta para os outros serviços</p></div>
+        <div class="actions"><button class="btn" data-a="pr-config">Apresentação e referências</button><button class="btn" data-a="orc-importar">${icone('enviar')}Importar planilha</button><button class="btn primary" data-a="orc-novo">${icone('mais')}Novo orçamento</button></div></div>
       ${avisoTabela()}
       <div class="o-painel">
         <div><span>Em elaboração</span><b>${contar('elaboracao').length}</b><small class="n">${brl(soma(contar('elaboracao')))}</small></div>
@@ -611,14 +615,15 @@
     const ms = modelosServ();
     let sel;
     ui.abrirModal({
-      titulo: 'Novo orçamento', sub: 'Obra: você completa as etapas, os itens e os subitens na planilha. Serviço técnico: os custos já vêm do modelo.',
+      titulo: 'Novo orçamento', sub: 'Obra usa a planilha. Os outros serviços já vêm com a proposta no padrão da Souza.',
       corpo: `<div class="o-inicio o-tipo">
           <label class="o-op"><input type="radio" name="tipoOrc" value="obra" checked><span><b>Obra</b><small>Planilha por etapas, itens e subitens</small></span></label>
-          <label class="o-op"><input type="radio" name="tipoOrc" value="servico"><span><b>Serviço técnico</b><small>Inspeção de fachadas e outros: custos e preço final</small></span></label>
+          <label class="o-op"><input type="radio" name="tipoOrc" value="servico"><span><b>Serviço</b><small>Inspeção, laudo, projeto, consultoria ou fiscalização: proposta pronta</small></span></label>
         </div>
         <div class="grid2">
         ${campoNumero(pre.codigo || '')}
-        <label class="f" data-serv hidden><span>Serviço</span><select class="inp" name="modeloServ">${Object.entries(ms).map(([k, m]) => `<option value="${esc(k)}">${esc(m.nome)}</option>`).join('')}</select></label>
+        <label class="f" data-serv hidden><span>Tipo de serviço</span><select class="inp" name="tipoProp">${Object.entries(Sis.propostas.TIPOS).map(([k, m]) => `<option value="${esc(k)}">${esc(m.nome)}</option>`).join('')}</select></label>
+        <label class="f" data-serv hidden><span>Cálculo dos custos (interno)</span><select class="inp" name="modeloServ"><option value="">Sem custos agora</option>${Object.entries(ms).map(([k, m]) => `<option value="${esc(k)}">${esc(m.nome)}</option>`).join('')}</select></label>
         <label class="f" data-obra><span>Modalidade</span><select class="inp" name="modalidade">${MODALIDADES.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
         <label class="f req span2"><span>Obra ou serviço</span><input class="inp" name="titulo" value="${esc(pre.titulo || '')}" placeholder="Ex.: Impermeabilização da cobertura"></label>
         <div class="span2" id="orc-n-cli"></div>
@@ -655,6 +660,8 @@
           imp();
         }));
         $$('[name=base]', m).forEach((r) => r.addEventListener('change', () => { $('[name=origem]', m).hidden = $('[name=base]:checked', m).value !== 'copia'; }));
+        const tp = $('[name=tipoProp]', m), custos = () => { const k = Sis.propostas.TIPOS[tp.value].custos; $('[name=modeloServ]', m).value = k || ''; };
+        tp.value = pre.tipoProp || 'ip'; custos(); tp.addEventListener('change', custos);
         if (pre.tecnico) { const t = $('[name=tipoOrc][value=servico]', m); t.checked = true; t.dispatchEvent(new Event('change')); }
       },
       botoes: [{ rot: 'Cancelar' }, {
@@ -664,7 +671,7 @@
           if (!titulo) { $('[name=titulo]', m.el).classList.add('erro'); $('[name=titulo]', m.el).focus(); return; }
           const erro = sel.validar(); if (erro) { ui.toast(erro); return; }
           if ($('[name=tipoOrc]:checked', m.el).value === 'servico') {
-            const id = criarOrc({ codigo, titulo, clienteId: sel.valor().clienteId, servicoId: $('[name=servicoId]', m.el).value, tipoOrc: 'servico', servico: novoServ($('[name=modeloServ]', m.el).value), bdi: 0, imposto: 0, etapas: [], observacoes: '' });
+            const id = criarOrc({ codigo, titulo, clienteId: sel.valor().clienteId, servicoId: $('[name=servicoId]', m.el).value, tipoOrc: 'servico', servico: novoServ($('[name=modeloServ]', m.el).value), proposta: Sis.propostas.nova($('[name=tipoProp]', m.el).value), bdi: 0, imposto: 0, etapas: [], observacoes: '' });
             m.fechar();
             location.hash = `#/orcamentos/${id}`;
             return;
@@ -704,11 +711,16 @@
     _tot.set(r.id, { ver: r.atualizado_em, total });
     return total;
   }
+  /** Mensalidade, prazo e formas de pagamento da proposta (sugestão para Clientes e Contratos). */
+  function daProposta(d) {
+    const p = d.tipoOrc === 'servico' && d.proposta ? Sis.propostas.normalizar(copia(d.proposta)) : null;
+    return p ? { mensal: Sis.propostas.mensal(p), prazo: p.prazo || '', pagamentos: Sis.propostas.pagamentos(p) } : { mensal: 0, prazo: '', pagamentos: [] };
+  }
   /** Resumo de um orçamento para os cartões de Clientes e a ficha do cliente. */
   function resumo(id) {
     const r = registro(id); if (!r) return null;
     const d = r.dados, st = ST[d.status] ? d.status : 'elaboracao';
-    return { id, codigo: d.codigo || '', titulo: d.titulo || 'Sem título', status: st, rot: ST[st].n, cls: ST[st].c, total: totalDe(r), data: d.data || '', clienteId: d.clienteId || '', servicoId: d.servicoId || '', tecnico: d.tipoOrc === 'servico', em: d.atualizadoEm || d.criadoEm || '' };
+    return { id, codigo: d.codigo || '', titulo: d.titulo || 'Sem título', status: st, rot: ST[st].n, cls: ST[st].c, total: totalDe(r), data: d.data || '', clienteId: d.clienteId || '', servicoId: d.servicoId || '', tecnico: d.tipoOrc === 'servico', ...daProposta(d), em: d.atualizadoEm || d.criadoEm || '' };
   }
   const recentes = (l) => l.map((x) => resumo(x.id)).filter(Boolean).sort((a, b) => String(b.em).localeCompare(String(a.em)));
   /** Orçamentos ligados a um serviço, o mais recente primeiro. */
@@ -726,11 +738,11 @@
   /** Orçamento novo para um serviço da carteira, já com cliente, número e nome. */
   function criarPara(sid) {
     const s = Sis.comercial && Sis.comercial.servico(sid); if (!s) return;
-    const sig = Sis.contratos ? Sis.contratos.sigla(s.tipo) : '', num = clientes.numero(s.clienteId);
+    const nat = s.natureza, tp = nat === 'obra' ? '' : Sis.propostas.tipoDe(s.tipo) || (nat === 'servico' ? 'livre' : ''), sig = (tp && Sis.propostas.TIPOS[tp].sigla) || (Sis.contratos ? Sis.contratos.sigla(s.tipo) : ''), num = clientes.numero(s.clienteId);
     const usados = new Set(store.lista(T, 'orcamento').map((r) => norm(r.dados.codigo || '')));
     let codigo = num ? `SE${num}${sig ? '.' + sig : ''}` : '';
     if (codigo && usados.has(norm(codigo))) { let k = 2; while (usados.has(norm(`${codigo}-${k}`))) k++; codigo = `${codigo}-${k}`; }
-    novoOrcamento({ servicoId: sid, clienteId: s.clienteId, codigo, titulo: `${s.tipo || 'Serviço'}${clientes.nome(s.clienteId) ? ' - ' + clientes.nome(s.clienteId) : ''}`, tecnico: /inspe|laudo|spda|vistoria|avcb/i.test(s.tipo || '') });
+    novoOrcamento({ servicoId: sid, clienteId: s.clienteId, codigo, titulo: `${s.tipo || 'Serviço'}${clientes.nome(s.clienteId) ? ' - ' + clientes.nome(s.clienteId) : ''}`, tecnico: !!tp, tipoProp: tp });
   }
   /** O orçamento aberto mudou de situação: o serviço da carteira acompanha. */
   function avisarCarteira() {
@@ -781,8 +793,9 @@
     const st = ST[o.status], cli = clientes.nome(o.clienteId);
     if (ehServ(o)) {
       return `<div class="ob-topo o-topo"><a class="btn icon" href="#/orcamentos" aria-label="Voltar para orçamentos">${icone('esq')}</a>
-      <div class="tit"><b>${esc(o.titulo || 'Orçamento sem título')}</b><span>Nº ${esc(o.codigo || 's/n')} · ${esc(cli || 'Sem cliente')} · ${esc(o.servico.nomeModelo)}</span></div>
+      <div class="tit"><b>${esc(o.titulo || 'Orçamento sem título')}</b><span>Nº ${esc(o.codigo || 's/n')} · ${esc(cli || 'Sem cliente')} · ${esc(nomeServ(o))}</span></div>
       <div class="actions"><span class="o-salvo ${est.salvo}" id="orc-salvo">${est.salvo === 'ok' ? 'Salvo' : 'Salvando…'}</span><button class="chip ${st.c} o-st" data-a="orc-status" aria-label="Situação do orçamento">${st.n}${icone('baixo')}</button>
+        ${o.proposta ? `<button class="btn primary" data-a="pr-pdf">${icone('imprimir')}<span>Gerar PDF</span></button>` : ''}
         <button class="btn icon" data-a="orc-mais" aria-label="Mais opções">${icone('pontos')}</button></div></div>`;
     }
     return `<div class="ob-topo o-topo"><a class="btn icon" href="#/orcamentos" aria-label="Voltar para orçamentos">${icone('esq')}</a>
@@ -814,7 +827,7 @@
   function renderOrc(el, id, aba) {
     const o = abrirOrc(id);
     if (!o) { el.innerHTML = '<div class="card"><div class="empty"><b>Orçamento não encontrado</b><a href="#/orcamentos">Ver todos os orçamentos</a></div></div>'; return; }
-    if (ehServ(o)) { renderServ(el, o); return; }
+    if (ehServ(o)) { if (aba === 'custos') renderServ(el, o); else renderProposta(el, o); return; }
     est.cel = celular();
     const c = calcular(o);
     trocarHTML(el, `<div class="o-ed" data-aba="${aba}">
@@ -1842,7 +1855,8 @@
     location.hash = '#/orcamentos';
   }
   A['orc-mais'] = (el) => popover(el, ehServ(est.orc) ? [
-    { rot: 'Salvar como modelo', ic: 'lista', acao: salvarModeloServ },
+    { rot: 'Salvar custos como modelo', ic: 'lista', acao: salvarModeloServ },
+    { rot: 'Apresentação e referências', ic: 'dados', acao: () => A['pr-config']() },
     { rot: 'Duplicar orçamento', ic: 'copiar', acao: duplicarOrc },
     '-',
     { rot: 'Excluir orçamento', ic: 'lixo', perigo: true, acao: excluirOrc },
@@ -2576,11 +2590,25 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
       <div class="sv-pe fim"><span>Preço final</span><b class="n" data-fin>${brl(c.final)}</b></div>`;
     return `${cab}${ls || '<p class="small muted sv-vazio">Nenhuma linha de custo.</p>'}${pe}`;
   }
+  const abasServ = (o, aba) => `<nav class="ob-abas">${[['', 'Proposta', 'dados'], ['custos', 'Custos (interno)', 'planilha']].map(([k, n, ic]) => `<a href="#/orcamentos/${esc(o.id)}${k ? '/' + k : ''}" class="${k === aba ? 'ativo' : ''}">${icone(ic)}${n}</a>`).join('')}</nav>`;
+  const ponte = {
+    orc: () => est.orc, salvar: salvarDepois, topo: () => pintarTopo(), empresa: () => config().empresa, lerNumero, cru,
+    calculado: () => calcServ(est.orc).final, status: (k) => mudarStatus(k), arquivo: () => nomeArquivo(est.orc),
+    cliente: () => { const x = $('#sv-cli'); if (x) Sis.seletorCliente(x, { clienteId: est.orc.clienteId, rotulo: 'Cliente', aoMudar: (id) => { est.orc.clienteId = id; salvarDepois(); pintarTopo(); Sis.propostas.contas(); Sis.propostas.previa(); } }); },
+  };
+  function renderProposta(el, o) {
+    trocarHTML(el, `<div class="o-sv">${htmlTopo(o)}${avisoTabela()}${htmlLigado(o)}${abasServ(o, '')}<div id="pr-raiz"></div></div>`);
+    Sis.propostas.editor($('#pr-raiz', el), ponte);
+    ponte.cliente();
+    ligarServ($('.o-sv', el));
+  }
+  A['pr-pdf'] = () => { salvarAgora(); Sis.propostas.imprimir(); };
   function renderServ(el, o) {
     const s = o.servico, c = calcServ(o);
     trocarHTML(el, `<div class="o-sv">
       ${htmlTopo(o)}
-      ${avisoTabela()}${htmlLigado(o)}
+      ${avisoTabela()}${htmlLigado(o)}${abasServ(o, 'custos')}
+      ${o.proposta && Math.abs(totalServ(o) - c.final) > 0.005 ? `<p class="small muted">Preço na proposta: <b>${brl(totalServ(o))}</b>. O cálculo abaixo é interno e não muda a proposta sozinho.</p>` : ''}
       <div class="o-kpis sv-kpis" id="sv-kpis">${kpisServ(o, c)}</div>
       <section class="card"><div class="hd"><div><h3>Dados do serviço</h3><p>${esc(s.nomeModelo)}</p></div></div><div class="bd"><div class="sv-dados">
         <label class="f"><span>Área de fachada (m²)</span><input class="inp money n" data-sf="area" inputmode="decimal" value="${esc(cru(s.area))}" placeholder="0"></label>
@@ -2725,7 +2753,7 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
     id: 'orcamentos', nome: 'Orçamentos', desc: 'Planilhas por etapas e itens', icone: 'orcamento', sistema: true,
     render(el, partes) {
       if (est.sujo) salvarAgora();
-      if (partes[0]) renderOrc(el, partes[0], ABAS.some((a) => a[0] === partes[1]) ? partes[1] : 'planilha');
+      if (partes[0]) renderOrc(el, partes[0], partes[1] === 'custos' || ABAS.some((a) => a[0] === partes[1]) ? partes[1] : 'planilha');
       else renderLista(el);
     },
     buscar(t) {
