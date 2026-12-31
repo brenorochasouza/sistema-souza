@@ -2516,6 +2516,7 @@ td.op-ex>.op-bar{display:inline-block;vertical-align:middle;width:calc(100% - 54
 .cb-aviso .bd{display:flex;gap:10px;align-items:center}
 .cb-aviso .ic{width:20px;height:20px;color:var(--brand-700);flex:none}
 .cb-pes{border:1px solid var(--line);border-radius:var(--r);padding:10px 14px 4px;margin:12px 0 0}
+.cb-pes .cb-obra-falta{color:var(--danger,#b42318);font-weight:600}
 .cb-pes legend{font-size:12.5px;font-weight:600;color:var(--muted);padding:0 6px}
 .cb-cid{display:flex;gap:6px}
 .cb-cid [name=uf]{width:56px;flex:none;text-transform:uppercase}
