@@ -1,15 +1,15 @@
 /* Guarda uma cópia do sistema no aparelho para abrir rápido e sem internet.
    Os arquivos têm a versão no endereço (?v=): nunca mudam, então abrem direto da cópia.
    Só a página vai à internet, para saber se saiu versão nova. */
-const CACHE = 'souza-1.4.72';
+const CACHE = 'souza-1.4.73';
 const LIBS = 'souza-libs'; // bibliotecas grandes (PDF, certificado): não mudam entre as versões
 const ARQUIVOS = [
   './', 'index.html', 'manifest.webmanifest',
-  'css/estilo.css?v=1.4.72',
-  'js/config.js?v=1.4.72', 'js/nucleo.js?v=1.4.72', 'js/inicio.js?v=1.4.72', 'js/agenda.js?v=1.4.72',
-  'js/clientes.js?v=1.4.72', 'js/propostas.js?v=1.4.72', 'js/orcamentos.js?v=1.4.72', 'js/renovacoes.js?v=1.4.72', 'js/obras.js?v=1.4.72', 'js/rdo-relatorio.js?v=1.4.72', 'js/obra-painel.js?v=1.4.72', 'js/rdo-dados.js?v=1.4.72', 'js/rdo.js?v=1.4.72', 'js/area-cliente.js?v=1.4.72', 'js/area-obra.js?v=1.4.72', 'js/fiscal-base.js?v=1.4.72', 'js/fiscalizacao.js?v=1.4.72', 'js/fiscal-portal.js?v=1.4.72', 'js/assinatura.js?v=1.4.72', 'js/cobranca.js?v=1.4.72', 'js/contratos-modelos.js?v=1.4.72', 'js/contratos.js?v=1.4.72', 'js/ligacoes.js?v=1.4.72', 'js/ficha.js?v=1.4.72', 'js/acessos.js?v=1.4.72', 'js/configuracoes.js?v=1.4.72', 'js/verificador.js?v=1.4.72', 'js/busca.js?v=1.4.72',
-  'rdo/', 'rdo/app.js?v=1.4.72', 'rdo/manifest.webmanifest', 'clientesobras/portal.js?v=1.4.72',
-  'img/logo.png?v=1.4.72', 'img/nfse.png?v=1.4.72', 'img/favicon.png', 'img/icone-192.png', 'img/icone-512.png', 'img/apple-touch-icon.png',
+  'css/estilo.css?v=1.4.73',
+  'js/config.js?v=1.4.73', 'js/nucleo.js?v=1.4.73', 'js/inicio.js?v=1.4.73', 'js/agenda.js?v=1.4.73',
+  'js/clientes.js?v=1.4.73', 'js/propostas.js?v=1.4.73', 'js/orcamentos.js?v=1.4.73', 'js/renovacoes.js?v=1.4.73', 'js/obras.js?v=1.4.73', 'js/rdo-relatorio.js?v=1.4.73', 'js/obra-painel.js?v=1.4.73', 'js/rdo-dados.js?v=1.4.73', 'js/rdo.js?v=1.4.73', 'js/area-cliente.js?v=1.4.73', 'js/area-obra.js?v=1.4.73', 'js/fiscal-base.js?v=1.4.73', 'js/fiscalizacao.js?v=1.4.73', 'js/fiscal-portal.js?v=1.4.73', 'js/assinatura.js?v=1.4.73', 'js/cobranca.js?v=1.4.73', 'js/contratos-modelos.js?v=1.4.73', 'js/contratos.js?v=1.4.73', 'js/contrato-pdf.js?v=1.4.73', 'js/contrato-assinar.js?v=1.4.73', 'js/ligacoes.js?v=1.4.73', 'js/ficha.js?v=1.4.73', 'js/acessos.js?v=1.4.73', 'js/configuracoes.js?v=1.4.73', 'js/verificador.js?v=1.4.73', 'js/busca.js?v=1.4.73',
+  'rdo/', 'rdo/app.js?v=1.4.73', 'rdo/manifest.webmanifest', 'clientesobras/portal.js?v=1.4.73',
+  'img/logo.png?v=1.4.73', 'img/nfse.png?v=1.4.73', 'img/favicon.png', 'img/icone-192.png', 'img/icone-512.png', 'img/apple-touch-icon.png',
   'fonts/instrument-sans-latin-400-normal.woff2', 'fonts/instrument-sans-latin-500-normal.woff2', 'fonts/instrument-sans-latin-600-normal.woff2',
   'fonts/barlow-latin-400-normal.woff2', 'fonts/barlow-latin-600-normal.woff2', 'fonts/barlow-latin-700-normal.woff2',
   'fonts/instrument-sans-latin-ext-400-normal.woff2', 'fonts/instrument-sans-latin-ext-500-normal.woff2', 'fonts/instrument-sans-latin-ext-600-normal.woff2',
@@ -47,7 +47,7 @@ self.addEventListener('fetch', (e) => {
   // páginas e o resto: internet primeiro, com a cópia de reserva
   const daRede = fetch(req).then((res) => { if (res.ok) guardar(CACHE, req, res); return res; });
   // o portal antigo (clientesobras) e a entrada do Diário (/rdo) nunca caem na tela do sistema
-  const pagina = req.mode !== 'navigate' || caminho.includes('/clientesobras') || caminho.includes('/verificar') ? null : /\/rdo(\/|$)/.test(caminho) ? 'rdo/' : 'index.html';
+  const pagina = req.mode !== 'navigate' || caminho.includes('/clientesobras') || caminho.includes('/verificar') || caminho.includes('/assinar') ? null : /\/rdo(\/|$)/.test(caminho) ? 'rdo/' : 'index.html';
   const doCache = () => caches.match(req).then((r) => r || (pagina ? caches.match(pagina) : undefined));
   e.respondWith(new Promise((resolve) => {
     let feito = false;
