@@ -266,7 +266,7 @@
     el.innerHTML = `<div class="pagehead"><div><h1>Diário de obra</h1><p>${master ? `${todas.filter((o) => o.situacao !== 'concluida').length} em andamento` : `${esc(eu.nome || '')}${eu.funcao ? ' · ' + esc(eu.funcao) : ''}`}</p></div>
       <div class="actions">${master ? `<a class="btn" href="${rotaAcessos()}">${icone('chave')}Acessos</a><a class="btn" href="#/rdo/config">${icone('config')}Configurações</a><button class="btn primary" data-a="rdo-nova-obra">${icone('mais')}Nova obra</button>` : `<a class="btn" href="#/rdo/conta">${icone('config')}Minha conta</a>`}</div></div>
       ${syncHTML()}
-      ${faltaCfg ? `<a class="r-aviso" href="${!window.PORTAL_SESSAO && cfg.ponte.url ? '#/configuracoes' : '#/rdo/config'}">${icone('info')}<span>${[!cfg.ponte.url && 'Configure a ponte do Google Drive para guardar as fotos em alta qualidade', !cfg.assinatura && 'envie a imagem da sua assinatura'].filter(Boolean).join(' e ')}.</span></a>` : ''}
+      ${faltaCfg ? `<a class="r-aviso" href="${!window.PORTAL_SESSAO && cfg.ponte.url ? '#/configuracoes/empresa' : '#/rdo/config'}">${icone('info')}<span>${[!cfg.ponte.url && 'Configure a ponte do Google Drive para guardar as fotos em alta qualidade', !cfg.assinatura && 'envie a imagem da sua assinatura'].filter(Boolean).join(' e ')}.</span></a>` : ''}
       ${ehEng() && !eu.assinatura ? `<a class="r-aviso" href="#/rdo/conta">${icone('info')}<span>Envie a imagem da sua assinatura em Minha conta. Ela sai nos diários que você enviar para aprovação.</span></a>` : ''}
       ${htmlFila()}
       <div class="seg r-filtro"><button class="${est.filtro !== 'concluida' ? 'on' : ''}" data-a="rdo-filtro" data-f="andamento">Em andamento</button><button class="${est.filtro === 'concluida' ? 'on' : ''}" data-a="rdo-filtro" data-f="concluida">Concluídas</button></div>
@@ -474,7 +474,7 @@
     const r = B.store.get('diarios', id);
     if (!r) return null;
     const fresco = Object.assign({ id: r.id, obraId: r.grupo }, copia(r.dados));
-    if (est.dId !== id) { salvarAgora(); est.dId = id; est.d = fresco; est.servFoto = null; apoiarDiario(); }
+    if (est.dId !== id) { salvarAgora(); est.dId = id; est.d = fresco; est.servFoto = null; est.titFoto = ''; apoiarDiario(); }
     else if (!est.sujo) { est.d = fresco; apoiarDiario(); }
     else {
       const rem = new Map((fresco.fotos || []).map((f) => [f.id, f]));
@@ -592,10 +592,11 @@
       </div></section>
 
       <section class="card"><div class="hd"><h3>Fotos <span class="r-cont">${d.fotos.length}</span></h3>${d.drivePasta ? `<a class="link" href="${esc(d.drivePasta)}" target="_blank" rel="noopener">Ver em alta qualidade</a>` : ''}</div><div class="bd">
-        ${temServ ? `<label class="f"><span>Serviço das próximas fotos</span><select class="inp" id="rdo-serv-foto">${opcoesServ(o, est.servFoto, 'Geral da obra')}</select></label>` : ''}
+        <div class="r-fpx">${temServ ? `<label class="f"><span>O que as próximas fotos mostram</span><select class="inp" id="rdo-serv-foto">${opcoesServ(o, est.servFoto, OUTRO_ASSUNTO)}</select></label>` : ''}
+          <div data-q="tit-foto" ${temServ && est.servFoto ? 'hidden' : ''}>${campoTitulo(o, est.titFoto || '', { id: 'rdo-tit-foto', rot: temServ ? 'Escreva o assunto' : 'O que as próximas fotos mostram' })}</div></div>
         <div class="actions r-foto-bt"><label class="btn primary">${icone('camera')}Tirar foto<input type="file" accept="image/*" capture="environment" data-fotos hidden></label>
           <label class="btn">${icone('galeria')}Da galeria<input type="file" accept="image/*" multiple data-fotos hidden></label></div>
-        ${d.fotos.length ? `<div class="r-fts">${d.fotos.map((f) => { const s = R.servicos(o).find((x) => x.id === f.servicoId); const pd = B.fotos.pendente(f); return `<button type="button" class="r-ft" data-a="rdo-foto" data-id="${esc(f.id)}"><img src="${esc(B.fotos.src(f))}" alt="" loading="lazy">${pd ? `<i class="r-ft-p" title="${pd.print ? 'Enviando' : 'Aguardando o Drive'}">${icone('nuvemPend')}</i>` : ''}<span>${esc(f.legenda || R.rotServ(s))}</span></button>`; }).join('')}</div>` : ''}
+        ${htmlGruposFotos(o, d)}
       </div></section>
 
       <section class="card"><div class="hd"><h3>Observações</h3></div><div class="bd"><textarea class="inp" rows="3" data-d="obs" placeholder="Visitas, orientações, pendências do dia">${esc(d.obs || '')}</textarea></div></section>
@@ -605,6 +606,53 @@
     </div>`;
     pintarSync();
   }
+  /* fotos do diário: agrupadas pelo assunto (o serviço ou o texto escrito), com um toque para mudar o grupo inteiro */
+  const OUTRO_ASSUNTO = 'Outro assunto (escrever)';
+  /** Assuntos já escritos nas fotos desta obra, do mais recente para o mais antigo. */
+  function assuntosUsados(o, max = 6) {
+    const vistos = new Map();
+    diariosDe(o.id).reverse().forEach((x) => (x.fotos || []).forEach((f) => { const t = String(f.legenda || '').trim(); if (!f.servicoId && t && t.length <= 60 && !vistos.has(norm(t))) vistos.set(norm(t), t); }));
+    return [...vistos.values()].slice(0, max);
+  }
+  function campoTitulo(o, valor, { id = '', rot = 'Escreva o assunto', dica = 'Ex.: Limpeza e organização do canteiro' } = {}) {
+    const us = assuntosUsados(o);
+    return `<label class="f"><span>${rot}</span><input class="inp" ${id ? `id="${id}"` : ''} data-tit-foto maxlength="120" autocapitalize="sentences" enterkeyhint="done" value="${esc(valor)}" placeholder="${esc(dica)}"></label>
+      ${us.length ? `<div class="r-ass">${us.map((t) => `<button type="button" data-a="rdo-assunto" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}`;
+  }
+  A['rdo-assunto'] = (b) => {
+    const inp = $('[data-tit-foto]', b.closest('.r-ass').parentElement); if (!inp) return;
+    inp.value = b.dataset.v;
+    if (inp.id === 'rdo-tit-foto') est.titFoto = inp.value;
+  };
+  const chaveFoto = (f) => `${f.servicoId || ''}|${String(f.legenda || '').trim()}`;
+  function htmlGruposFotos(o, d) {
+    if (!d.fotos.length) return '';
+    const serv = R.servicos(o), gs = new Map();
+    d.fotos.forEach((f) => { const k = chaveFoto(f); if (!gs.has(k)) gs.set(k, []); gs.get(k).push(f); });
+    return [...gs.values()].map((fs) => {
+      const f0 = fs[0], s = serv.find((x) => x.id === f0.servicoId), leg = String(f0.legenda || '').trim(), vazio = !s && !leg;
+      return `<div class="r-fg"><button type="button" class="r-fg-t${vazio ? ' vazio' : ''}" data-a="rdo-foto-grupo" data-id="${esc(f0.id)}">
+          <span><b>${esc(leg || (s ? R.rotServ(s) : 'Escreva o que estas fotos mostram'))}</b><small>${leg && s ? esc(R.rotServ(s)) + ' · ' : ''}${fs.length} ${fs.length === 1 ? 'foto' : 'fotos'}${vazio ? ' · no relatório sai "Geral da obra"' : ''}</small></span><i>${icone('editar')}Mudar</i></button>
+        <div class="r-fts">${fs.map((f) => { const pd = B.fotos.pendente(f); return `<button type="button" class="r-ft" data-a="rdo-foto" data-id="${esc(f.id)}" aria-label="Abrir a foto"><img src="${esc(B.fotos.src(f))}" alt="" loading="lazy">${pd ? `<i class="r-ft-p" title="${pd.print ? 'Enviando' : 'Aguardando o Drive'}">${icone('nuvemPend')}</i>` : ''}</button>`; }).join('')}</div></div>`;
+    }).join('');
+  }
+  /** Muda o assunto de todas as fotos do grupo de uma vez. */
+  A['rdo-foto-grupo'] = (b) => {
+    const ctx = contexto(); if (!ctx || !editavel(ctx.d)) return;
+    const { o, d } = ctx, f0 = d.fotos.find((x) => x.id === b.dataset.id); if (!f0) return;
+    const ids = new Set(d.fotos.filter((x) => chaveFoto(x) === chaveFoto(f0)).map((x) => x.id)), temServ = R.servicos(o).length > 0;
+    ui.abrirModal({
+      titulo: ids.size === 1 ? 'O que esta foto mostra' : `O que estas ${ids.size} fotos mostram`,
+      corpo: `${temServ ? `<label class="f"><span>Serviço</span><select class="inp" name="serv">${opcoesServ(o, f0.servicoId, OUTRO_ASSUNTO)}</select></label>` : ''}
+        <div>${campoTitulo(o, f0.legenda || '', { rot: 'Texto que sai embaixo da foto', dica: 'Vazio: usa o nome do serviço' })}</div>`,
+      botoes: [{ rot: 'Cancelar' }, { rot: 'Salvar', classe: 'primary', acao: (m) => {
+        const sv = $('[name=serv]', m.el), leg = $('[data-tit-foto]', m.el).value.trim();
+        // est.d pode ter sido trocado por uma mudança de outro aparelho: procura as fotos de novo
+        est.d.fotos.forEach((x) => { if (ids.has(x.id)) { if (sv) x.servicoId = sv.value; x.legenda = leg; } });
+        est.sujo = true; salvarAgora(); m.fechar(); repintar();
+      } }],
+    });
+  };
   const stepper = (tipo, id, nome, v) => `<div class="r-st"><span>${esc(nome)}</span><div><button type="button" class="btn icon" data-a="rdo-menos" data-t="${tipo}" data-id="${esc(id)}" aria-label="Menos">−</button><b data-q="${tipo}:${esc(id)}">${Number(v) || 0}</b><button type="button" class="btn icon" data-a="rdo-mais" data-t="${tipo}" data-id="${esc(id)}" aria-label="Mais">+</button></div></div>`;
 
   /* edição do diário */
@@ -619,6 +667,7 @@
     const t = ev.target;
     if (!t.closest || !t.closest('.r-ed') || !est.d) return;
     const d = est.d;
+    if (t.id === 'rdo-tit-foto') { est.titFoto = t.value; return; }
     if (t.dataset.d) {
       let v = t.value;
       if (t.dataset.d === 'numero') v = parseInt(v, 10) || '';
@@ -660,7 +709,11 @@
       if (x) { x[t.dataset.ocK] = t.value; salvarJa(); if (t.dataset.ocK === 'impacto') repintar(); }
       return;
     }
-    if (t.id === 'rdo-serv-foto') { est.servFoto = t.value; return; }
+    if (t.id === 'rdo-serv-foto') {
+      est.servFoto = t.value;
+      const bx = $('[data-q=tit-foto]'); if (bx) { bx.hidden = !!t.value; if (!t.value) { const i = $('input', bx); if (i) i.focus(); } }
+      return;
+    }
     if (t.matches('[data-fotos]') && t.files && t.files.length) {
       const arqs = Array.from(t.files); t.value = '';
       await adicionarFotos(arqs);
@@ -709,6 +762,7 @@
     const ctx = contexto(); if (!ctx) return;
     const { o, d } = ctx;
     const serv = $('#rdo-serv-foto') ? $('#rdo-serv-foto').value : '';
+    const leg = serv ? '' : String(est.titFoto || '').trim();
     let n = 0;
     ui.toast(arqs.length > 1 ? `Preparando ${arqs.length} fotos…` : 'Preparando a foto…');
     for (const arq of arqs) {
@@ -716,7 +770,7 @@
         const red = await reduzir(arq, 1280, 'image/jpeg', 0.72);
         const id = uid();
         const path = `${o.id}/${d.id}/${id}.jpg`;
-        d.fotos.push({ id, servicoId: serv, legenda: '', path, w: red.w, h: red.h, drive: null, em: new Date().toISOString() });
+        d.fotos.push({ id, servicoId: serv, legenda: leg, path, w: red.w, h: red.h, drive: null, em: new Date().toISOString() });
         est.sujo = true; salvarAgora();
         await B.fotos.adicionar({ id, obraId: o.id, diarioId: d.id, path, print: red.blob, original: arq, tipo: arq.type });
         n++;
@@ -763,8 +817,8 @@
     ui.abrirModal({
       titulo: 'Foto', largo: true,
       corpo: `<div class="r-ft-g"><img src="${esc(B.fotos.src(f))}" alt="" data-foto="${esc(f.id)}"></div>
-        <div class="grid2"><label class="f"><span>Serviço</span><select class="inp" name="serv">${opcoesServ(o, f.servicoId, 'Geral da obra')}</select></label>
-        <label class="f"><span>Legenda</span><input class="inp" name="leg" value="${esc(f.legenda || '')}" placeholder="Vazio: usa o nome do serviço"></label></div>
+        <div class="grid2"><label class="f"><span>Serviço</span><select class="inp" name="serv">${opcoesServ(o, f.servicoId, OUTRO_ASSUNTO)}</select></label>
+        <label class="f"><span>Texto que sai embaixo da foto</span><input class="inp" name="leg" maxlength="120" value="${esc(f.legenda || '')}" placeholder="Vazio: usa o nome do serviço"></label></div>
         <p class="small muted">${f.drive && f.drive.url ? `<a href="${esc(f.drive.url)}" target="_blank" rel="noopener">Abrir a original no Drive</a>` : pd ? (pd.print ? 'Enviando a foto…' : 'A original sobe para o Drive quando a ponte estiver configurada e houver internet.') : ''}</p>`,
       botoes: [
         { rot: 'Trocar a foto', esq: true, acao: (m) => { m.fechar(); escolherFoto((arq) => trocarFoto(f.id, arq)); } },
@@ -1296,7 +1350,7 @@
         acao: 'foto',
         obra: B.nomePasta(`${o.contrato ? o.contrato + ' - ' : ''}${o.nome || 'Obra'}`),
         dia: B.nomePasta(`${d.data} - RDO nº ${B.p3(d.numero)}`),
-        nome: B.nomePasta(`RDO ${B.p3(d.numero)} - ${sv ? `${sv.num ? sv.num + ' ' : ''}${sv.desc}` : 'Geral da obra'} - ${String(seq).padStart(2, '0')} (${f.id.slice(0, 6)}) - copia do sistema`) + '.jpg',
+        nome: B.nomePasta(`RDO ${B.p3(d.numero)} - ${sv ? `${sv.num ? sv.num + ' ' : ''}${sv.desc}` : String(f.legenda || '').trim().slice(0, 60) || 'Geral da obra'} - ${String(seq).padStart(2, '0')} (${f.id.slice(0, 6)}) - copia do sistema`) + '.jpg',
         tipo: 'image/jpeg',
         base64: await B.blobBase64(blob),
       });
@@ -1453,7 +1507,6 @@
     const c = cfgRdo();
     const p = B.projeto();
     const f = B.fotos.contagem();
-    const campo = (grupo, k, rot, v, extra = '') => `<label class="f ${extra}"><span>${rot}</span><input class="inp" data-cf="${grupo}.${k}" value="${esc(v || '')}"></label>`;
     el.innerHTML = `<div class="ob-topo"><a class="btn icon" href="#/rdo" aria-label="Voltar">${icone('esq')}</a><div class="tit"><b>Configurações do Diário de obra</b><span>Valem para todas as obras e todos os aparelhos</span></div></div>
       ${syncHTML()}
       <div class="cfg">
@@ -1463,11 +1516,11 @@
           <div class="actions"><button class="btn" data-a="rdo-ponte-teste">${icone('check')}Testar a ponte</button><span class="small muted" id="rdo-ponte-st">${f.ponte ? `${f.ponte} ${f.ponte === 1 ? 'foto aguarda' : 'fotos aguardam'} a ponte para subir ao Drive.` : ''}</span></div></div></div>
         ${window.PORTAL_SESSAO ? `<div class="card"><div class="hd"><div><h3>Sua assinatura</h3><p>Imagem que sai no diário quando você aprova. Use uma assinatura em fundo branco ou transparente.</p></div></div><div class="bd">
           <div class="r-logo r-assimg">${c.assinatura ? `<img src="${esc(c.assinatura)}" alt="Assinatura">` : '<span class="muted small">Sem assinatura</span>'}<label class="btn sm">${icone('enviar')}${c.assinatura ? 'Trocar' : 'Enviar'} imagem<input type="file" accept="image/*" data-assinatura hidden></label></div>
-          <div class="grid2" style="margin-top:12px">${campo('responsavel', 'nome', 'Nome', c.responsavel.nome)}${campo('responsavel', 'cargo', 'Cargo', c.responsavel.cargo)}${campo('responsavel', 'registro', 'Registro', c.responsavel.registro)}${campo('responsavel', 'email', 'E-mail', c.responsavel.email)}</div>
-          <p class="small muted">Esses dados entram como responsável nas obras novas.</p></div></div>`
-          : `<div class="card"><div class="hd"><div><h3>Sua assinatura</h3><p>A assinatura, a rubrica e os seus dados agora ficam em <a href="#/configuracoes">Configurações</a>, no quadro "Assinatura e rubrica". Valem para o Diário de obra e para a assinatura de PDFs.</p></div></div></div>`}
-        <div class="card"><div class="hd"><div><h3>Rodapé dos relatórios</h3></div></div><div class="bd"><div class="grid2">
-          ${campo('empresa', 'nome', 'Empresa', c.empresa.nome)}${campo('empresa', 'telefone', 'Telefone', c.empresa.telefone)}${campo('empresa', 'email', 'E-mail', c.empresa.email)}${campo('empresa', 'site', 'Site', c.empresa.site)}</div></div></div>
+          <p class="small muted">${esc([c.responsavel.nome, c.responsavel.cargo, c.responsavel.registro].filter(Boolean).join(', '))}. Seus dados vêm do cadastro da empresa, em Configurações, no portal da Souza.</p></div></div>`
+          : `<div class="card"><div class="hd"><div><h3>Sua assinatura</h3><p>A assinatura, a rubrica e os seus dados agora ficam em <a href="#/configuracoes/empresa">Configurações</a>, na aba Empresa. Valem para o Diário de obra e para a assinatura de PDFs.</p></div></div></div>`}
+        <div class="card"><div class="hd"><div><h3>Sua empresa nos relatórios</h3></div></div><div class="bd">
+          <p>${esc([c.empresa.nome, c.empresa.telefone, c.empresa.email, c.empresa.site].filter(Boolean).join(' · '))}</p>
+          <p class="small muted">Vem do cadastro da empresa, em ${window.PORTAL_SESSAO ? 'Configurações, no portal da Souza' : '<a href="#/configuracoes/empresa">Configurações</a>'}.</p></div></div>
         <div class="card"><div class="hd"><div><h3>Importar obra</h3><p>Traz uma obra de outro sistema: cadastro, diários e fotos, a partir do pacote .zip de importação.</p></div></div><div class="bd">
           <div class="actions"><label class="btn">${icone('enviar')}Escolher pacote (.zip)<input type="file" accept=".zip,application/zip" data-importar hidden></label></div>
           <p class="small muted">Use no computador, com internet, e deixe a tela aberta até as fotos terminarem de subir.</p></div></div>

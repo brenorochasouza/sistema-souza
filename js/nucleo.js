@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.59';
+  const VERSAO = '1.4.61';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -1403,10 +1403,28 @@ window.Sis = (function () {
     }
   }
 
+  /* ---------------- cadastro da empresa ----------------
+     Um registro só (comercial, "cfg-empresa"). Orçamentos, contratos, obras, notas e boletos leem daqui;
+     o Diário recebe uma cópia, porque a equipe e os clientes não enxergam este banco. */
+  const EMPRESA_PADRAO = {
+    nome: 'Souza Engenharia', razao: 'BRENO ROCHA SOUZA ENGENHARIA CIVIL', cnpj: '49.885.935/0001-91',
+    endereco: 'Avenida Tancredo Neves, 1189, Edf. Guimarães Trade, Sala 1603, Caminho das Árvores, CEP 41.820-020, Salvador/BA', cidade: 'Salvador',
+    telefone: '(71) 99723-7168', email: 'obras@souzaengenharia.com', site: 'www.souzaengenharia.com', pix: '49.885.935/0001-91', banco: 'Inter Empresas',
+    responsavel: 'Eng. Breno Rocha Souza', cargo: 'Engenheiro Responsável', cargoOrc: 'Diretor da Souza Engenharia', registro: 'CREA-BA 052098151-0',
+  };
+  const empresa = {
+    PADRAO: EMPRESA_PADRAO,
+    salva: () => !!store.get('comercial', 'cfg-empresa'),
+    dados: () => { const r = store.get('comercial', 'cfg-empresa'); return Object.assign({}, EMPRESA_PADRAO, (r && r.dados) || {}); },
+    salvar: (d) => store.salvar('comercial', 'cfg-empresa', 'config-empresa', Object.assign(empresa.dados(), d)),
+    contato: () => { const e = empresa.dados(); return [e.telefone, e.email, e.site].filter(Boolean).join(' · '); },
+    rodape: () => { const e = empresa.dados(); return [e.nome, e.cnpj ? 'CNPJ ' + e.cnpj : '', empresa.contato()].filter(Boolean).join(' · '); },
+  };
+
   return {
     VERSAO, TABELAS, mudar,
     util: { compararBackup, $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome, casa, igual, mesclar, depoisDe, jsonSeguro, emLotes, enviarLote, enviarConferindo },
-    icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente, funcao, cadastro,
+    icone, ICONES, kv, store, sync, ui, acoes, clientes, empresa, usosCli, seletorCliente, editarCliente, funcao, cadastro,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },
     modulo, modulos, modPor, naBarra, PRINCIPAIS, ir, desenhar, shell, sair, buscadores, iniciar, adiantarLogin, versaoNova, conferirVersao, recarregar, anotarErro, diagnostico,

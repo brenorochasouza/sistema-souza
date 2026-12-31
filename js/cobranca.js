@@ -29,15 +29,16 @@
       { id: 's3', nome: 'Obra de impermeabilização e reforma', cTribNac: '070201', cNBS: '', descricao: 'Execução de obra de construção civil: ', obra: true },
     ],
     ibscbs: { ativo: false, cIndOp: '', cst: '', cClassTrib: '' },
-    boleto: { multa: 2, juros: 1, diasAgenda: 30, prazo: 7, mensagem: 'Souza Engenharia. Dúvidas: (71) 99723-7168', endereco: 'Av. Tancredo Neves, 1189, sala 1603, Caminho das Árvores, Salvador/BA', conta: '0001 / ' },
+    boleto: { multa: 2, juros: 1, diasAgenda: 30, prazo: 7, mensagem: 'Souza Engenharia. Dúvidas: (71) 99723-7168', endereco: '', conta: '0001 / ' },
   };
   function cfg() {
     const r = store.get(T, CFG), d = (r && r.dados) || {};
+    const e = Sis.empresa.dados(); // CNPJ, razão social, contato e endereço são do cadastro da empresa
     return {
-      emissor: Object.assign({}, PADRAO.emissor, d.emissor || {}),
+      emissor: Object.assign({}, PADRAO.emissor, d.emissor || {}, { cnpj: dig(e.cnpj), razao: e.razao, email: e.email, fone: dig(e.telefone) }),
       servicos: Array.isArray(d.servicos) ? d.servicos : PADRAO.servicos.map((s) => Object.assign({}, s)),
       ibscbs: Object.assign({}, PADRAO.ibscbs, d.ibscbs || {}),
-      boleto: Object.assign({}, PADRAO.boleto, d.boleto || {}),
+      boleto: Object.assign({}, PADRAO.boleto, d.boleto || {}, { endereco: e.endereco }),
     };
   }
   /* As alíquotas do Simples mudam com o faturamento: cada mês guarda as que foram confirmadas para ele, em emissor.aliqMes { 'AAAA-MM': { s, i } }.
@@ -1099,9 +1100,10 @@
       <section class="card"><div class="hd"><div><h3>Emissor da nota</h3><p>Simples Nacional, NFS-e pelo Emissor Nacional (Salvador obriga desde 01/11/2026).</p></div></div><div class="bd" data-q="emissor">
         <div class="cb-amb"><label class="chk"><input type="radio" name="amb" value="homologacao" ${producao(c) ? '' : 'checked'}><span><b>Homologação</b> (teste, sem valor fiscal)</span></label>
           <label class="chk"><input type="radio" name="amb" value="producao" ${producao(c) ? 'checked' : ''}><span><b>Produção</b> (nota de verdade)</span></label></div>
-        <div class="grid2"><label class="f req"><span>CNPJ</span><input class="inp" name="cnpj" inputmode="numeric" value="${esc(docFmt(e.cnpj))}"></label><label class="f"><span>Razão social</span><input class="inp" name="razao" value="${esc(e.razao)}"></label>
+        <dl class="kv" style="margin:12px 0"><dt>Empresa</dt><dd>${esc(e.razao)}</dd><dt>CNPJ</dt><dd>${esc(docFmt(e.cnpj))}</dd><dt>Contato</dt><dd>${esc([e.fone ? foneFmt(e.fone) : '', e.email].filter(Boolean).join(' · '))}</dd><dt>Endereço no boleto</dt><dd>${esc(c.boleto.endereco)}</dd></dl>
+        <p class="small muted">Vêm do cadastro da empresa. <a href="#/configuracoes/empresa">Mudar em Configurações</a></p>
+        <div class="grid2">
           <label class="f req"><span>Código IBGE do município</span><input class="inp" name="cMun" inputmode="numeric" maxlength="7" value="${esc(e.cMun)}"></label>
-          <label class="f"><span>E-mail</span><input class="inp" name="email" value="${esc(e.email)}"></label><label class="f"><span>Telefone</span><input class="inp" name="fone" value="${esc(e.fone)}"></label>
           <label class="f"><span>Regime de apuração</span><select class="inp" name="regApTribSN"><option value="1" ${e.regApTribSN === '1' ? 'selected' : ''}>Federais e ISS pelo Simples</option><option value="2" ${e.regApTribSN === '2' ? 'selected' : ''}>Federais pelo Simples, ISS por fora</option><option value="3" ${e.regApTribSN === '3' ? 'selected' : ''}>Federais e ISS por fora</option></select></label>
           <label class="f req"><span>Alíquota do Simples, total (%)</span><input class="inp" name="pTotTribSN" inputmode="decimal" value="${esc(String(e.pTotTribSN || '').replace('.', ','))}" placeholder="Ex.: 8,05"></label>
           <label class="f"><span>ISS dentro do Simples (%)</span><input class="inp" name="pIssSN" inputmode="decimal" value="${esc(String(e.pIssSN || '').replace('.', ','))}" placeholder="Ex.: 3,23"></label>
@@ -1120,7 +1122,6 @@
           <label class="f"><span>Vencimento padrão (dias)</span><input class="inp" name="prazo" inputmode="numeric" value="${esc(String(c.boleto.prazo))}"></label>
           <label class="f"><span>Baixa automática após vencer (dias)</span><input class="inp" name="diasAgenda" inputmode="numeric" value="${esc(String(c.boleto.diasAgenda))}"></label>
           <label class="f span2"><span>Mensagem no boleto</span><input class="inp" name="mensagem" maxlength="78" value="${esc(c.boleto.mensagem)}"></label>
-          <label class="f span2"><span>Endereço da Souza no boleto</span><input class="inp" name="bend" value="${esc(c.boleto.endereco || '')}"></label>
           <label class="f"><span>Agência / código do beneficiário (Inter)</span><input class="inp" name="bconta" value="${esc(c.boleto.conta || '')}" placeholder="0001 / número da conta"></label></div></div></section>
       <div class="actions cb-salvar"><button class="btn primary" data-a="cb-cfg-salvar">${icone('check')}Salvar configuração</button></div>`;
   }
@@ -1182,8 +1183,8 @@
     const v = (sel) => { const x = $(sel); return x ? (x.type === 'checkbox' ? x.checked : x.value.trim()) : ''; };
     if (!$('[data-q=emissor]')) return '';
     c.emissor = Object.assign(c.emissor, {
-      ambiente: ($('[name=amb]:checked') || {}).value || 'homologacao', cnpj: dig(v('[data-q=emissor] [name=cnpj]')), razao: v('[data-q=emissor] [name=razao]'), im: v('[data-q=emissor] [name=im]'),
-      cMun: dig(v('[data-q=emissor] [name=cMun]')), email: v('[data-q=emissor] [name=email]'), fone: v('[data-q=emissor] [name=fone]'), regApTribSN: v('[name=regApTribSN]'),
+      ambiente: ($('[name=amb]:checked') || {}).value || 'homologacao', im: v('[data-q=emissor] [name=im]'),
+      cMun: dig(v('[data-q=emissor] [name=cMun]')), regApTribSN: v('[name=regApTribSN]'),
       pTotTribSN: v('[data-q=emissor] [name=pTotTribSN]').replace('%', '').replace(',', '.').trim(), pIssSN: v('[data-q=emissor] [name=pIssSN]').replace('%', '').replace(',', '.').trim(), serie: dig(v('[name=serie]')) || '70', proxDps: Math.max(1, parseInt(dig(v('[name=proxDps]')), 10) || 1),
     });
     c.servicos = $$('[data-q=srvs] .cb-srv').map((d, i) => {
@@ -1192,8 +1193,8 @@
     });
     c.ibscbs = { ativo: v('[name=ibsAtivo]'), cIndOp: dig(v('[name=cIndOp]')), cst: dig(v('[name=cst]')), cClassTrib: dig(v('[name=cClassTrib]')) };
     const num = (s, d) => { const n = Number(String(s).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : d; };
-    c.boleto = { multa: num(v('[data-q=bol] [name=multa]'), 2), juros: num(v('[data-q=bol] [name=juros]'), 1), prazo: Math.round(num(v('[name=prazo]'), 7)), diasAgenda: Math.min(60, Math.round(num(v('[name=diasAgenda]'), 30))), mensagem: v('[name=mensagem]'), endereco: v('[name=bend]'), conta: v('[name=bconta]') };
-    if (c.emissor.cnpj && !docValido(c.emissor.cnpj)) return 'CNPJ do emissor inválido.';
+    c.boleto = { multa: num(v('[data-q=bol] [name=multa]'), 2), juros: num(v('[data-q=bol] [name=juros]'), 1), prazo: Math.round(num(v('[name=prazo]'), 7)), diasAgenda: Math.min(60, Math.round(num(v('[name=diasAgenda]'), 30))), mensagem: v('[name=mensagem]'), endereco: c.boleto.endereco, conta: v('[name=bconta]') };
+    if (c.emissor.cnpj && !docValido(c.emissor.cnpj)) return 'CNPJ inválido no cadastro da empresa (Configurações).';
     if (!/^\d{7}$/.test(c.emissor.cMun)) return 'O código IBGE do município tem 7 números (Salvador: 2927408).';
     if (!/^\d{1,4}$|^[0-8]\d{4}$/.test(c.emissor.serie)) return 'Série da DPS inválida: até 5 números, sem começar por 9.';
     const eAl = erroAliq(c.emissor.pTotTribSN, c.emissor.pIssSN, false); if (eAl) return eAl;
