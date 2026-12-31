@@ -17,7 +17,7 @@
   const cfg = window.SOUZA_CONFIG || {};
   const BASE = String(cfg.rdoUrl || '').replace(/\/+$/, '');
   const CHAVE = cfg.rdoChave || '';
-  const LOGO = `${window.SOUZA_RAIZ || '../'}img/logo.png?v=1.4.68`;
+  const LOGO = `${window.SOUZA_RAIZ || '../'}img/logo.png?v=1.4.71`;
   const est = { codigo: '', dados: null, aba: 'diarios', aberto: null, sessao: null, obras: null };
   const guardar = { get() { try { return localStorage.getItem('rdo.portal.codigo') || ''; } catch { return ''; } }, set(v) { try { if (v) localStorage.setItem('rdo.portal.codigo', v); else localStorage.removeItem('rdo.portal.codigo'); } catch { /* sem armazenamento */ } } };
 
@@ -604,7 +604,7 @@
         <div><span>Diários</span><b>${ds.length}</b><small>aprovados pela Souza</small></div>
         <div><span>Último diário</span><b>${ds.length ? `nº ${esc(ds[ds.length - 1].numero)}` : '-'}</b><small>${ds.length ? dataBR(ds[ds.length - 1].data) : ''}</small></div>
       </div>
-      <nav class="ob-abas"><a href="#" data-p="aba" data-v="diarios" class="${est.aba === 'diarios' ? 'ativo' : ''}">Diários</a><a href="#" data-p="aba" data-v="avanco" class="${est.aba === 'avanco' ? 'ativo' : ''}">Avanço dos serviços</a>${o.drivePasta ? `<a href="${esc(o.drivePasta)}" target="_blank" rel="noopener">${icone(IC.galeria)}Fotos em alta qualidade</a>` : ''}</nav>
+      <nav class="ob-abas"><a href="#" data-p="aba" data-v="diarios" class="${est.aba === 'diarios' ? 'ativo' : ''}">Diários</a><a href="#" data-p="aba" data-v="avanco" class="${est.aba === 'avanco' ? 'ativo' : ''}">Avanço dos serviços</a></nav>
       ${est.aba === 'avanco' ? (prog.servicos.length ? `<div class="card"><div class="bd flush tblwrap"><table class="tbl r-tsv"><thead><tr><th>Item</th><th>Serviço</th><th>Executado</th></tr></thead><tbody>
           ${(o.etapas || []).map((e) => `<tr class="r-et"><td class="r-num">${esc(e.num || '')}</td><td>${esc(e.titulo || 'Etapa')}</td><td class="r-pc"><span>${R.fmtPct(prog.etapas.get(e.id), 1)}</span>${barra(prog.etapas.get(e.id))}</td></tr>
             ${(e.servicos || []).map((s) => { const x = prog.por.get(s.id); return `<tr class="r-svp"><td class="r-num">${esc(s.num || '')}</td><td>${esc(s.desc)}</td><td class="r-pc"><span>${R.fmtPct(x.pct)}</span>${barra(x.pct, x.pct >= 100 ? 'ok' : x.pct > 0 ? 'and' : '')}</td></tr>`; }).join('')}`).join('')}

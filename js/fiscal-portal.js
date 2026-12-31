@@ -155,7 +155,8 @@ window.FiscalPortal = (function () {
           const fotos = [];
           for (let i = 0; i < novos.length; i++) {
             bt.textContent = `Enviando foto ${i + 1} de ${novos.length}…`;
-            const { blob } = await window.RdoImagem.reduzir(novos[i].f, 1600, 'image/jpeg', 0.8);
+            // a original vai para o Drive; no Storage ela só passa (limite de 10 MB por arquivo)
+            const blob = await window.RdoImagem.original(novos[i].f, 9.5e6, true);
             const id = `${lote}-${i + 1}`;
             const path = `fiscal/${o.id}/${lote}/${id}.jpg`;
             await est.s.enviarFoto(path, blob);

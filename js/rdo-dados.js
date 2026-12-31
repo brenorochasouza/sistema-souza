@@ -92,6 +92,23 @@ window.RDOB = (function () {
   const avisar = (origem) => { versao++; ouvintes.forEach((fn) => { try { fn(origem); } catch (e) { console.error(e); } }); };
   /** Tira da fila do aparelho só a edição que subiu: outra janela pode ter posto uma mais nova no lugar. */
   const tirarDaFila = (p, l) => l.forEach(({ k, em }) => { const q = p.get(k); q.onsuccess = () => { if (q.result && q.result.em === em && !pend.has(k)) p.delete(k); }; });
+  /* O navegador pode recusar a gravação (disco cheio, modo privado). O que falhou fica só na memória desta janela até subir:
+     o indicador avisa enquanto durar, cada sincronização tenta de novo, e a próxima abertura baixa tudo outra vez. */
+  const naoGravados = new Set(); let erroLocal = null;
+  function falhouGravar(ks, e) {
+    ks.forEach((k) => naoGravados.add(k)); try { localStorage.setItem('souza.falhaLocalRdo', '1'); } catch { /* sem armazenamento */ }
+    if (!erroLocal) Sis.ui.toast('Não foi possível gravar no aparelho: ' + e.message + '. Deixe esta janela aberta até sincronizar.', 'erro');
+    erroLocal = e.message || String(e); avisarEstado();
+  }
+  /** Tenta de novo o que não coube. Não interrompe a sincronização: na nuvem o dado fica a salvo. */
+  function regravar() {
+    if (!naoGravados.size) return Promise.resolve();
+    const ks = [...naoGravados];
+    return naFila(() => regEFila('readwrite', (s, f) => ks.forEach((k) => {
+      const i = k.indexOf('|'), t = k.slice(0, i), r = mapas[t] && mapas[t].get(k.slice(i + 1)); if (!r) return;
+      s.put(Object.assign({ k, t }, r)); if (pend.has(k)) f.put({ k, em: pend.get(k), base: bases.get(k) || null });
+    }))).then(() => { ks.forEach((k) => naoGravados.delete(k)); if (!naoGravados.size) { erroLocal = null; try { localStorage.removeItem('souza.falhaLocalRdo'); } catch { /* sem armazenamento */ } avisarEstado(); } }, (e) => falhouGravar(ks, e));
+  }
   const cursores = {}; // até onde ESTA janela já baixou de cada tabela
 
   /* Janelas do mesmo aparelho (app instalado e abas): o que uma grava ou recebe chega na hora nas outras. */
@@ -139,7 +156,7 @@ window.RDOB = (function () {
         regs.push(Object.assign({ k, t }, row));
       }
       fila = fila.then(() => guardarBases(novos)).then(() => regEFila('readwrite', (s, f) => { regs.forEach((r) => { s.put(r); f.put({ k: r.k, em: r.atualizado_em, base: bases.get(r.k) || null }); }); }))
-        .catch((e) => Sis.ui.toast('Não foi possível gravar no aparelho: ' + e.message, 'erro'))
+        .catch((e) => falhouGravar(regs.map((r) => r.k), e))
         .then(() => repassar(t, feitos, false, ants));
       if (!silencioso) avisar('local'); else versao++;
       sync.agendar();
@@ -158,7 +175,8 @@ window.RDOB = (function () {
       } });
     },
     async carregar() {
-      await Promise.all(TAB.map(async (t) => { cursores[t] = (await kv.get('cursor:' + t)) || null; }));
+      let incompleto = false; try { incompleto = !!localStorage.getItem('souza.falhaLocalRdo'); } catch { /* sem armazenamento */ }
+      await Promise.all(TAB.map(async (t) => { cursores[t] = (!incompleto && (await kv.get('cursor:' + t))) || null; }));
       const [regs, pends] = await Promise.all([op('reg', 'readonly', (s) => s.getAll()), op('pend', 'readonly', (s) => s.getAll())]);
       TAB.forEach((t) => mapas[t].clear());
       (regs || []).forEach((r) => { if (mapas[r.t]) mapas[r.t].set(r.id, { id: r.id, tipo: r.tipo, grupo: r.grupo, dados: r.dados, atualizado_em: r.atualizado_em, excluido: r.excluido }); });
@@ -234,8 +252,10 @@ window.RDOB = (function () {
   const S = { sb: null, sessao: null, eu: null, expirada: false, online: navigator.onLine, sincronizando: false, deNovo: false, ultima: null, erro: null, ausente: false, iniciado: null, falta: new Set() };
   /** Login de quem entra com usuário (sem e-mail): vira um e-mail interno que nunca recebe mensagens. */
   const emailUsuario = (u) => 'rdo.' + String(u || '').trim().toLowerCase() + '@souzaengenharia.com';
-  /** Perfil de quem está logado: master (você), engenharia ou cliente. Sem a resposta do banco ainda, é o master (sistema principal). */
-  const perfil = () => (S.eu && Object.prototype.hasOwnProperty.call(S.eu, 'perfil') ? S.eu.perfil : 'master');
+  /** Perfil de quem está logado: master (você), engenharia ou cliente. Sem a resposta do banco, só quem entrou com
+      e-mail próprio é tratado como master: quem usa um acesso criado em Acessos fica sem perfil até o banco responder. */
+  const contaCriada = () => /^rdo\..*@souzaengenharia\.com$/i.test((S.sessao && S.sessao.user && S.sessao.user.email) || '');
+  const perfil = () => (S.eu && Object.prototype.hasOwnProperty.call(S.eu, 'perfil') ? S.eu.perfil : contaCriada() ? null : 'master');
   const chaveEu = (e) => (e ? [e.perfil, e.uid, (e.obras || []).slice().sort().join(','), (e.fiscal || []).slice().sort().join(',')].join('|') : '');
   class ErroSb extends Error { constructor(m, status) { super(m); this.status = status; } }
   const semConexao = (e) => e instanceof TypeError || (e && /Failed to fetch|NetworkError|Load failed/i.test(e.message || ''));
@@ -355,13 +375,11 @@ window.RDOB = (function () {
     await store.limpar();
     avisar('remoto');
   }
-  /** Pergunta ao banco quem está logado. Sem a função (SQL antigo), é o master. */
+  /** Pergunta ao banco quem está logado. Resposta vazia ou função fora do ar não muda o perfil de ninguém: é erro, e vale o último conhecido. */
   async function buscarEu() {
-    try { return (await req('/rest/v1/rpc/rdo_eu', { method: 'POST', json: {} })) || { perfil: 'master' }; }
-    catch (e) {
-      if (e.status === 404 || /Could not find|does not exist|schema cache/i.test(e.message || '')) return { perfil: 'master', antigo: true };
-      throw e;
-    }
+    const eu = await req('/rest/v1/rpc/rdo_eu', { method: 'POST', json: {} });
+    if (!eu || !Object.prototype.hasOwnProperty.call(eu, 'perfil')) throw new ErroSb('O banco do Diário não informou o seu perfil. Tente de novo.', 502);
+    return eu;
   }
   /** Atualiza o perfil. Se mudaram as obras liberadas (ou o acesso caiu), refaz os dados do aparelho. */
   async function atualizarEu() {
@@ -422,9 +440,12 @@ window.RDOB = (function () {
       S.sincronizando = true; avisarEstado();
       try {
         await fila;
+        await regravar();
         // primeiro recebe (e junta o que mudou nos dois lados), depois envia. Um problema num lado não impede o outro
         const mudouEu = await atualizarEu();
         if (!perfil()) { S.erro = null; S.online = true; return; }
+        // cliente, construtora e condomínio leem só pelas funções do banco: nada das tabelas internas para baixar ou enviar
+        if (perfil() !== 'master' && perfil() !== 'engenharia') { S.erro = null; S.online = true; S.ultima = new Date(); if (mudouEu) avisar('remoto'); return; }
         let recusa = null, mudou = mudouEu;
         try { mudou = (await baixar()) || mudouEu; } catch (e) { if (semConexao(e) || S.expirada || e.status === 404 || !pend.size) throw e; recusa = e.message || String(e); }
         try { const l = await enviar(); if (l.length) recusa = `O banco recusou ${l.length === 1 ? 'um registro' : l.length + ' registros'}. O resto sincronizou. Motivo: ${String(l[0].motivo || '').split('\n')[0]}`; }
@@ -540,7 +561,7 @@ window.RDOB = (function () {
         };
       });
       tirarDaFila(f, ac.limpos);
-    }));
+    })).catch((e) => falhouGravar([...new Set([...ac.salvar, ...ac.limpos, ...ac.juntos].map((x) => x.k))], e));
     repassar(t, ac.salvar.map((r) => mapas[t].get(r.id)).filter(Boolean), true);
   }
   async function baixar() {
@@ -590,6 +611,7 @@ window.RDOB = (function () {
     if (f.ponte) parts.push(`${f.ponte} ${f.ponte === 1 ? 'foto aguardando' : 'fotos aguardando'} a ponte do Drive`);
     const extra = parts.length ? ' · ' + parts.join(' · ') : '';
     if (S.expirada) return { cls: 'erro', txt: 'Sessão do diário expirada, entre de novo', acao: 'relogin' };
+    if (erroLocal) return { cls: 'erro', txt: 'Este aparelho não está gravando. Não feche esta janela sem sincronizar', title: `O navegador recusou a gravação: ${erroLocal}. Libere espaço no aparelho e toque para tentar de novo.`, acao: 'sync' };
     if (!S.online || !navigator.onLine) return { cls: 'offline', txt: (n ? `Sem internet, ${n} ${n === 1 ? 'alteração' : 'alterações'} no aparelho` : 'Sem internet, dados salvos no aparelho') + extra };
     if (S.ausente) return { cls: 'erro', txt: 'Falta rodar o SQL do RDO no Supabase', title: 'Rode o arquivo rdo_estrutura.sql no SQL Editor do projeto do RDO.' };
     if (S.sincronizando) return { cls: 'pendente', txt: 'Sincronizando…' + extra };
@@ -661,6 +683,18 @@ window.RDOB = (function () {
     if (!j.ok) throw new Error(j.erro || 'A ponte do Drive recusou o envio.');
     return j;
   }
+  /** Equipe: a original vai pela função ponte-drive, que confere o login e guarda a senha da ponte.
+      Vale quando o banco responde url 'funcao' (acesso_externo_rdo_senha.sql); até lá, o envio é o de sempre. */
+  const pelaFuncao = (cfg) => cfg.ponte.url === 'funcao';
+  async function ponteEquipe(dados, corpo) {
+    await renovar(false);
+    let res;
+    try { res = await fetch(url('/functions/v1/ponte-drive'), { method: 'POST', headers: { apikey: S.sb.chave, Authorization: 'Bearer ' + S.sessao.access_token, 'Content-Type': 'text/plain', 'x-dados': encodeURIComponent(JSON.stringify(dados)) }, body: corpo || '' }); }
+    catch (e) { throw new Error('Não foi possível falar com a ponte do Drive. Confira a internet.'); }
+    const j = await res.json().catch(() => null);
+    if (!j || !j.ok) throw new Error((j && j.erro) || 'A ponte do Drive não respondeu como esperado.');
+    return j;
+  }
   const blobBase64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
 
   /* ---------------- fila de fotos ---------------- */
@@ -683,7 +717,10 @@ window.RDOB = (function () {
     /** Guarda a foto no aparelho e coloca na fila de envio. */
     async adicionar({ id, obraId, diarioId, path, print, original, tipo }) {
       const rec = { id, obraId, diarioId, path, print, original, tipo: tipo || original.type || 'image/jpeg', printOk: false, driveOk: false, criadoEm: Date.now() };
-      await op('fotos', 'readwrite', (s) => { s.put(rec); });
+      // pede ao navegador para não descartar a fila quando faltar espaço
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch { /* navegador antigo */ }
+      try { await op('fotos', 'readwrite', (s) => { s.put(rec); }); }
+      catch (e) { throw (/quota/i.test(`${e && e.name} ${e && e.message}`) ? new Error('O aparelho está sem espaço. Conecte-se à internet para as fotos da fila subirem, libere espaço e adicione esta foto de novo.') : e || new Error('O aparelho não conseguiu guardar a foto.')); }
       F.recs.set(id, { id, obraId, diarioId, path, printOk: false, driveOk: false });
       locais.set(id, URL.createObjectURL(print));
       avisarEstado();
@@ -780,7 +817,7 @@ window.RDOB = (function () {
     if (rec.apagar) {
       if (fase !== 'print') return;
       try { if (rec.path) await apagarArquivos([rec.path]); } catch (e) { if (e.status !== 404 && e.status !== 400) throw e; }
-      if (rec.driveId && cfg.ponte.url) { try { await ponte({ acao: 'apagar', ids: [rec.driveId] }, cfg); } catch { /* fica no Drive */ } }
+      if (rec.driveId && cfg.ponte.url) { try { await (pelaFuncao(cfg) ? ponteEquipe({ acao: 'apagar', id: rec.driveId }) : ponte({ acao: 'apagar', ids: [rec.driveId] }, cfg)); } catch { /* fica no Drive */ } }
       await op('fotos', 'readwrite', (s) => { s.delete(rec.id); });
       F.recs.delete(rec.id);
       return;
@@ -800,13 +837,15 @@ window.RDOB = (function () {
       const sv = lista.find((x) => x.id === f.servicoId);
       const seq = (d.fotos || []).indexOf(f) + 1;
       const ext = /png/i.test(rec.tipo) ? 'png' : /heic|heif/i.test(rec.tipo) ? 'heic' : 'jpg';
-      const resp = await ponte({
+      const nome = pasta(`RDO ${p3(d.numero)} - ${sv ? `${sv.num ? sv.num + ' ' : ''}${sv.desc}` : String(f.legenda || '').trim().slice(0, 60) || 'Geral da obra'} - ${String(seq).padStart(2, '0')} (${rec.id.slice(0, 6)})`) + '.' + ext;
+      const base64 = await blobBase64(rec.original);
+      const resp = pelaFuncao(cfg) ? await ponteEquipe({ acao: 'foto', diario: rec.diarioId, foto: rec.id, nome, tipo: rec.tipo }, base64) : await ponte({
         acao: 'foto',
         obra: pasta(`${obra.contrato ? obra.contrato + ' - ' : ''}${obra.nome || 'Obra'}`),
         dia: pasta(`${d.data} - RDO nº ${p3(d.numero)}`),
-        nome: pasta(`RDO ${p3(d.numero)} - ${sv ? `${sv.num ? sv.num + ' ' : ''}${sv.desc}` : String(f.legenda || '').trim().slice(0, 60) || 'Geral da obra'} - ${String(seq).padStart(2, '0')} (${rec.id.slice(0, 6)})`) + '.' + ext,
+        nome,
         tipo: rec.tipo,
-        base64: await blobBase64(rec.original),
+        base64,
       }, cfg);
       marcarDrive(rec.diarioId, rec.obraId, rec.id, resp);
       rec.driveOk = true;
@@ -815,7 +854,7 @@ window.RDOB = (function () {
       await op('fotos', 'readwrite', (s) => { s.delete(rec.id); });
       F.recs.delete(rec.id);
     } else {
-      rec.original = rec.original || null;
+      if (rec.driveOk) rec.original = null; // já está no Drive: libera o espaço do aparelho
       await op('fotos', 'readwrite', (s) => { s.put(rec); });
       F.recs.set(rec.id, { id: rec.id, obraId: rec.obraId, diarioId: rec.diarioId, path: rec.path, printOk: rec.printOk, driveOk: rec.driveOk });
     }
