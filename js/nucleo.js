@@ -6,7 +6,7 @@
    cadastro único de clientes usado por todos os módulos.
    ========================================================= */
 window.Sis = (function () {
-  const VERSAO = '1.4.54';
+  const VERSAO = '1.4.55';
   const TABELAS = ['clientes', 'comercial', 'agenda', 'obras', 'orcamentos'];
 
   /* ---------------- utilidades ---------------- */
@@ -88,6 +88,22 @@ window.Sis = (function () {
       return out.map((o) => o[1]).filter((v) => v !== undefined);
     }
     return aqui;
+  }
+  /** Compara um backup com o que está no aparelho. Não grava nada.
+      novos: não existem aqui ou são mais novos no arquivo. excluidos: estão no arquivo e foram excluídos depois.
+      alterados: existem nos dois, com conteúdo diferente, e o daqui é mais novo. `pular` tira o que nunca deve voltar. */
+  function compararBackup(obj, tabelas, mapas, pular = () => false) {
+    const out = { novos: [], excluidos: [], alterados: [] };
+    for (const t of tabelas) for (const r of (Array.isArray(obj.tabelas[t]) ? obj.tabelas[t] : [])) {
+      if (!r || !r.id || r.excluido) continue;
+      const atual = mapas[t].get(String(r.id)) || null;
+      if (pular(t, r, atual)) continue;
+      const x = { t, r, atual };
+      if (!atual || Date.parse(r.atualizado_em) > Date.parse(atual.atualizado_em)) out.novos.push(x);
+      else if (atual.excluido) out.excluidos.push(x);
+      else if (!igual(r.dados || {}, atual.dados)) out.alterados.push(x);
+    }
+    return out;
   }
   /** Data de uma edição nova: sempre depois da versão que ela substitui, mesmo que o relógio do outro aparelho esteja adiantado (o banco recusa versão mais velha). */
   const depoisDe = (ant, em) => { const x = ant && ant.atualizado_em ? Date.parse(ant.atualizado_em) : 0; return x && Date.parse(em) <= x ? new Date(x + 1).toISOString() : em; };
@@ -365,20 +381,10 @@ window.Sis = (function () {
       TABELAS.forEach((t) => { tabelas[t] = Array.from(mapas[t].values()).filter((r) => !r.excluido); });
       return { app: 'sistema-souza', versao: 1, geradoEm: new Date().toISOString(), tabelas };
     },
-    /** Restaura um backup: só entram os registros mais novos que os do aparelho. */
-    importar(obj) {
+    /** O que um backup tem de diferente do aparelho (não grava nada). */
+    comparar(obj) {
       if (!obj || obj.app !== 'sistema-souza' || !obj.tabelas) throw new Error('Este arquivo não é um backup do sistema.');
-      let n = 0;
-      const mudou = new Set();
-      for (const t of TABELAS) {
-        const linhas = (obj.tabelas[t] || []).filter((r) => {
-          const loc = mapas[t].get(r.id);
-          return r && r.id && (!loc || Date.parse(r.atualizado_em) > Date.parse(loc.atualizado_em));
-        });
-        if (linhas.length) { store.gravar(t, linhas, { silencioso: true }); mudou.add(t); n += linhas.length; }
-      }
-      if (n) avisar(mudou, 'remoto');
-      return n;
+      return compararBackup(obj, TABELAS, mapas);
     },
   };
 
@@ -1399,7 +1405,7 @@ window.Sis = (function () {
 
   return {
     VERSAO, TABELAS, mudar,
-    util: { $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome, casa, igual, mesclar, depoisDe, jsonSeguro, emLotes, enviarLote, enviarConferindo },
+    util: { compararBackup, $, $$, esc, norm, r2, brl, brl0, uid, idCurto, p2, isoData, hojeISO, deISO, somaDias, segundaDe, MESES, MESES_LONGOS, DIAS, DIAS_LONGOS, dataBR, dataCurta, dataLonga, diasDesde, minutos, hhmm, duracaoTexto, kvLocal, zap, cmpNome, casa, igual, mesclar, depoisDe, jsonSeguro, emLotes, enviarLote, enviarConferindo },
     icone, ICONES, kv, store, sync, ui, acoes, clientes, usosCli, seletorCliente, editarCliente, funcao, cadastro,
     /** Senha do login, se o Diário de obra não abriu com ela (para igualar as duas uma vez). Lida uma vez só. */
     senhaDoLogin: () => { const s = senhaLogin; senhaLogin = null; return s; },

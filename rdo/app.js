@@ -28,7 +28,7 @@
     $('#app').innerHTML = `<div class="login"><div class="login-box">
       <img src="${LOGO}" alt="Souza Engenharia" class="login-logo">
       <form class="card" id="rdo-login" onsubmit="return false"><div class="bd">
-        <h1>${AREA ? 'Área do cliente' : 'Diário de obra'}</h1>
+        <h1>${AREA || B.perfil() === 'cliente' ? 'Área do cliente' : 'Diário de obra'}</h1>
         <p class="muted small">Entre com o usuário e o código de acesso que a Souza Engenharia enviou (ou com a senha que você criou).</p>
         <label class="f"><span>Usuário</span><input class="inp" id="rl-usuario" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(login)}"></label>
         <label class="f"><span>Senha ou código de acesso</span><input class="inp" type="password" id="rl-senha" autocomplete="current-password"></label>
@@ -98,9 +98,13 @@
     telaLogin();
   }
 
+  /** O código foi trocado em Acessos: este aparelho saiu e precisa entrar de novo. */
+  const saiu = () => B.conectado() && (B.estado() || {}).acao === 'relogin';
+  const MSG_SAIU = 'A senha deste acesso mudou. Entre de novo com o código ou a senha nova.';
   /** Decide o que abrir pelo perfil de quem entrou. */
   function abrir() {
     if (!B.conectado()) { telaLogin(); return; }
+    if (saiu() && ['cliente', 'construtora', 'condominio'].includes(B.perfil())) { telaLogin(MSG_SAIU, (B.eu() || {}).usuario || ''); return; }
     const p = B.perfil();
     if (!p) { telaBloqueado(); return; }
     if (p === 'cliente') {
@@ -112,7 +116,7 @@
         nome: eu.funcao ? eu.nome || '' : '',
         rpc: async (fn, corpo) => {
           try { return await B.rpc(fn, corpo || {}); }
-          catch (e) { throw new Error(semRede(e) ? 'Sem internet. Conecte-se para ver os diários.' : e.message); }
+          catch (e) { if (saiu()) setTimeout(() => telaLogin(MSG_SAIU, (B.eu() || {}).usuario || ''), 0); throw new Error(semRede(e) ? 'Sem internet. Conecte-se para ver os diários.' : e.message); }
         },
         trocarSenha: (s) => B.trocarSenha(s),
         sair,
@@ -125,7 +129,7 @@
       window.FiscalPortal.iniciar({
         rpc: async (fn, corpo) => {
           try { return await B.rpc(fn, corpo || {}); }
-          catch (e) { throw new Error(semRede(e) ? 'Sem internet. Conecte-se para ver as ocorrências.' : e.message); }
+          catch (e) { if (saiu()) setTimeout(() => telaLogin(MSG_SAIU, (B.eu() || {}).usuario || ''), 0); throw new Error(semRede(e) ? 'Sem internet. Conecte-se para ver as ocorrências.' : e.message); }
         },
         enviarFoto: (path, blob) => B.enviarArquivo(path, blob, 'image/jpeg'),
         trocarSenha: (s) => B.trocarSenha(s),

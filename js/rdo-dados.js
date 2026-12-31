@@ -153,16 +153,12 @@ window.RDOB = (function () {
       TAB.forEach((t) => { tabelas[t] = Array.from(mapas[t].values()).filter((r) => !r.excluido).map((r) => (r.id === ID_CONFIG && r.dados.ponte ? Object.assign({}, r, { dados: Object.assign({}, r.dados, { ponte: Object.assign({}, r.dados.ponte, { senha: '' }) }) }) : r)); });
       return { app: 'sistema-souza-diario', versao: 1, geradoEm: new Date().toISOString(), tabelas };
     },
-    /** Restaura um backup do Diário: só entram os registros mais novos que os do aparelho (a configuração, só se não houver). */
-    importar(obj) {
+    /** O que um backup do Diário tem de diferente do aparelho (não grava nada). A configuração só entra se não houver
+        nenhuma aqui, e o que é de obra apagada de vez não volta: o banco recusa. */
+    comparar(obj) {
       if (!obj || obj.app !== 'sistema-souza-diario' || !obj.tabelas) throw new Error('Este arquivo não é um backup do Diário de obra.');
-      let n = 0;
-      for (const t of TAB) {
-        const linhas = (obj.tabelas[t] || []).filter((r) => { const loc = r && mapas[t].get(r.id); return r && r.id && (!loc || (r.id !== ID_CONFIG && Date.parse(r.atualizado_em) > Date.parse(loc.atualizado_em))); });
-        if (linhas.length) { store.gravar(t, linhas, { silencioso: true }); n += linhas.length; }
-      }
-      if (n) avisar('remoto');
-      return n;
+      const apagada = (id) => { const o = id && mapas.obras.get(id); return !!(o && o.dados && o.dados.apagada); };
+      return Sis.util.compararBackup(obj, TAB, mapas, (t, r, atual) => (r.id === ID_CONFIG && atual) || (t === 'obras' && apagada(r.id)) || apagada(r.grupo));
     },
     /** Pega a fila que outra janela deixou no aparelho (fechada antes de enviar). */
     async adotarFila() {

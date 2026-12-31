@@ -258,6 +258,9 @@
       } else if (k && k.tem && k.status !== 'ok' && (k.dias === null || k.dias >= 3)) {
         a.nivel = 'media'; a.titulo = k.dias === null ? 'O backup deste computador ainda não rodou' : `Backup parado há ${k.dias} dias`; a.detalhe = 'O navegador pede a sua permissão para gravar na pasta';
         a.corpo = `<div class="ini-fotos">${icone('pasta')}<div class="ini-tx"><b>${esc(a.titulo)}</b><small>Um clique libera a pasta e grava a cópia de hoje.</small></div><button class="btn sm" data-a="cfg-bkp">Fazer backup agora</button></div>`;
+      } else if (k && SisBackup.avisoPasta()) {
+        a.nivel = 'media'; a.titulo = 'Este computador não faz backup'; a.detalhe = 'Falta escolher a pasta onde a cópia é gravada';
+        a.corpo = `<div class="ini-fotos">${icone('pasta')}<div class="ini-tx"><b>Nenhuma pasta de backup escolhida</b><small>O Supabase gratuito não guarda cópia. Escolha uma pasta do Google Drive uma vez e a cópia passa a ser automática.</small></div><button class="btn sm" data-a="cfg-pasta">Escolher pasta</button><button class="btn sm" data-a="cfg-sem-backup">Não avisar aqui</button></div>`;
       }
     }
     return a;
