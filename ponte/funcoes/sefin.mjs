@@ -5,8 +5,8 @@
    abre a conexão com a Sefin e devolve a resposta. Não guarda nada e não registra o conteúdo.
 
    Não precisa de nenhum segredo na Netlify: só aceita pedido feito com o certificado da Souza Engenharia
-   (o CNPJ está dentro dele) e só conversa com a Sefin. Com PONTE_CHAVE na Netlify,
-   a chave passa a ser obrigatória: ponha primeiro o mesmo valor no segredo do Supabase.
+   (o CNPJ está dentro dele) e só conversa com a Sefin. A chave extra só é cobrada
+   com PONTE_CHAVE e PONTE_CHAVE_OBRIGATORIA=1 na Netlify: antes, ponha o mesmo valor de PONTE_CHAVE no Supabase.
    Só para teste local: PONTE_CNPJ e PONTE_HOSTS_EXTRA (ex.: "127.0.0.1:9443"). */
 import https from 'node:https';
 import crypto from 'node:crypto';
@@ -19,6 +19,8 @@ const CNPJ = String(process.env.PONTE_CNPJ || '49885935000191');
 const VERSAO = 3;
 
 const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+
+const exigeChave = () => process.env.PONTE_CHAVE_OBRIGATORIA === '1' && !!process.env.PONTE_CHAVE;
 
 function iguais(a, b) {
   const x = crypto.createHash('sha256').update(String(a)).digest(), y = crypto.createHash('sha256').update(String(b)).digest();
@@ -76,14 +78,14 @@ function explicar(e) {
 
 export default async (req) => {
   // abrir o endereço no navegador mostra que a ponte está publicada
-  if (req.method === 'GET') return json(200, { ok: true, ponte: 'NFS-e Souza Engenharia', versao: VERSAO, node: process.version, regiao: process.env.AWS_REGION || '', chaveObrigatoria: !!process.env.PONTE_CHAVE });
+  if (req.method === 'GET') return json(200, { ok: true, ponte: 'NFS-e Souza Engenharia', versao: VERSAO, node: process.version, regiao: process.env.AWS_REGION || '', chaveObrigatoria: exigeChave() });
   if (req.method !== 'POST') return json(405, { erro: 'Use POST.' });
   const bruto = await req.text();
   if (bruto.length > LIMITE) return json(413, { erro: 'Pedido grande demais.' });
   let p;
   try { p = JSON.parse(bruto); } catch { return json(400, { erro: 'Pedido inválido.' }); }
   const cert = String(p.cert || ''), key = String(p.key || ''), chave = String(process.env.PONTE_CHAVE || '');
-  if (chave && !iguais(req.headers.get('authorization') || '', 'Bearer ' + chave)) return json(401, { erro: 'A chave PONTE_CHAVE do Supabase não é a mesma da Netlify.' });
+  if (exigeChave() && !iguais(req.headers.get('authorization') || '', 'Bearer ' + chave)) return json(401, { erro: 'A chave PONTE_CHAVE do Supabase não é a mesma da Netlify.' });
   if (!/-----BEGIN CERTIFICATE-----/.test(cert) || !/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(key)) return json(400, { erro: 'Faltou o certificado.' });
   if (!daEmpresa(cert) || !parCerto(cert, key)) return json(401, { erro: 'A ponte só aceita o certificado da Souza Engenharia.' });
   let u;
