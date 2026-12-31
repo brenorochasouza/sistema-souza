@@ -663,7 +663,9 @@ window.RDOB = (function () {
     if (!j.ok) throw new Error(j.erro || 'A ponte do Drive recusou o envio.');
     return j;
   }
-  /** Equipe: a original vai pela função ponte-drive, que confere o login e guarda a senha da ponte. */
+  /** Equipe: a original vai pela função ponte-drive, que confere o login e guarda a senha da ponte.
+      Vale quando o banco responde url 'funcao' (acesso_externo_rdo_senha.sql); até lá, o envio é o de sempre. */
+  const pelaFuncao = (cfg) => cfg.ponte.url === 'funcao';
   async function ponteEquipe(dados, corpo) {
     await renovar(false);
     let res;
@@ -792,7 +794,7 @@ window.RDOB = (function () {
     if (rec.apagar) {
       if (fase !== 'print') return;
       try { if (rec.path) await apagarArquivos([rec.path]); } catch (e) { if (e.status !== 404 && e.status !== 400) throw e; }
-      if (rec.driveId && cfg.ponte.url) { try { await (perfil() === 'master' ? ponte({ acao: 'apagar', ids: [rec.driveId] }, cfg) : ponteEquipe({ acao: 'apagar', id: rec.driveId })); } catch { /* fica no Drive */ } }
+      if (rec.driveId && cfg.ponte.url) { try { await (pelaFuncao(cfg) ? ponteEquipe({ acao: 'apagar', id: rec.driveId }) : ponte({ acao: 'apagar', ids: [rec.driveId] }, cfg)); } catch { /* fica no Drive */ } }
       await op('fotos', 'readwrite', (s) => { s.delete(rec.id); });
       F.recs.delete(rec.id);
       return;
@@ -814,7 +816,7 @@ window.RDOB = (function () {
       const ext = /png/i.test(rec.tipo) ? 'png' : /heic|heif/i.test(rec.tipo) ? 'heic' : 'jpg';
       const nome = pasta(`RDO ${p3(d.numero)} - ${sv ? `${sv.num ? sv.num + ' ' : ''}${sv.desc}` : String(f.legenda || '').trim().slice(0, 60) || 'Geral da obra'} - ${String(seq).padStart(2, '0')} (${rec.id.slice(0, 6)})`) + '.' + ext;
       const base64 = await blobBase64(rec.original);
-      const resp = perfil() !== 'master' ? await ponteEquipe({ acao: 'foto', diario: rec.diarioId, foto: rec.id, nome, tipo: rec.tipo }, base64) : await ponte({
+      const resp = pelaFuncao(cfg) ? await ponteEquipe({ acao: 'foto', diario: rec.diarioId, foto: rec.id, nome, tipo: rec.tipo }, base64) : await ponte({
         acao: 'foto',
         obra: pasta(`${obra.contrato ? obra.contrato + ' - ' : ''}${obra.nome || 'Obra'}`),
         dia: pasta(`${d.data} - RDO nº ${p3(d.numero)}`),

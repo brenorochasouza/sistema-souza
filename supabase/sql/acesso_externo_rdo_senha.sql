@@ -1,4 +1,4 @@
--- Projeto RDO. PASSO 2: só depois de a função ponte-drive e a versão nova do portal estarem no ar.
+-- Projeto RDO. PASSO B da senha da ponte: só depois do passo A, da função ponte-drive e da versão nova do portal no ar.
 -- A equipe passa a receber apenas o aviso de que a ponte existe, sem endereço nem senha.
 -- Depois deste passo, trocar a senha no Apps Script e no portal: a antiga já esteve nos aparelhos.
 do $do$
