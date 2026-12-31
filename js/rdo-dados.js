@@ -732,7 +732,7 @@ window.RDOB = (function () {
         acao: 'foto',
         obra: pasta(`${obra.contrato ? obra.contrato + ' - ' : ''}${obra.nome || 'Obra'}`),
         dia: pasta(`${d.data} - RDO nº ${p3(d.numero)}`),
-        nome: pasta(`RDO ${p3(d.numero)} - ${sv ? `${sv.num ? sv.num + ' ' : ''}${sv.desc}` : 'Geral da obra'} - ${String(seq).padStart(2, '0')} (${rec.id.slice(0, 6)})`) + '.' + ext,
+        nome: pasta(`RDO ${p3(d.numero)} - ${sv ? `${sv.num ? sv.num + ' ' : ''}${sv.desc}` : String(f.legenda || '').trim().slice(0, 60) || 'Geral da obra'} - ${String(seq).padStart(2, '0')} (${rec.id.slice(0, 6)})`) + '.' + ext,
         tipo: rec.tipo,
         base64: await blobBase64(rec.original),
       }, cfg);
