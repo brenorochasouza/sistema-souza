@@ -8,7 +8,7 @@
 (function () {
   const cfg = window.SOUZA_CONFIG || {};
   const FUNCAO = String(cfg.rdoUrl || '').replace(/\/+$/, '') + '/functions/v1/assinar', CHAVE = cfg.rdoChave || '';
-  const LOGO = '../img/logo.png?v=1.4.75', FONE = '(71) 99723-7168';
+  const LOGO = '../img/logo.png?v=1.4.76', FONE = '(71) 99723-7168';
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ic = (p) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -66,8 +66,9 @@
         ${f('as-nasc', 'Data de nascimento', 'inputmode="numeric" placeholder="dd/mm/aaaa" maxlength="10" autocomplete="bday"')}
         ${d.pedeCargo ? `<label class="f"><span>Cargo</span><select class="inp" id="as-cargo"><option value="">Escolha</option>${CARGOS[d.papel].map((c) => `<option>${esc(c)}</option>`).join('')}<option value="outro">Outro</option></select></label>
           <div id="as-outro-c" hidden>${f('as-outro', 'Qual?', 'maxlength="80"')}</div>` : ''}
-        <p class="small muted">Nome, CPF${d.pedeCargo ? ' e cargo' : ''} aparecem no contrato${d.rubrica ? ', e as suas iniciais rubricam as páginas' : ''}. A data de nascimento não aparece. Guardamos também a hora, o endereço de internet e o aparelho, só para comprovar esta assinatura. Dúvidas sobre os seus dados: ${FONE}.</p></div></section>
-      <section class="card"><div class="hd"><div><h3>Código de confirmação</h3><p id="as-cst">Vai para o e-mail ${esc(d.email)} e vale por 10 minutos.</p></div></div><div class="bd">
+        <p class="small muted">Nome, CPF${d.pedeCargo ? ' e cargo' : ''} aparecem no contrato${d.rubrica ? ', e as suas iniciais rubricam as páginas' : ''}. A data de nascimento não aparece. Guardamos também o e-mail, a hora, o endereço de internet e o aparelho, só para comprovar esta assinatura. Dúvidas sobre os seus dados: ${FONE}.</p></div></section>
+      <section class="card"><div class="hd"><div><h3>Código de confirmação</h3><p id="as-cst">Informe o seu e-mail. O código chega nele e vale por 10 minutos.</p></div></div><div class="bd">
+        ${f('as-mail', 'Seu e-mail', 'type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="160"')}
         <button class="btn grande" type="button" id="as-pedir">Receber o código</button>
         <div id="as-cod-c" hidden>${f('as-cod', 'Código de 6 números', 'inputmode="numeric" autocomplete="one-time-code" maxlength="7"')}</div></div></section>
       <label class="chk as-ac"><input type="checkbox" id="as-ok"><span>Li o contrato e concordo em assinar por meio eletrônico.</span></label>
@@ -82,9 +83,11 @@
     const libera = () => { $('#as-ir').disabled = !(S.enviado && $('#as-ok').checked); };
     $('#as-ok').addEventListener('change', libera);
     $('#as-pedir').addEventListener('click', async () => {
+      const mail = $('#as-mail').value.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(mail)) { aviso('Confira o seu e-mail: é nele que o código chega.'); $('#as-mail').focus(); return; }
       const b = $('#as-pedir'); b.disabled = true; b.textContent = 'Enviando…'; aviso('');
       let ok = false;
-      try { const j = await chamar('codigo'); ok = true; S.enviado = true; $('#as-cod-c').hidden = false; $('#as-cst').textContent = `Enviado para ${j.email}. Vale por 10 minutos. Se não achar, olhe o lixo eletrônico.`; $('#as-cod').value = ''; $('#as-cod').focus(); libera(); }
+      try { const j = await chamar('codigo', { email: mail }); ok = true; S.enviado = true; $('#as-cod-c').hidden = false; $('#as-cst').textContent = `Enviado para ${j.email}. Vale por 10 minutos. Se não achar, olhe o lixo eletrônico. Errou o e-mail? Corrija e peça outro código.`; $('#as-cod').value = ''; $('#as-cod').focus(); libera(); }
       catch (e) { if (e.motivo === 'espere') { S.enviado = true; $('#as-cod-c').hidden = false; libera(); } aviso(e.message); }
       b.textContent = S.enviado ? 'Enviar outro código' : 'Receber o código'; setTimeout(() => { b.disabled = false; }, ok ? 45000 : 1500);
     });

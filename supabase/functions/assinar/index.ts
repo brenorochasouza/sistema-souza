@@ -145,7 +145,7 @@ async function montarFinal(original: Uint8Array, e: Obj): Promise<Uint8Array> {
     pg.drawLine({ start: { x: L, y: y + 6 }, end: { x: W - L, y: y + 6 }, thickness: 0.6, color: linha }); y -= 10;
     escrever(`${PAPEL[p.papel]}: ${p.nome}${p.cargo ? `, ${p.cargo}` : ""}`, fb, 10.5);
     escrever(`CPF ${cpfFmt(p.cpf)} · assinou em ${quando(p.assinado_em)}`, f, 9.5);
-    escrever(p.meio === "login" ? "Confirmação: login do responsável no sistema da Souza Engenharia" : `Confirmação: código de uso único enviado para ${mascara(p.email)}`, f, 9, cinza);
+    escrever(p.meio === "login" ? "Confirmação: login do responsável no sistema da Souza Engenharia" : `Confirmação: código de uso único enviado para ${mascara(p.email)}, e-mail informado por quem assinou`, f, 9, cinza);
     escrever(`Endereço de internet (IP): ${p.ip || "não informado"}`, f, 9, cinza); y -= 6;
   }
   if (y < 200) { pg = doc.addPage([W, H]); y = H - 60; }
@@ -210,11 +210,12 @@ const pedeCargo = (p: Obj) => p.papel === "testemunha" || !!p.lugar?.pj;
 function paraPessoa(e: Obj, p: Obj) {
   const vez = e.situacao === "aberto" && !p.assinado_em && !e.pessoas.some((a: Obj) => a.ordem < p.ordem && !a.assinado_em && a.papel !== p.papel);
   return {
-    titulo: e.titulo, teste: e.teste, situacao: e.situacao, paginas: e.paginas, papel: p.papel, nome: p.nome, cargo: p.cargo, pedeCargo: pedeCargo(p), rubrica: !!p.lugar?.rub, email: mascara(p.email), assinado_em: p.assinado_em, vez,
+    titulo: e.titulo, teste: e.teste, situacao: e.situacao, paginas: e.paginas, papel: p.papel, nome: p.nome, cargo: p.cargo, pedeCargo: pedeCargo(p), rubrica: !!p.lugar?.rub, assinado_em: p.assinado_em, vez,
     pessoas: e.pessoas.map((x: Obj) => ({ papel: x.papel, nome: x.nome, assinou: !!x.assinado_em })),
   };
 }
 const RECUSA: Record<string, string> = {
+  email: "Confira o seu e-mail.", email_repetido: "Este e-mail já é de outra pessoa que assina este contrato. Use o seu.",
   nao_achei: "Este pedido de assinatura não existe mais.", ja_assinou: "Você já assinou este contrato.", fora_da_vez: "Ainda não é a sua vez de assinar, ou este pedido foi encerrado.",
   codigo_vencido: "O código venceu. Peça outro.", codigo_bloqueado: "Foram muitas tentativas com o código errado. Peça outro.", codigo_errado: "O código não confere. Olhe o e-mail mais recente.",
   nascimento: "Confira a data de nascimento. Quem assina precisa ter 18 anos ou mais.", cpf: "Este CPF não é válido. Confira os números.", cpf_repetido: "Este CPF já assinou este contrato. Cada pessoa assina uma vez.", nome: "Escreva o nome completo, com sobrenome.",
@@ -241,9 +242,11 @@ async function tratar(req: Request): Promise<Response> {
       if (c.acao === "codigo") {
         if (!cfg.correio_url) throw new Recado("O envio de e-mail ainda não foi configurado.", 503, "correio");
         const cod = sorteio(6, "0123456789");
-        conferir(await rpc("assin_codigo", { p_pessoa: p.id, p_hash: await hmac(seg, `codigo:${p.id}:${cod}`), p_ip: ip, p_ap: ap }));
-        await correio(cfg, p.email, `${cod} é o seu código para assinar`, [p.nome ? `Olá, ${p.nome}.` : "Olá.", `Use o código abaixo para assinar "${e.titulo}". Ele vale por 10 minutos. Não passe este código a ninguém, nem à Souza Engenharia.`, "Se você não pediu, ignore este e-mail."], cod);
-        return resp({ ok: true, email: mascara(p.email) });
+        const email = txt(c.email, 160).toLowerCase();
+        if (!EMAIL.test(email)) throw new Recado("Confira o seu e-mail. Se a tela não pede o e-mail, recarregue a página.", 400, "email");
+        conferir(await rpc("assin_codigo_email", { p_pessoa: p.id, p_email: email, p_hash: await hmac(seg, `codigo:${p.id}:${cod}`), p_ip: ip, p_ap: ap }));
+        await correio(cfg, email, `${cod} é o seu código para assinar`, [p.nome ? `Olá, ${p.nome}.` : "Olá.", `Use o código abaixo para assinar "${e.titulo}". Ele vale por 10 minutos. Não passe este código a ninguém, nem à Souza Engenharia.`, "Se você não pediu, ignore este e-mail."], cod);
+        return resp({ ok: true, email });
       }
       if (c.acao === "assinar") {
         if (c.aceite !== true) throw new Recado("Marque que você leu e concorda em assinar.");
@@ -292,15 +295,9 @@ async function tratar(req: Request): Promise<Response> {
       const ps: Obj[] = Array.isArray(c.pessoas) ? c.pessoas : [];
       const papeis = ps.map((p) => p.papel).join(",");
       if (!/^contratada,contratante(,testemunha){0,20}$/.test(papeis)) throw new Recado("Confira quem assina: você, o contratante e as testemunhas.");
-      const emails = new Set<string>();
       const pessoas = ps.map((p, i) => {
-        const x = { papel: p.papel, nome: txt(p.nome, 120), cargo: txt(p.cargo, 80), email: txt(p.email, 160).toLowerCase(), fone: digitos(p.fone).slice(0, 15), lugar: { pag: Number(p.lugar?.pag), x: Number(p.lugar?.x), y: Number(p.lugar?.y), w: Number(p.lugar?.w), k: Math.min(2, Math.max(0.5, Number(p.lugar?.k) || 1)), pj: !!p.lugar?.pj, rub: i ? faixaRub(p.lugar?.rub) : null } };
+        const x = { papel: p.papel, nome: txt(p.nome, 120), cargo: txt(p.cargo, 80), fone: digitos(p.fone).slice(0, 15), lugar: { pag: Number(p.lugar?.pag), x: Number(p.lugar?.x), y: Number(p.lugar?.y), w: Number(p.lugar?.w), k: Math.min(2, Math.max(0.5, Number(p.lugar?.k) || 1)), pj: !!p.lugar?.pj, rub: i ? faixaRub(p.lugar?.rub) : null } };
         if (![x.lugar.pag, x.lugar.x, x.lugar.y, x.lugar.w].every(Number.isFinite)) throw new Recado("O contrato veio sem o lugar das assinaturas.");
-        if (i) {
-          if (!EMAIL.test(x.email)) throw new Recado(`Confira o e-mail de ${x.nome || `quem assina como ${PAPEL[x.papel].toLowerCase()}`}.`);
-          if (emails.has(x.email)) throw new Recado("Cada pessoa precisa de um e-mail próprio: o código é o que prova quem assinou.");
-          emails.add(x.email);
-        }
         return x;
       });
       const bin = atob(String(c.pdf ?? "")), b = Uint8Array.from(bin, (z) => z.charCodeAt(0));
