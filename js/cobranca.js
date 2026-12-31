@@ -710,10 +710,8 @@
         const iss = retido ? r2(val * pct(v('piss')) / 100) : 0;
         const nd = producao(c) && notaDaCobranca(ref, boletoId); // pode ter saído em outra janela
         if (nd) { avisoJaTemNota(nd); return; }
-        // sem parcela dos dois lados não dá para saber se é outro serviço: mostra a parecida e deixa decidir
-        const igual = producao(c) && notas().find((n) => n.situacao !== 'cancelada' && n.ambiente === 'producao' && !(n.ref && ref) && dig((n.tomador || {}).doc) === dig(p.doc) && Math.abs(n.valor - val) < 0.005 && String(n.emitidaEm) >= diasDeHoje(-45));
         const ok = await ui.confirmar({ titulo: producao(c) ? 'Emitir a nota fiscal?' : 'Emitir a nota de teste?',
-          msg: `${brl(val)} para ${p.nome} (${docFmt(p.doc)}).\n${s.nome}.\nSimples: ${pctBR(v('psn'))}. ${retido ? `ISS retido pelo cliente: ${pctBR(v('piss'))}, ${brl(iss)}.` : 'ISS não retido.'}${producao(c) ? '\nA nota vale na hora. Para desfazer, só cancelando.' : ''}${igual ? `\n\nAtenção: já existe a nota nº ${igual.numero}, de mesmo valor, para este cliente (${dataBR(String(igual.emitidaEm).slice(0, 10))}). Só continue se for outro serviço.` : ''}`, ok: 'Emitir' });
+          msg: `${brl(val)} para ${p.nome} (${docFmt(p.doc)}).\n${s.nome}.\nSimples: ${pctBR(v('psn'))}. ${retido ? `ISS retido pelo cliente: ${pctBR(v('piss'))}, ${brl(iss)}.` : 'ISS não retido.'}${producao(c) ? '\nA nota vale na hora. Para desfazer, só cancelando.' : ''}`, ok: 'Emitir' });
         if (!ok) return;
         const bt = $('.mf .primary', el); bt.disabled = true; bt.textContent = 'Emitindo…';
         // mesmo endereço do cliente: é o do tomador (o Emissor Nacional pede o local da obra nos serviços de construção)
