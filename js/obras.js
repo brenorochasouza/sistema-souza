@@ -50,13 +50,8 @@ const STATUS_NOME = Object.fromEntries(STATUS_OBRA);
 const TIPO_NOME = { previsto: 'Previsto', aditivo: 'Aditivo' };
 const LOGO_PADRAO = 'img/logo.png';
 
-const EMPRESA_PADRAO = {
-  nome: 'Souza Engenharia',
-  cnpj: '49.885.935/0001-91',
-  responsavel: 'Eng. Breno Rocha Souza',
-  registro: 'CREA-BA 052098151-0',
-  contato: '(71) 99723-7168 · obras@souzaengenharia.com · www.souzaengenharia.com',
-};
+/** Os dados da empresa vêm do cadastro único (Configurações, aba Empresa). */
+const empresaAtual = () => Object.assign(Sis.empresa.dados(), { contato: Sis.empresa.contato() });
 
 /* ---------- utilidades ---------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -458,7 +453,7 @@ const ACAO_HIST = {
 const TAB = 'obras';
 const S = {
   data: null, modo: 'nuvem', view: 'painel', snap: null,
-  config: { empresa: Object.assign({}, EMPRESA_PADRAO), logo: null },
+  config: { logo: null }, // empresa: dados antigos deste aparelho, de antes do cadastro único
   recarregar: false, filtrosDesp: null, filtrosRec: null,
   get rows() { return Sis.store.mapa(TAB); },
 };
@@ -467,7 +462,7 @@ function filtrosPadrao() {
 }
 async function carregarConfig() {
   const c = await Sis.kv.get('obras-config');
-  if (c) S.config = { empresa: Object.assign({}, EMPRESA_PADRAO, c.empresa || {}), logo: c.logo || null };
+  if (c) S.config = { empresa: c.empresa || null, logo: c.logo || null };
 }
 const salvarConfig = () => Sis.kv.set('obras-config', S.config);
 carregarConfig();
@@ -917,7 +912,7 @@ document.addEventListener('click', (e) => {
 
 /* ---------- marca ---------- */
 const logoAtual = () => S.config.logo || LOGO_PADRAO;
-const marcaHTML = () => `<img src="${logoAtual()}" alt="${esc(S.config.empresa.nome)}">`;
+const marcaHTML = () => `<img src="${logoAtual()}" alt="${esc(empresaAtual().nome)}">`;
 
 
 /* ---------- estrutura ---------- */
@@ -1562,18 +1557,9 @@ function tabelaCategorias(c, classe = 'tbl') {
 }
 
 
-/* ======================= EMPRESA NOS RELATÓRIOS ======================= */
-function cardEmpresa() {
-  const e = S.config.empresa;
-  return `<div class="card"><div class="hd"><div><h3>Obras: empresa nos relatórios</h3><p>Guardado neste aparelho.</p></div></div><div class="bd">
-    <div class="grid2">
-      <label class="f span2"><span>Empresa</span><input class="inp" data-cfg="nome" value="${esc(e.nome)}"></label>
-      <label class="f"><span>CNPJ</span><input class="inp" data-cfg="cnpj" value="${esc(e.cnpj)}"></label>
-      <label class="f"><span>Registro profissional</span><input class="inp" data-cfg="registro" value="${esc(e.registro)}"></label>
-      <label class="f span2"><span>Responsável técnico</span><input class="inp" data-cfg="responsavel" value="${esc(e.responsavel)}"></label>
-      <label class="f span2"><span>Contato</span><input class="inp" data-cfg="contato" value="${esc(e.contato)}"></label>
-    </div>
-    <div class="secao-form" style="margin-top:14px">Logo</div>
+/* ======================= LOGO DOS RELATÓRIOS ======================= */
+function cardLogo() {
+  return `<div class="card"><div class="hd"><div><h3>Logo dos relatórios de obra</h3><p>Guardado só neste aparelho. Os dados da empresa ficam na aba <a href="#/configuracoes/empresa">Empresa</a>.</p></div></div><div class="bd">
     <div class="logo-prev" style="margin-top:6px"><img src="${logoAtual()}" alt="Logo"></div>
     <div class="actions" style="margin-top:8px"><button class="btn sm" data-act="logo">${ic('enviar')}Usar outro logo</button>${S.config.logo ? `<button class="btn sm ghost" data-act="logo-remover">Voltar ao logo padrão</button>` : ''}</div>
   </div></div>`;
@@ -1597,13 +1583,10 @@ ACOES.logo = () => escolherArquivoLocal('image/png,image/jpeg,image/svg+xml,imag
   r.readAsDataURL(f);
 });
 ACOES['logo-remover'] = async () => { S.config.logo = null; await salvarConfig(); render(); };
-document.addEventListener('change', async (e) => {
-  const el = e.target.closest && e.target.closest('[data-cfg]');
-  if (!el) return;
-  S.config.empresa[el.dataset.cfg] = el.value.trim();
-  await salvarConfig();
-  toast('Dados da empresa atualizados.');
-});
+/** O que foi digitado neste aparelho, antes do cadastro único, e é diferente dele. */
+const NOMES_ANTIGOS = { nome: 'Empresa', cnpj: 'CNPJ', registro: 'Registro profissional', responsavel: 'Responsável técnico', contato: 'Contato' };
+const empresaAntiga = () => { const a = S.config.empresa || {}, e = empresaAtual(), p = Sis.empresa.PADRAO, padrao = Object.assign({}, p, { contato: [p.telefone, p.email, p.site].join(' · ') }); return Object.keys(NOMES_ANTIGOS).filter((k) => a[k] && a[k] !== e[k] && a[k] !== padrao[k]).map((k) => [NOMES_ANTIGOS[k], a[k]]); };
+const esquecerAntiga = async () => { S.config.empresa = null; await salvarConfig(); };
 
 /* ---------- categorias de despesa ---------- */
 function cardCategorias() {
@@ -1618,7 +1601,7 @@ function cardCategorias() {
       <button class="btn icon" data-act="cat-remover" data-k="${esc(k)}" ${n === 1 ? 'disabled' : ''} aria-label="Remover">${ic('lixo')}</button>
     </div>`;
   }).join('');
-  return `<div class="card"><div class="hd"><div><h3>Obras: categorias de despesa</h3><p>Valem para todas as obras${S.modo === 'nuvem' ? ' e sincronizam com o celular' : ''}. Para renomear, edite o nome. A primeira da lista é a sugerida nas notas novas.</p></div></div>
+  return `<div class="card"><div class="hd"><div><h3>Categorias de despesa</h3><p>Valem para todas as obras${S.modo === 'nuvem' ? ' e sincronizam com o celular' : ''}. Para renomear, edite o nome. A primeira da lista é a sugerida nas notas novas.</p></div></div>
     <div class="bd"><div class="cat-lista">${linhas}</div>
       <div class="cat-nova"><input class="inp" id="cat-nova" placeholder="Nova categoria, ex.: Frete" maxlength="40"><button class="btn primary" data-act="cat-adicionar">${ic('mais')}Adicionar</button></div>
       
@@ -2188,7 +2171,7 @@ function ligarSugestoes(entrada, caixa, fonte, aoEscolher) {
 const cssStr = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ') + '"';
 
 function rpCabecalho(titulo, subtitulo = '') {
-  const o = S.data.obra, e = S.config.empresa;
+  const o = S.data.obra, e = empresaAtual();
   return `<div class="rp-head"><div class="rp-logo"><img src="${logoAtual()}" alt="${esc(e.nome)}"></div>
     <div class="rp-tit"><h1>${esc(titulo)}</h1>${subtitulo ? `<div>${subtitulo}</div>` : ''}<div>Emitido em ${dataHoraBR(new Date().toISOString())}</div></div></div>
     <div class="rp-obra">
@@ -2285,12 +2268,12 @@ function rpOrcamento(c) {
     <tr class="tot"><td colspan="2">Orçamento de custo atualizado</td><td class="num">${brl(t.orcOriginal)}</td><td class="num">${brl(t.orcAtualizado)}</td><td class="num">${sinal(t.orcAtualizado - t.orcOriginal)}</td></tr></tfoot></table>`;
 }
 function rpAssinatura() {
-  const e = S.config.empresa;
+  const e = empresaAtual();
   if (!e.responsavel) return '';
   return `<div class="rp-assin"><div><b>${esc(e.responsavel)}</b>${e.registro ? `<br>${esc(e.registro)}` : ''}<br>${esc(e.nome)}</div></div>`;
 }
 function rpRodapeEmpresa() {
-  const e = S.config.empresa;
+  const e = empresaAtual();
   return `<p class="obs" style="margin-top:14px;text-align:center">${esc([e.nome, e.cnpj ? 'CNPJ ' + e.cnpj : '', e.contato].filter(Boolean).join(' · '))}</p>`;
 }
 const semLinks = (h) => h.replace(/<a [^>]*>([^<]*)<\/a>/g, '$1');
@@ -2375,7 +2358,7 @@ function montarImpressao(tipo, op = {}) {
   else if (tipo === 'periodo') { html = relatorioPeriodo(op.de, op.ate, op.rec !== false); nome = `Registro financeiro ${op.de || ''} a ${op.ate || ''} - ${obra}`; }
   else { html = relatorioCompleto(); nome = `Relatório completo - ${obra} - ${hojeISO()}`; }
   $('#print-root').innerHTML = `<div class="rp">${html}</div>`;
-  estiloPagina(`${S.config.empresa.nome || ''} · ${obra} · emitido em ${dataHoraBR(new Date().toISOString())}`);
+  estiloPagina(`${empresaAtual().nome || ''} · ${obra} · emitido em ${dataHoraBR(new Date().toISOString())}`);
   return nome;
 }
 function imprimir(tipo, op) {
@@ -2408,7 +2391,7 @@ ACOES.imprimir = (el) => {
    Registro no sistema
    ========================================================= */
 document.body.appendChild(_tip);
-Sis.obrasConfig = { cardCategorias: () => cardCategorias(), cardEmpresa: () => cardEmpresa() };
+Sis.obrasConfig = { empresaAntiga, esquecerAntiga, cardCategorias: () => cardCategorias(), cardLogo: () => cardLogo() };
 /** Resumo das obras em andamento para o Início (refeito só quando uma obra ou o cadastro muda, ou vira o dia). */
 let _resDia = '', _res = null;
 Sis.obrasResumo = () => {

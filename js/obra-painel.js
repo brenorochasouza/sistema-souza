@@ -20,7 +20,9 @@ window.ObraPainel = (function () {
   const R = window.RDO;
   const { esc, dataBR, deISO, isoData, somaDias, difDias } = R;
   const COR_FIS = '#C43E50', COR_FIN = '#2a78d6';
-  const RODAPE = 'Souza Engenharia · CNPJ 49.885.935/0001-91 · (71) 99723-7168 · obras@souzaengenharia.com · www.souzaengenharia.com';
+  /** No portal do Breno vem do cadastro da empresa; na Área do cliente, que não lê esse banco, vale o texto fixo. */
+  const rodape = () => (window.Sis && Sis.empresa && !window.PORTAL_SESSAO ? Sis.empresa.rodape() : RODAPE_FIXO);
+  const RODAPE_FIXO = 'Souza Engenharia · CNPJ 49.885.935/0001-91 · (71) 99723-7168 · obras@souzaengenharia.com · www.souzaengenharia.com';
   const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
   const n = (v) => Number(v) || 0;
   const hoje = () => isoData(new Date());
@@ -204,7 +206,7 @@ window.ObraPainel = (function () {
       <h1 class="oc-tit">${esc(c.titulo || '')}</h1>
       <div class="oc-corpo">${textoRico(c.texto)}</div>
       <div class="oc-ass"><span>Atenciosamente,</span>${String(c.assinatura || 'Souza Engenharia').split('\n').map((l, i) => (i === 0 ? `<b>${esc(l)}</b>` : `<small>${esc(l)}</small>`)).join('')}</div>
-      <footer class="oc-rod">${esc(RODAPE)}</footer>
+      <footer class="oc-rod">${esc(rodape())}</footer>
     </article>`;
   }
   /** Mensagem pronta para avisar a gestão de um comunicado novo. */
@@ -262,7 +264,7 @@ window.ObraPainel = (function () {
   }
 
   return {
-    COR_FIS, COR_FIN, RODAPE, tem, etapas, total, totalOriginal, medicoes, medicaoAte, pctEtapas, fisico, pagos, financeiro, prazo, quinzenas, serie,
+    COR_FIS, COR_FIN, get RODAPE() { return rodape(); }, tem, etapas, total, totalOriginal, medicoes, medicaoAte, pctEtapas, fisico, pagos, financeiro, prazo, quinzenas, serie,
     htmlGrafico, ligar, textoRico, tituloCom, htmlComunicado, mensagemComunicado, htmlRelatorio, imprimir, brl, pct, dataLonga, n3, hoje, porNumero,
   };
 })();

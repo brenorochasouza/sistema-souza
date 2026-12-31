@@ -21,7 +21,7 @@
   const PALETA = ['#B03A6E', '#2C5AA0', '#3B6E22', '#8E4B10', '#7D2E4D', '#146B5C', '#6B5B2E', '#8A3324', '#365E9B', '#5E4B8B'];
   const DURACOES = [15, 30, 45, 60, 90, 120, 180, 240];
   const PX = 64 / 60;
-  const HORA_INI = 13, HORA_FIM = 21;
+  const HORA_INI = 8, HORA_FIM = 20;
 
   const est = { semana: segundaDe(new Date()), dia: null, param: '|' };
   const navegar = () => { if (location.hash !== '#/agenda') location.hash = '#/agenda'; else Sis.desenhar(true); };
@@ -225,7 +225,7 @@
   }
   function formulario(ev, preset = {}) {
     const editando = ev && ev.id;
-    const e = Object.assign({ data: preset.data || isoData(somaDias(est.semana, est.dia || 0)), inicio: preset.hora || '13:00', duracao: 60, titulo: preset.titulo || '', clienteId: preset.clienteId || '', local: '', categoria: categorias()[0].id, obs: '' }, ev || {});
+    const e = Object.assign({ data: preset.data || isoData(somaDias(est.semana, est.dia || 0)), inicio: preset.hora || '08:00', duracao: 60, titulo: preset.titulo || '', clienteId: preset.clienteId || '', local: '', categoria: categorias()[0].id, obs: '' }, ev || {});
     let catSel = e.categoria;
     let corNova = PALETA.find((p) => !categorias().some((c) => c.cor.toUpperCase() === p)) || PALETA[0];
     let seletor;
@@ -243,7 +243,7 @@
       if (!data) { ui.toast('Informe a data.'); return; }
       const v = seletor.valor();
       const dados = {
-        data, inicio: $('[name=inicio]', el).value || '13:00', duracao: Math.max(5, parseInt($('[name=duracao]', el).value, 10) || 60),
+        data, inicio: $('[name=inicio]', el).value || '08:00', duracao: Math.max(5, parseInt($('[name=duracao]', el).value, 10) || 60),
         titulo, clienteId: v.clienteId, local: v.local, categoria: catSel, obs: $('[name=obs]', el).value.trim(),
       };
       store.salvar(T, editando ? e.id : idCurto(), 'evento', dados);

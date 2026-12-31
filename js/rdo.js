@@ -266,7 +266,7 @@
     el.innerHTML = `<div class="pagehead"><div><h1>Diário de obra</h1><p>${master ? `${todas.filter((o) => o.situacao !== 'concluida').length} em andamento` : `${esc(eu.nome || '')}${eu.funcao ? ' · ' + esc(eu.funcao) : ''}`}</p></div>
       <div class="actions">${master ? `<a class="btn" href="${rotaAcessos()}">${icone('chave')}Acessos</a><a class="btn" href="#/rdo/config">${icone('config')}Configurações</a><button class="btn primary" data-a="rdo-nova-obra">${icone('mais')}Nova obra</button>` : `<a class="btn" href="#/rdo/conta">${icone('config')}Minha conta</a>`}</div></div>
       ${syncHTML()}
-      ${faltaCfg ? `<a class="r-aviso" href="${!window.PORTAL_SESSAO && cfg.ponte.url ? '#/configuracoes' : '#/rdo/config'}">${icone('info')}<span>${[!cfg.ponte.url && 'Configure a ponte do Google Drive para guardar as fotos em alta qualidade', !cfg.assinatura && 'envie a imagem da sua assinatura'].filter(Boolean).join(' e ')}.</span></a>` : ''}
+      ${faltaCfg ? `<a class="r-aviso" href="${!window.PORTAL_SESSAO && cfg.ponte.url ? '#/configuracoes/empresa' : '#/rdo/config'}">${icone('info')}<span>${[!cfg.ponte.url && 'Configure a ponte do Google Drive para guardar as fotos em alta qualidade', !cfg.assinatura && 'envie a imagem da sua assinatura'].filter(Boolean).join(' e ')}.</span></a>` : ''}
       ${ehEng() && !eu.assinatura ? `<a class="r-aviso" href="#/rdo/conta">${icone('info')}<span>Envie a imagem da sua assinatura em Minha conta. Ela sai nos diários que você enviar para aprovação.</span></a>` : ''}
       ${htmlFila()}
       <div class="seg r-filtro"><button class="${est.filtro !== 'concluida' ? 'on' : ''}" data-a="rdo-filtro" data-f="andamento">Em andamento</button><button class="${est.filtro === 'concluida' ? 'on' : ''}" data-a="rdo-filtro" data-f="concluida">Concluídas</button></div>
@@ -1507,7 +1507,6 @@
     const c = cfgRdo();
     const p = B.projeto();
     const f = B.fotos.contagem();
-    const campo = (grupo, k, rot, v, extra = '') => `<label class="f ${extra}"><span>${rot}</span><input class="inp" data-cf="${grupo}.${k}" value="${esc(v || '')}"></label>`;
     el.innerHTML = `<div class="ob-topo"><a class="btn icon" href="#/rdo" aria-label="Voltar">${icone('esq')}</a><div class="tit"><b>Configurações do Diário de obra</b><span>Valem para todas as obras e todos os aparelhos</span></div></div>
       ${syncHTML()}
       <div class="cfg">
@@ -1517,11 +1516,11 @@
           <div class="actions"><button class="btn" data-a="rdo-ponte-teste">${icone('check')}Testar a ponte</button><span class="small muted" id="rdo-ponte-st">${f.ponte ? `${f.ponte} ${f.ponte === 1 ? 'foto aguarda' : 'fotos aguardam'} a ponte para subir ao Drive.` : ''}</span></div></div></div>
         ${window.PORTAL_SESSAO ? `<div class="card"><div class="hd"><div><h3>Sua assinatura</h3><p>Imagem que sai no diário quando você aprova. Use uma assinatura em fundo branco ou transparente.</p></div></div><div class="bd">
           <div class="r-logo r-assimg">${c.assinatura ? `<img src="${esc(c.assinatura)}" alt="Assinatura">` : '<span class="muted small">Sem assinatura</span>'}<label class="btn sm">${icone('enviar')}${c.assinatura ? 'Trocar' : 'Enviar'} imagem<input type="file" accept="image/*" data-assinatura hidden></label></div>
-          <div class="grid2" style="margin-top:12px">${campo('responsavel', 'nome', 'Nome', c.responsavel.nome)}${campo('responsavel', 'cargo', 'Cargo', c.responsavel.cargo)}${campo('responsavel', 'registro', 'Registro', c.responsavel.registro)}${campo('responsavel', 'email', 'E-mail', c.responsavel.email)}</div>
-          <p class="small muted">Esses dados entram como responsável nas obras novas.</p></div></div>`
-          : `<div class="card"><div class="hd"><div><h3>Sua assinatura</h3><p>A assinatura, a rubrica e os seus dados agora ficam em <a href="#/configuracoes">Configurações</a>, no quadro "Assinatura e rubrica". Valem para o Diário de obra e para a assinatura de PDFs.</p></div></div></div>`}
-        <div class="card"><div class="hd"><div><h3>Rodapé dos relatórios</h3></div></div><div class="bd"><div class="grid2">
-          ${campo('empresa', 'nome', 'Empresa', c.empresa.nome)}${campo('empresa', 'telefone', 'Telefone', c.empresa.telefone)}${campo('empresa', 'email', 'E-mail', c.empresa.email)}${campo('empresa', 'site', 'Site', c.empresa.site)}</div></div></div>
+          <p class="small muted">${esc([c.responsavel.nome, c.responsavel.cargo, c.responsavel.registro].filter(Boolean).join(', '))}. Seus dados vêm do cadastro da empresa, em Configurações, no portal da Souza.</p></div></div>`
+          : `<div class="card"><div class="hd"><div><h3>Sua assinatura</h3><p>A assinatura, a rubrica e os seus dados agora ficam em <a href="#/configuracoes/empresa">Configurações</a>, na aba Empresa. Valem para o Diário de obra e para a assinatura de PDFs.</p></div></div></div>`}
+        <div class="card"><div class="hd"><div><h3>Sua empresa nos relatórios</h3></div></div><div class="bd">
+          <p>${esc([c.empresa.nome, c.empresa.telefone, c.empresa.email, c.empresa.site].filter(Boolean).join(' · '))}</p>
+          <p class="small muted">Vem do cadastro da empresa, em ${window.PORTAL_SESSAO ? 'Configurações, no portal da Souza' : '<a href="#/configuracoes/empresa">Configurações</a>'}.</p></div></div>
         <div class="card"><div class="hd"><div><h3>Importar obra</h3><p>Traz uma obra de outro sistema: cadastro, diários e fotos, a partir do pacote .zip de importação.</p></div></div><div class="bd">
           <div class="actions"><label class="btn">${icone('enviar')}Escolher pacote (.zip)<input type="file" accept=".zip,application/zip" data-importar hidden></label></div>
           <p class="small muted">Use no computador, com internet, e deixe a tela aberta até as fotos terminarem de subir.</p></div></div>

@@ -53,11 +53,6 @@
   const ETAPAS_PADRAO = ['SERVIÇOS TÉCNICOS', 'ADMINISTRAÇÃO', 'SERVIÇOS PRELIMINARES', 'DEMOLIÇÕES, RETIRADAS E RECOMPOSIÇÕES',
     'ALVENARIAS E DIVISÓRIAS', 'PISOS E REVESTIMENTOS', 'FORROS', 'PORTAS, PORTAS ESPECIAIS E ESQUADRIAS METÁLICAS', 'PINTURA',
     'INSTALAÇÕES', 'LIMPEZA'];
-  const EMPRESA_PADRAO = {
-    nome: 'Souza Engenharia', cnpj: '49.885.935/0001-91', responsavel: 'Eng. Breno Rocha Souza',
-    cargo: 'Diretor da Souza Engenharia', registro: 'CREA-BA 052098151-0', telefone: '(71) 99723-7168',
-    email: 'obras@souzaengenharia.com', site: 'www.souzaengenharia.com', cidade: 'Salvador',
-  };
   const CONFIG_PADRAO = { bdi: 36, bdiRotulo: 'BDI + LUCRO + IMPOSTO', imposto: 0, impostoBase: 'custo_bdi', impostoRotulo: 'IMPOSTOS', validade: 30, observacoes: '' };
   /** Base do imposto na obra por preço global. */
   const BASES_IMP = [['custo_bdi', 'Custo direto + BDI'], ['custo', 'Só o custo direto']];
@@ -180,7 +175,7 @@
   function config() {
     const r = store.get(T, ID_CONFIG);
     const c = (r && r.dados) || {};
-    return Object.assign({}, CONFIG_PADRAO, c, { empresa: Object.assign({}, EMPRESA_PADRAO, c.empresa || {}) });
+    return Object.assign({}, CONFIG_PADRAO, c, { empresa: Object.assign(Sis.empresa.dados(), { cargo: Sis.empresa.dados().cargoOrc }) });
   }
   function salvarConfig(c) { store.salvar(T, ID_CONFIG, 'config', c); }
 
@@ -2541,40 +2536,35 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
   /* =========================================================
      Configurações: cabeçalho e padrões dos orçamentos
      ========================================================= */
-  function cardConfig() {
-    const c = config(), e = c.empresa;
+  /** Coluna da esquerda e da direita da aba Orçamentos. */
+  function cardsConfig() {
+    const c = config();
     const f = (k, rot, v, extra = '') => `<label class="f ${extra}"><span>${rot}</span><input class="inp" data-oc="${k}" value="${esc(v ?? '')}"></label>`;
-    return `<div class="card"><div class="hd"><div><h3>Orçamentos: cabeçalho e padrões</h3><p>Vale para todos os aparelhos.</p></div></div><div class="bd">
+    const salvar = '<div class="actions" style="margin-top:12px"><button class="btn primary" data-a="orc-cfg-salvar">Salvar</button></div>';
+    return [`<div class="card"><div class="hd"><div><h3>Padrões de um orçamento novo</h3><p>Você ainda pode mudar em cada orçamento.</p></div></div><div class="bd">
       <div class="grid2">
-        ${f('empresa.nome', 'Empresa', e.nome)}${f('empresa.cnpj', 'CNPJ', e.cnpj)}
-        ${f('empresa.responsavel', 'Responsável técnico', e.responsavel)}${f('empresa.cargo', 'Cargo', e.cargo)}
-        ${f('empresa.registro', 'Registro profissional', e.registro)}${f('empresa.cidade', 'Cidade (para a data)', e.cidade)}
-        ${f('empresa.telefone', 'Telefone', e.telefone)}${f('empresa.email', 'E-mail', e.email)}
-        ${f('empresa.site', 'Site', e.site, 'span2')}
-        ${f('bdi', 'BDI padrão (%)', cru(c.bdi))}${f('validade', 'Validade padrão (dias)', c.validade)}
-        ${f('bdiRotulo', 'Nome do BDI', c.bdiRotulo, 'span2')}
-        ${f('imposto', 'Imposto padrão na obra por preço global (%)', cru(c.imposto))}
+        ${f('bdi', 'BDI padrão (%)', cru(c.bdi))}${f('bdiRotulo', 'Nome do BDI', c.bdiRotulo)}
+        ${f('imposto', 'Imposto na obra por preço global (%)', cru(c.imposto))}${f('impostoRotulo', 'Nome do imposto', c.impostoRotulo)}
         <label class="f"><span>Imposto sobre</span><select class="inp" data-oc="impostoBase">${BASES_IMP.map(([k, n]) => `<option value="${k}" ${c.impostoBase === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-        ${f('impostoRotulo', 'Nome do imposto', c.impostoRotulo, 'span2')}
-        <label class="f span2"><span>Observações padrão de um orçamento novo</span><textarea class="inp" data-oc="observacoes" rows="4" placeholder="Ex.: Prazo de execução, forma de pagamento">${esc(c.observacoes || '')}</textarea></label>
-      </div>
-      <div class="actions" style="margin-top:12px"><button class="btn primary" data-a="orc-cfg-salvar">Salvar</button></div>
-      ${htmlModelosServ()}</div></div>`;
+        ${f('validade', 'Validade (dias)', c.validade)}
+        <label class="f span2"><span>Observações</span><textarea class="inp" data-oc="observacoes" rows="4" placeholder="Ex.: Prazo de execução, forma de pagamento">${esc(c.observacoes || '')}</textarea></label>
+      </div>${salvar}</div></div>`,
+    `<div class="card"><div class="bd cfg-mods">${htmlModelosServ()}</div></div>`];
   }
   A['orc-cfg-salvar'] = () => {
     const c = config();
-    const novo = { empresa: Object.assign({}, c.empresa), bdi: c.bdi, validade: c.validade, bdiRotulo: c.bdiRotulo, imposto: c.imposto, impostoBase: c.impostoBase, impostoRotulo: c.impostoRotulo, observacoes: c.observacoes };
+    const novo = { bdi: c.bdi, validade: c.validade, bdiRotulo: c.bdiRotulo, imposto: c.imposto, impostoBase: c.impostoBase, impostoRotulo: c.impostoRotulo, observacoes: c.observacoes };
     if (c.modelosServ) novo.modelosServ = c.modelosServ;
     for (const el of $$('[data-oc]')) {
       const k = el.dataset.oc, v = el.value.trim();
-      if (k.startsWith('empresa.')) novo.empresa[k.slice(8)] = v;
-      else if (k === 'bdi') { const r = lerNumero(v); if (!r || r.v === null) { el.classList.add('erro'); ui.toast('Confira o BDI padrão.'); return; } novo.bdi = r.v; }
+      if (k === 'bdi') { const r = lerNumero(v); if (!r || r.v === null) { el.classList.add('erro'); ui.toast('Confira o BDI padrão.'); return; } novo.bdi = r.v; }
       else if (k === 'imposto') { const r = lerNumero(v); if (!r || (r.v !== null && r.v < 0)) { el.classList.add('erro'); ui.toast('Confira o imposto padrão.'); return; } novo.imposto = r.v === null ? 0 : r.v; }
       else if (k === 'impostoRotulo' || k === 'bdiRotulo') novo[k] = v || CONFIG_PADRAO[k];
       else if (k === 'validade') { const n = v === '' ? null : parseInt(v, 10); if (n !== null && !(n >= 0)) { el.classList.add('erro'); return; } novo.validade = n; }
       else novo[k] = k === 'observacoes' ? el.value : v;
     }
     salvarConfig(novo);
+    Sis.desenhar(true);
     ui.toast('Padrões dos orçamentos salvos.');
   };
 
@@ -2755,7 +2745,7 @@ ${xf(6, 4, 1, 0, C)}</cellXfs>
   /* =========================================================
      Registro no sistema
      ========================================================= */
-  Sis.orcamentosConfig = { card: cardConfig };
+  Sis.orcamentosConfig = { cards: cardsConfig };
   Sis.orcamentos = { lista: listaOrc, calcular, calcServ, extenso, lerNumero, interpretarPlanilha, gerarXlsx, lerXlsx, lerLinhasXlsx, ehServ,
     resumo, doServico, soltosDe, porStatus, ligar, criarPara, novo: novoOrcamento, um: (id) => { const r = registro(id); return r ? normalizar(Object.assign({ id }, copia(r.dados))) : null; } };
   Sis.menu = popover; // menu suspenso, para os outros módulos
