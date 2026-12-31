@@ -695,6 +695,17 @@ window.RDOB = (function () {
     if (!j || !j.ok) throw new Error((j && j.erro) || 'A ponte do Drive não respondeu como esperado.');
     return j;
   }
+  /** Chama uma função do banco do Diário com o login aberto. Devolve a resposta; recusa vira erro com a mensagem dela. */
+  async function funcao(nome, dados) {
+    if (!S.sb || !S.sessao) throw new Error('Entre de novo no sistema para continuar.');
+    await renovar(false);
+    let res;
+    try { res = await fetch(url('/functions/v1/' + nome), { method: 'POST', headers: { apikey: S.sb.chave, Authorization: 'Bearer ' + S.sessao.access_token, 'Content-Type': 'application/json' }, body: JSON.stringify(dados) }); }
+    catch (e) { throw new Error('Não foi possível falar com o servidor. Confira a internet.'); }
+    const j = await res.json().catch(() => null);
+    if (!j || !j.ok) throw new Error((j && j.erro) || 'O servidor não respondeu como esperado. Tente de novo em instantes.');
+    return j;
+  }
   const blobBase64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
 
   /* ---------------- fila de fotos ---------------- */
@@ -890,7 +901,7 @@ window.RDOB = (function () {
 
   return {
     TAB, store, sync, estado, iniciar, conectar, desconectar, config, salvarConfig, fotos, ponte, enviarArquivo, apagarArquivos, listarArquivos, urlPublica, rpc,
-    nomePasta: (s) => pasta(s), blobBase64: (b) => blobBase64(b), p3: (n) => p3(n),
+    funcao, nomePasta: (s) => pasta(s), blobBase64: (b) => blobBase64(b), p3: (n) => p3(n),
     perfil, eu: () => S.eu, atualizarEu, criarLogin, trocarSenha, igualarSenha, emailUsuario,
     conectado: () => !!(S.sb && S.sessao),
     pronto: () => !!S.pronto,

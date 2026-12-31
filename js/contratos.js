@@ -128,7 +128,7 @@
      Enquanto o contrato está em elaboração, o valor e o cronograma são os da forma de pagamento
      registrada na aprovação. "Escrever à mão" (pagManual) desliga; assinado, nada muda. */
   const FORMAS = { parcelado: 'Parcelado', entrada: 'Entrada + parcelas', entrega: 'Por entrega', medicao: 'Por medição' };
-  const segue = (ct) => !!(ct && ct.sid && ct.situacao !== 'assinado' && !ct.pagManual);
+  const segue = (ct) => !!(ct && ct.sid && ct.situacao !== 'assinado' && !ct.coleta && !ct.pagManual);
   const pagoEm = (ct) => { const s = ct && ct.sid && Sis.comercial ? Sis.comercial.servico(ct.sid) : null; return s && s.etapa === 'aprovado' && s.contrato && !s.contrato.pendente ? s : null; };
   function aplicarPagamento(ct) {
     const s = segue(ct) && pagoEm(ct); if (!s) return false;
@@ -163,7 +163,7 @@
       contratante: contratanteDe(cid),
       objeto: m.objeto || nomeOrc || (s ? s.tipo : ''), local: c.nome ? emNome(c.nome) : '', entregavel: '', prazo: m.prazo || '30 dias',
       valor, cronograma: s ? cronogramaDe(s) : [{ quando: 'Assinatura do Contrato', valor }],
-      pagamento: { pix: true, boleto: true }, responsaveis: (m.resp || [M.RESP_BRENO]).map(respDe), testemunhas: true,
+      pagamento: { pix: true, boleto: true }, responsaveis: (m.resp || [M.RESP_BRENO]).map(respDe), testemunhas: 0,
     };
     await salvar(ct, await textoModelo(m));
     return ct.id;
@@ -241,8 +241,16 @@
     return out;
   }
 
+  /** Quantas testemunhas o contrato tem. Os contratos antigos guardavam só sim ou não (sim eram duas). */
+  const MAX_TEST = 20;
+  const nTest = (ct) => (ct.testemunhas === true ? 2 : Math.min(MAX_TEST, Math.max(0, Math.floor(Number(ct.testemunhas) || 0))));
+  /** O fecho dos modelos fala em testemunhas: sem nenhuma, a frase sai; com uma, vai para o singular. */
+  const FRASE_TEST = /,?\s*na presença das testemunhas abaixo[ -]assinadas/gi;
+  const fecho = (texto, n) => (n > 1 ? texto : String(texto || '').replace(FRASE_TEST, n ? ', na presença da testemunha abaixo assinada' : ''));
+
   /** Documento no papel timbrado (tela e impressão). */
   function documento(ct, texto, { emp = cfg().empresa } = {}) {
+    const nT = nTest(ct); texto = fecho(texto, nT);
     const vars = variaveis(ct, emp), k = ct.contratante || {}, nomeK = String(k.nome || '').trim().toUpperCase();
     const logo = LOGO();
     const ass = (rot, linhas) => `<div class="ct-as"><i></i><b>${rot}</b>${linhas.map((x, i) => (i === 0 ? `<b>${esc(x)}</b>` : `<span>${esc(x)}</span>`)).join('')}</div>`;
@@ -250,7 +258,7 @@
     const assinaturas = `<div class="ct-assin"><div class="ct-ass2">
         ${ass('CONTRATANTE', [nomeK, doc ? `${doc.length === 11 ? 'CPF' : 'CNPJ'}: ${docFmt(doc)}` : ''].filter(Boolean))}
         ${ass(`CONTRATADA, ${emp.nome}`, [emp.razao, `CNPJ: ${emp.cnpj}`])}</div>
-      ${ct.testemunhas ? `<div class="ct-test"><b>Testemunhas</b><div class="ct-ass2">${[1, 2].map((n) => `<div class="ct-as"><i></i><span>Nome:</span><span>CPF:</span></div>`).join('')}</div></div>` : ''}</div>`;
+      ${nT ? `<div class="ct-test"><b>${nT > 1 ? 'Testemunhas' : 'Testemunha'}</b><div class="ct-ass2">${Array.from({ length: nT }, () => `<div class="ct-as"><i></i><span>Nome:</span><span>CPF:</span></div>`).join('')}</div></div>` : ''}</div>`;
     const linhas = [
       `<h1 class="ct-tit">Contrato de prestação de serviços</h1>
        <div class="oc-ref ct-ref"><div><span>Contratante</span><b>${esc(nomeK || '-')}</b></div><div><span>Objeto</span><b>${esc([ct.objeto, ct.local].filter(Boolean).join(' '))}</b></div>${ct.codigo ? `<div><span>Contrato</span><b>${esc(ct.codigo)}</b></div>` : ''}</div>`,
@@ -302,7 +310,8 @@
   /* ---------------- telas ---------------- */
   const est = { aba: 'contratos', filtro: 'abertos', id: null, ct: null, texto: null, carregando: false, salvo: true, tPrev: null, tSalvar: null, mid: null, mod: null };
   const SIT = { rascunho: { cls: 'atencao', rot: 'Em elaboração' }, assinado: { cls: 'ok', rot: 'Assinado' } };
-  const chip = (ct) => { const s = SIT[ct.situacao] || SIT.rascunho; return `<span class="chip ${s.cls}">${esc(s.rot)}</span>`; };
+  const sit = (ct) => (ct.coleta && ct.situacao !== 'assinado' ? { cls: 'info', rot: 'Colhendo assinaturas' } : SIT[ct.situacao] || SIT.rascunho);
+  const chip = (ct) => { const s = sit(ct); return `<span class="chip ${s.cls}">${esc(s.rot)}</span>`; };
 
   function telaLista() {
     const cs = contratos();
@@ -331,7 +340,8 @@
   }
 
   /* ---------- editor do contrato ---------- */
-  const travado = () => est.ct && est.ct.situacao === 'assinado';
+  const travado = () => est.ct && (est.ct.situacao === 'assinado' || !!est.ct.coleta);
+  const avisoTest = (n) => (n === 1 ? 'Com uma só, o contrato vale, mas a cobrança direta na Justiça pede duas (CPC, art. 784, III).' : n ? '' : 'Sem testemunhas, assinam só você e o contratante, e a frase sobre elas sai do contrato.');
   function telaEditor() {
     const ct = est.ct, k = ct.contratante || {};
     const dis = travado() ? 'disabled' : '';
@@ -344,11 +354,13 @@
         <input class="inp" data-rp="registro" value="${esc(r.registro || '')}" placeholder="CREA nº" ${dis}>
         <button class="btn icon sm" data-a="ct-rp-tirar" data-i="${i}" aria-label="Tirar o responsável" ${dis}>${icone('lixo')}</button></div>`).join('');
     return `<div class="ob-topo"><a class="btn icon" href="#/contratos" aria-label="Voltar">${icone('esq')}</a>
-        <div class="tit"><b>${esc(ct.codigo || 'Contrato')}${k.nome ? ` · ${esc(String(k.nome).trim())}` : ''}</b><span>${esc(modelo(ct.modelo).nome)} · ${esc((SIT[ct.situacao] || SIT.rascunho).rot)} · <span data-q="salvo">${est.salvo ? 'Salvo' : 'Salvando…'}</span></span></div>
+        <div class="tit"><b>${esc(ct.codigo || 'Contrato')}${k.nome ? ` · ${esc(String(k.nome).trim())}` : ''}</b><span>${esc(modelo(ct.modelo).nome)} · ${esc(sit(ct).rot)} · <span data-q="salvo">${est.salvo ? 'Salvo' : 'Salvando…'}</span></span></div>
         <div class="actions"><button class="btn icon" data-a="ct-excluir" aria-label="Excluir o contrato" title="Excluir o contrato">${icone('lixo')}</button>
-          ${travado() ? `<button class="btn" data-a="ct-reabrir">${icone('editar')}<span>Reabrir para editar</span></button>` : `<button class="btn" data-a="ct-assinado">${icone('check')}<span>Marcar como assinado</span></button>`}
-          <button class="btn primary" data-a="ct-imprimir">${icone('imprimir')}<span>Imprimir / PDF</span></button></div></div>
-      ${avisoParcelas(ct)}${travado() ? `<div class="card ct-aviso"><div class="bd">${icone('info')}<span>Contrato assinado em ${esc(dataBR(ct.assinadoEm || ''))}. Para mudar alguma coisa, reabra para editar.</span></div></div>` : ''}
+          ${ct.situacao === 'assinado' ? `<button class="btn" data-a="ct-reabrir">${icone('editar')}<span>Reabrir para editar</span></button>` : ct.coleta ? '' : `<button class="btn" data-a="ct-assinado">${icone('check')}<span>Marcar como assinado</span></button>`}
+          <button class="btn ${travado() ? 'primary' : ''}" data-a="ct-imprimir">${icone('imprimir')}<span>Imprimir / PDF</span></button>
+          ${travado() ? '' : `<button class="btn primary" data-a="ct-assinar">${icone('assinar')}<span>Assinar</span></button>`}</div></div>
+      <div data-q="coleta">${Sis.contratoAssinar ? Sis.contratoAssinar.html(ct) : ''}</div>
+      ${avisoParcelas(ct)}${ct.situacao === 'assinado' ? `<div class="card ct-aviso"><div class="bd">${icone('info')}<span>Contrato assinado em ${esc(dataBR(ct.assinadoEm || ''))}. Para mudar alguma coisa, reabra para editar.</span></div></div>` : ''}
       <div class="ct-ed">
         <div class="ct-form">
           <section class="card" data-q="contratante"><div class="hd"><div><h3>Contratante</h3><p data-q="cadst">${statusCad(ct)}</p></div>
@@ -368,7 +380,8 @@
           <section class="card"><div class="hd"><div><h3>Responsáveis e assinaturas</h3></div></div><div class="bd">
             <div class="ct-sub">Responsáveis técnicos</div><div data-q="resp">${resp}</div>
             <button class="btn sm ghost" data-a="ct-rp-mais" ${dis}>${icone('mais')}Responsável</button>
-            <label class="chk" style="margin-top:10px"><input type="checkbox" data-ct="testemunhas" ${ct.testemunhas ? 'checked' : ''} ${dis}><span>Linhas para duas testemunhas</span></label></div></section>
+            <label class="f" style="margin-top:12px;max-width:220px"><span>Quantas testemunhas</span><input class="inp" type="number" min="0" max="${MAX_TEST}" step="1" inputmode="numeric" data-ct="testemunhas" value="${nTest(ct)}" ${dis}></label>
+            <p class="small muted" data-q="avtest" style="margin:6px 0 0">${avisoTest(nTest(ct))}</p></div></section>
           <section class="card"><div class="hd"><div><h3>Texto do contrato</h3><p>As cláusulas e os parágrafos são numerados sozinhos.</p></div>
             <div class="actions"><button class="btn sm ghost" data-a="ct-texto-modelo" ${dis}>Voltar ao texto do modelo</button></div></div>
             <div class="bd"><textarea class="inp ct-txt" data-q="texto" spellcheck="true" ${dis}>${esc(est.texto || '')}</textarea>${ajudaMarcacao()}</div></section>
@@ -469,9 +482,11 @@
       if (est.texto == null) { el.innerHTML = est.falhou ? `<div class="card"><div class="empty"><b>O texto deste contrato não abriu</b>Os dados (cliente, valor e parcelas) estão guardados. O texto pode ser montado de novo a partir do modelo.<p class="actions" style="justify-content:center;margin-top:14px"><a class="btn" href="#/contratos">Voltar</a><button class="btn primary" data-a="ct-remontar">Montar do modelo</button></p></div></div>` : '<div class="empty">Abrindo o contrato…</div>'; return; }
       el.innerHTML = telaEditor();
       ligarEditor(el, false);
+      if (Sis.contratoAssinar) Sis.contratoAssinar.atualizar(r.id);
       return;
     }
     est.id = null; est.ct = null;
+    if (Sis.contratoAssinar) Sis.contratoAssinar.conferir();
     el.innerHTML = `<div class="pagehead"><div><h1>Contratos</h1><p>Contratos de prestação de serviços no papel timbrado</p></div>
         <div class="actions"><button class="btn primary" data-a="ct-novo">${icone('mais')}Novo contrato</button></div></div>
       <nav class="ob-abas">${[['contratos', 'Contratos'], ['modelos', 'Modelos']].map(([k, r]) => `<a href="#/contratos?aba=${k}" class="${est.aba === k ? 'ativo' : ''}">${r}</a>`).join('')}</nav>
@@ -533,6 +548,7 @@
         const p = t.dataset.ct;
         let v = t.type === 'checkbox' ? t.checked : t.value;
         if (p === 'valor') v = valorDe(v);
+        if (p === 'testemunhas') { v = nTest({ testemunhas: v }); const q = $('[data-q=avtest]', el); if (q) q.textContent = avisoTest(v); }
         setPath(est.ct, p, v);
       } else if (t.dataset.cr) {
         const i = +t.closest('[data-i]').dataset.i, l = est.ct.cronograma[i]; if (!l) return;
@@ -623,7 +639,7 @@
     est.texto = await textoModelo(m); est.salvo = false; await salvarAgora(); Sis.desenhar(true);
   };
   A['ct-assinado'] = async () => {
-    if (!est.ct) return;
+    if (!est.ct || est.ct.coleta) return;
     await salvarAgora();
     const daArea = est.ct.sid && Sis.ligacoes ? Sis.ligacoes.doServico(est.ct.sid).areaServicos : [];
     ui.abrirModal({
@@ -635,7 +651,7 @@
         const d = $('[name=data]', m.el).value, link = $('[name=link]', m.el).value.trim(); if (!d) return;
         if (link && !/^https?:\/\/\S+$/.test(link)) { $('[name=link]', m.el).classList.add('erro'); ui.toast('Isso não parece um link.'); return; }
         Object.assign(est.ct, { situacao: 'assinado', assinadoEm: d }, link ? { linkAssinado: link } : {}); await salvar(est.ct, null);
-        if (link && Sis.areaCliente) daArea.forEach((x) => { const sv = Sis.areaCliente.servico(x.id); if (sv && sv.contratoUrl !== link) { sv.contratoUrl = link; Sis.areaCliente.salvarServico(sv); } });
+        linkNaArea(est.ct.sid, link);
         m.fechar(); const sid = est.ct && est.ct.sid; ui.toast('Contrato marcado como assinado.', '', sid && Sis.ligacoes && Sis.comercial.servico(sid) ? { rot: 'Próximos passos', fn: () => Sis.ligacoes.abrir(sid) } : null); Sis.desenhar(true);
       } }],
     });
@@ -647,6 +663,7 @@
   };
   A['ct-excluir'] = async () => {
     if (!est.ct) return;
+    if (est.ct.coleta) { ui.toast('As assinaturas deste contrato estão abertas. Cancele o envio antes de excluir.'); return; }
     if (!(await ui.confirmar({ titulo: 'Excluir o contrato?', msg: `${est.ct.codigo || 'Contrato'} de ${String((est.ct.contratante || {}).nome || '').trim()}. O serviço em Clientes continua.`, ok: 'Excluir', perigo: true }))) return;
     const id = est.ct.id; est.id = null; est.ct = null;
     store.excluirComDesfazer(T, id, 'Contrato excluído.', () => { location.hash = `#/contratos/${id}`; }); location.hash = '#/contratos';
@@ -683,7 +700,21 @@
     const c = cfg().modelos; delete c[m.id]; salvarCfg({ modelos: c }); est.mod = null; location.hash = '#/contratos?aba=modelos';
   };
 
-  Sis.contratos = { seguirServico, oferecer, criar, contratos, contrato, doServico, documento, blocos, variaveis, modelos, ungz, sigla };
+  /** O contrato aberto e o que contrato-assinar.js precisa para gerar o PDF e travar a edição. */
+  const aberto = () => (est.ct && est.texto != null ? { ct: est.ct, texto: est.texto, html: documento(est.ct, est.texto) } : null);
+  /** Muda campos de um contrato, aberto ou não, e grava. */
+  async function mudarContrato(id, campos) {
+    const meu = est.ct && est.ct.id === id; if (meu) await salvarAgora();
+    const ct = meu ? est.ct : contrato(id); if (!ct) return;
+    await salvar(Object.assign(ct, campos), null);
+  }
+  /** O link do PDF assinado também entra no contrato deste serviço, na Área do cliente. */
+  function linkNaArea(sid, link) {
+    if (!sid || !link || !Sis.areaCliente || !Sis.ligacoes) return;
+    Sis.ligacoes.doServico(sid).areaServicos.forEach((x) => { const sv = Sis.areaCliente.servico(x.id); if (sv && sv.contratoUrl !== link) { sv.contratoUrl = link; Sis.areaCliente.salvarServico(sv); } });
+  }
+
+  Sis.contratos = { aberto, salvarAgora, mudarContrato, linkNaArea, nTest, LOGO, seguirServico, oferecer, criar, contratos, contrato, doServico, documento, blocos, variaveis, modelos, ungz, sigla };
   Sis.modulo({
     id: 'contratos', nome: 'Contratos', desc: 'Contratos no papel timbrado', icone: 'contrato', sistema: true, render,
     buscar(t) {

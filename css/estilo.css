@@ -2913,3 +2913,26 @@ img.pp-fundo{filter:grayscale(1)}
 .pr-manter{display:grid;gap:10px;margin-bottom:12px}
 .pr-manter small{display:block}
 @media(max-width:600px){.pr-mudou{flex-direction:column;align-items:stretch}}
+
+/* ---------- assinatura de contratos: quem assina, acompanhamento e página pública ---------- */
+.ca-card{margin-bottom:14px}
+.ca-q{display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line-3)}
+.ca-q:last-child{border:0}
+.ca-q>div{min-width:0}
+.ca-q b{display:block;font-weight:600;font-size:14.5px}
+.ca-q small{display:block;color:var(--muted);font-size:12.5px;line-height:1.45;overflow-wrap:anywhere}
+.ca-n{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex:none;font-weight:600;font-size:14px;background:#EFEDE9;color:var(--muted)}
+.ca-n .ic{width:16px;height:16px}
+.ca-n.ok{background:var(--ok-bg);color:var(--ok)}
+.ca-n.vez{background:var(--brand);color:#fff}
+.ca-ac{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.ca-p{border:1px solid var(--line-2);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.ca-p h4{margin:0 0 8px;font-size:14px;font-weight:600;display:flex;gap:8px;align-items:center}
+.ca-passos{margin:0 0 12px;padding-left:20px;font-size:14px;line-height:1.5}
+.ca-passos li{margin-bottom:10px}
+.pt .as-form .card,.pt .as-form~.card{margin-top:14px}
+.as-form .f{margin-bottom:10px}
+#as-pedir{margin-bottom:10px}
+.vf .btn.grande{width:100%}
+.as-ac{align-items:flex-start;margin:14px 2px;font-size:14px}
+@media (max-width:620px){.ca-card .ca-q{grid-template-columns:34px 1fr}.ca-card .ca-ac{grid-column:2;justify-content:flex-start}}
