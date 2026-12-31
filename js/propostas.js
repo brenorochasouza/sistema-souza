@@ -419,7 +419,7 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
 
   /* ---------------- documento A4 ---------------- */
   /** Torre vista de baixo, desenhada: é a capa sem foto e o fundo claro das páginas. */
-  const TORRE = (() => {
+  const torre = (luzes) => {
     const V = [610, -560], E = [452, 1240], FACES = [[[-620, 1560], 9, 0], [[1180, 1420], 7, 1]];
     const pt = (F, u, k) => [0, 1].map((i) => (V[i] + ((1 - u) * E[i] + u * F[i] - V[i]) * k).toFixed(1)).join(' ');
     let s = '';
@@ -430,15 +430,18 @@ O trabalho compreende a análise da documentação da obra (contrato, proposta, 
         for (let x = 0; x < n; x++) {
           // vidro: reflexo do céu em faixa diagonal, com variação pequena entre os panos
           const m = (x * 31 + y * 17 + x * y * 7 + lado * 5) % 23, d = (x / n) * 9 - y * 0.62 + (lado ? 7 : 3.5), brilho = Math.exp(-d * d / 14);
-          const luz = Math.round((lado ? 30 + 34 * brilho : 58 + 92 * brilho) + (m % 7) * (lado ? 1.6 : 2.6)), c = `rgb(${luz},${luz + 4},${luz + 10})`;
+          const luz = Math.round((lado ? 30 + 34 * brilho : 58 + 92 * brilho) + (m % 7) * (lado ? 1.6 : 2.6)), q = (m * 13 + y * 7) % 5;
+          // capa: algumas janelas acesas em tom quente; nas páginas internas fica tudo em cinza
+          const c = luzes && (m === 4 || m === 15) && y > 2 ? `rgb(${226 + q * 4},${170 + q * 6},${104 + q * 5})` : `rgb(${luz},${luz + 4},${luz + 10})`;
           s += `<path d="M${pt(F, (x + 0.06) / n, k * 0.996)}L${pt(F, (x + 0.94) / n, k * 0.996)}L${pt(F, (x + 0.94) / n, k2 * 1.012)}L${pt(F, (x + 0.06) / n, k2 * 1.012)}Z" fill="${c}"/>`;
         }
         k = k2;
       }
     });
     return s;
-  })();
-  const fachada = (cls) => `<svg class="${cls}" viewBox="0 0 794 1123" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="794" height="1123" fill="#15171b"/>${TORRE}</svg>`;
+  };
+  const TORRE = torre(false), TORRE_ACESA = torre(true);
+  const fachada = (cls) => `<svg class="${cls}" viewBox="0 0 794 1123" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="794" height="1123" fill="#15171b"/>${/pp-claro/.test(cls) ? TORRE : TORRE_ACESA}</svg>`;
   const foto = (id) => { const r = id && store.get(T, id); return r && r.tipo === 'proposta-foto' && !r.excluido ? r.dados.img : ''; };
   const logo = () => `<img src="img/logo.png?v=${Sis.VERSAO}" alt="Souza Engenharia">`;
 
